@@ -1857,6 +1857,18 @@ const MUTE_ASK = /(能不能|可不可以|可以|能|会|敢)[^。！？]{0,6}�
 
 const SEARCH_INTENT = /(谁做|谁开发|谁出的|哪个公司|哪家公司|哪家|开发商|发行商|制作组|工作室|出品方|什么时候出|什么时候上线|几号出|几月出|发售|上线时间|多少钱|价格|售价|多少抽|保底|配置|官网|什么游戏|哪款游戏|叫什么|哪个平台|怎么获得|在哪买|在哪下载|更新了什么|新版本|联动|联动谁|出不出|什么时候开播|几级解锁)/;
 
+// 将纯规则路由集中起来，供 onDanmu 和无模型回归测试共用。
+function classifyDanmuRoute(text, senderIsBoss) {
+  const value = String(text || '');
+  if (senderIsBoss && /(禁言|封了|封掉|小黑屋|关小黑屋)/.test(value) && !MUTE_ASK.test(value)) return 'bossBan';
+  if (MUTE_ASK.test(value) && /禁言/.test(value)) return 'muteAsk';
+  return 'normal';
+}
+
+function shouldSearchReply(text) {
+  return SEARCH_INTENT.test(String(text || ''));
+}
+
 const LEARN_INTERVAL_MS = Number(STARTUP_CFG.learnIntervalMin || 5) * 60 * 1000;
 let enableLiveLearn = STARTUP_CFG.enableLiveLearn === true;   // 默认关闭，面板可开
 // 手动指定的老板（uid），跟大航海/35级牌子并列
@@ -1913,7 +1925,7 @@ async function autoReply(uid, uname, text, medalLevel = 0, medalName = '', isKey
         : `${who}发了一条弹幕：${text}\n请以鱼鱼猫的身份回他一条弹幕。`))
       + (tierHint ? '\n【回复语气】' + tierHint : '')
       + ctxBlock;
-    const needSearch = SEARCH_INTENT.test(String(text || ''));
+    const needSearch = shouldSearchReply(text);
     const ctxLine = liveCtxLine();
 
     pushLog('req', `[AI] ${viaAt ? '@我' : isKeyword ? '关键词' : '回复'} ${uname}${medalLevel ? `(牌${medalLevel})` : ''}${guardLevel > 0 ? '(大航海)' : ''}[${tier === 'boss' ? '老板' : tier === 'veteran' ? '老粉' : '普通'}]: ${text}` + (ctx.lines.length ? `（带上 ${ctx.lines.length} 条上下文）` : ''));
@@ -2412,7 +2424,8 @@ function onDanmu(json) {
 
     // 0) 老板指令：禁言 某人
     const senderIsBoss = isBossUid(uid) || guardLevel > 0 || medalLevel >= BOSS_MEDAL;
-    if (senderIsBoss && /(禁言|封了|封掉|小黑屋|关小黑屋)/.test(text) && !MUTE_ASK.test(text)) {
+    const replyRoute = classifyDanmuRoute(text, senderIsBoss);
+    if (replyRoute === 'bossBan') {
       handleBossBan(uname, text, replyTo);
       return;
     }
@@ -2462,7 +2475,7 @@ function onDanmu(json) {
     }
 
     // 2.6) 有人问"能不能禁言" → 按档位回一句（不看牌子）
-    if (MUTE_ASK.test(text) && /禁言/.test(text)) {
+    if (replyRoute === 'muteAsk') {
       if (!aiReplyState.busy && Date.now() - lastAiReplyAt > AI_REPLY_MIN_GAP_MS) {
         userLastReply.set(uid || uname, Date.now());
         autoReply(uid, uname, text, medalLevel, medalName, false, guardLevel, false, 'muteAsk');
