@@ -4192,6 +4192,20 @@ app.get('/danmu', (req, res) => {
   button:focus-visible,a:focus-visible,input:focus-visible { outline:2px solid #80f3ff !important; outline-offset:3px; box-shadow:0 0 0 5px #58eaff20,0 0 18px #58eaff44 !important; }
   @media(max-width:900px) { header::after { display:none; } }
   @media(prefers-reduced-motion:no-preference) { .row { animation:feed-arrive .22s ease both; } }
+
+  /* UI 3.0 — live signal choreography */
+  @keyframes ui3-row-enter { from { opacity:0; transform:translateY(7px) scale(.995); filter:blur(3px); } to { opacity:1; transform:translateY(0) scale(1); filter:blur(0); } }
+  @keyframes ui3-live-ping { 0%,100% { box-shadow:0 0 0 0 #5dffdc00,0 0 10px #5dffdc66; } 50% { box-shadow:0 0 0 5px #5dffdc10,0 0 20px #5dffdcaa; } }
+  header h1::before { animation:ui3-live-ping 2.4s ease-in-out infinite; }
+  .tools button { transition:transform .2s ease,filter .2s ease,box-shadow .2s ease; }
+  .tools button:active,.modal button:active { transform:translateY(1px) scale(.97); }
+  .row { animation:ui3-row-enter .3s cubic-bezier(.2,.75,.25,1) both; }
+  .row:hover { transform:translateX(2px); }
+  .flag,.medal { transition:filter .2s ease,box-shadow .2s ease; }
+  .row:hover .flag,.row:hover .medal { filter:brightness(1.25); box-shadow:0 0 12px #6deaff33; }
+  .modal { animation:ui3-row-enter .22s ease both; }
+  .modal button.danger:hover { transform:translateY(-2px); filter:brightness(1.15); }
+  @media(prefers-reduced-motion:reduce) { .row,.modal,header h1::before { animation:none !important; } .row,.tools button,.modal button,.flag,.medal { transition:none !important; } }
 </style>
 </head>
 <body>
