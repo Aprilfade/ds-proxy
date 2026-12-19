@@ -4210,6 +4210,24 @@ app.get('/danmu', (req, res) => {
 </head>
 <body>
 <style>
+/* Dashboard feature controls: grouped, legible and state-explicit */
+header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
+.controls { display:grid !important; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px !important; width:100%; min-width:0; flex:1 1 100%; align-items:stretch !important; }
+.control-group { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-content:start; gap:8px; min-width:0; padding:11px; border:1px solid #31506e; border-radius:12px; background:linear-gradient(145deg,#13253b,#0d1728 72%); box-shadow:inset 0 1px #c4efff12,0 8px 22px #0003; }
+.control-group-title { grid-column:1/-1; margin:0 0 2px; padding:0 0 8px; border-bottom:1px solid #31506e; color:#91cfff; font-size:12px; font-weight:700; letter-spacing:.08em; }
+.controls .switch-label { display:grid !important; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto auto; align-items:center; gap:5px 10px !important; min-width:0; min-height:66px; padding:9px 10px !important; border:1px solid #344b68 !important; border-radius:9px !important; background:linear-gradient(145deg,#1a2b42,#111b2d) !important; box-shadow:inset 0 1px #fff1,0 3px 10px #0003 !important; }
+.controls .switch-label > span:first-child { grid-column:1; grid-row:1; min-width:0; color:#dce9f8; font-size:12px; line-height:1.35; }
+.controls .switch-label .switch-state { grid-column:1; grid-row:2; justify-self:start; padding:2px 7px; border:1px solid #536176; border-radius:999px; background:#263448; color:#aab8ca; font-size:10px; line-height:1.35; }
+.controls .switch-label:has(input:checked) { border-color:#328d87 !important; box-shadow:inset 3px 0 #48dfc1,0 0 14px #39d6b51c !important; }
+.controls .switch-label:has(input:checked) > span:first-child { color:#effffb; }
+.controls .switch-label:has(input:checked) .switch-state { border-color:#278f7d; background:#123d3b; color:#75f0d2; }
+.controls .switch { grid-column:2; grid-row:1 / span 2; }
+.controls .switch input:focus-visible + .slider { outline:2px solid #a3f7ff; outline-offset:4px; }
+@media(max-width:1050px) { .controls { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:680px) { .controls { grid-template-columns:1fr; } .control-group { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(prefers-reduced-motion:reduce) { .controls .switch-label,.controls .slider,.controls .slider:before { transition:none !important; } }
+</style>
+<style>
 .workspace-nav { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0; }
 .workspace-nav a { display:inline-flex; align-items:center; justify-content:center; min-height:34px; padding:6px 11px; border:1px solid #426b91; border-radius:8px; white-space:nowrap; text-decoration:none; }
 .workspace-nav a[aria-current="page"] { color:#f2fbff !important; border-color:#8af4ff !important; background:linear-gradient(120deg,#12648a,#49306e) !important; box-shadow:inset 0 1px #fff4,0 0 18px #43dfff44 !important; }
@@ -4747,9 +4765,12 @@ app.get('/dashboard', (req, res) => {
     </nav>
     <button id="btnPanelPwd" style="font-size:12px;background:#21262d;border:1px solid #30363d;color:#c9d1d9;border-radius:6px;padding:2px 8px;cursor:pointer;">面板密码</button>
     <button id="btnFinalize" style="font-size:12px;background:#21262d;border:1px solid #30363d;color:#c9d1d9;border-radius:6px;padding:2px 8px;cursor:pointer;">生成复盘</button>
-    <div class="controls">
+    <div class="controls" aria-label="功能开关">
+      <section class="control-group" aria-label="场控防护">
+        <h2 class="control-group-title">场控防护</h2>
       <label class="switch-label">
         <span>场控拦截</span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleAutoBan">
           <span class="slider"></span>
@@ -4757,20 +4778,34 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label">
         <span title="只对广告/违规词库生效">首次警告</span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleWarning">
           <span class="slider"></span>
         </div>
       </label>
-      <label class="switch-label">
-        <span>全量弹幕</span>
+      <label class="switch-label" title="违规次数自动升级：警告 → 10分钟 → 1小时 → 24小时">
+        <span>阶梯处罚</span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
-          <input type="checkbox" id="toggleWatch">
+          <input type="checkbox" id="toggleLadder">
           <span class="slider"></span>
         </div>
       </label>
+      <label class="switch-label" title="攻击主播：第 1 次禁言 10 分钟 → 第 2 次 1 小时 → 第 3 次 24 小时">
+        <span>护主模式</span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
+        <div class="switch">
+          <input type="checkbox" id="toggleAttack">
+          <span class="slider"></span>
+        </div>
+      </label>
+      </section>
+      <section class="control-group" aria-label="AI 互动">
+        <h2 class="control-group-title">AI 互动</h2>
       <label class="switch-label">
         <span>本场粉丝牌25+</span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleAi">
           <span class="slider"></span>
@@ -4778,20 +4813,15 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label">
         <span>关键词回复</span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleKeyword">
           <span class="slider"></span>
         </div>
       </label>
-      <label class="switch-label" title="违规次数自动升级：警告 → 10分钟 → 1小时 → 24小时">
-        <span>阶梯处罚</span>
-        <div class="switch">
-          <input type="checkbox" id="toggleLadder">
-          <span class="slider"></span>
-        </div>
-      </label>
       <label class="switch-label" title="3 分钟没人说话时，主动发一条暖场弹幕">
         <span>冷场救场</span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleIdle">
           <span class="slider"></span>
@@ -4799,6 +4829,7 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label" title="30~39 级本场牌子单独开关">
         <span>老粉30+</span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleVeteran">
           <span class="slider"></span>
@@ -4806,20 +4837,15 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label" title="40+ 牌子或大航海单独开关">
         <span>老板</span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleBoss">
           <span class="slider"></span>
         </div>
       </label>
-      <label class="switch-label" title="攻击主播：第 1 次禁言 10 分钟 → 第 2 次 1 小时 → 第 3 次 24 小时">
-        <span>护主模式</span>
-        <div class="switch">
-          <input type="checkbox" id="toggleAttack">
-          <span class="slider"></span>
-        </div>
-      </label>
       <label class="switch-label" title="每 5 分钟总结一次本场语境 + 给建议词（约 ￥0.003/次）">
         <span>实时学习</span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleLearn">
           <span class="slider"></span>
@@ -4827,6 +4853,7 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label" title="命中违禁词后再让 AI 判一次，减少误杀">
         <span>AI复核</span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleAiReview">
           <span class="slider"></span>
@@ -4834,20 +4861,33 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label">
         <span>解禁播报</span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleUnbanNotice">
           <span class="slider"></span>
         </div>
       </label>
+      </section>
+      <section class="control-group" aria-label="监听与记录">
+        <h2 class="control-group-title">监听与记录</h2>
+      <label class="switch-label">
+        <span>全量弹幕</span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
+        <div class="switch">
+          <input type="checkbox" id="toggleWatch">
+          <span class="slider"></span>
+        </div>
+      </label>
       <label class="switch-label">
         <span title="按天存档到 logs/danmu-日期.jsonl，超过保留天数会自动清理">弹幕存档</span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleDanmuLog">
           <span class="slider"></span>
         </div>
       </label>
-    </div>
-  </div>
+      </section>
+    </div>  </div>
   <div class="status" id="conn">实时连接中</div>
 </header>
 <section class="hud-deck" aria-label="实时遥测概览"><div class="hud-wing"><div class="hud-stat"><small>01 / 已收弹幕</small><strong id="hudDanmu">0</strong></div><div class="hud-stat"><small>02 / AI 回复</small><strong id="hudAi">0</strong></div></div><div class="hud-core"><i class="hud-ring" aria-hidden="true"></i><i class="hud-ring" aria-hidden="true"></i><i class="hud-ring" aria-hidden="true"></i><div class="hud-core-label">NEURAL<strong>CORE</strong>CONTROL</div></div><div class="hud-wing"><div class="hud-stat"><small>03 / 直播状态</small><strong id="hudLive">--</strong></div><div class="hud-stat"><small>04 / 待解禁</small><strong id="hudPending">0</strong></div></div></section>
@@ -4987,6 +5027,15 @@ app.get('/dashboard', (req, res) => {
   const toggleUnbanNotice = document.getElementById('toggleUnbanNotice');
   const toggleDanmuLog = document.getElementById('toggleDanmuLog');
 
+  function syncFeatureControlStates() {
+    document.querySelectorAll('.controls .switch-label').forEach(label => {
+      const input = label.querySelector('input[type="checkbox"]');
+      const state = label.querySelector('.switch-state');
+      if (input && state) state.textContent = input.checked ? '已启用' : '已关闭';
+    });
+  }
+  document.querySelector('.controls').addEventListener('change', syncFeatureControlStates);
+
   async function loadSettings() {
     try {
       const data = await (await fetch('/api/settings')).json();
@@ -5009,6 +5058,7 @@ app.get('/dashboard', (req, res) => {
       document.getElementById('attackLadderMinutes').value = (data.attackLadderMinutes || [0, 10, 60, 1440]).join(', ');
       if (data.roomId) document.getElementById('roomInput').value = data.roomId;
       renderRoomChips(data.roomHistory, data.roomId);
+      syncFeatureControlStates();
     } catch(e) {}
   }
   function updateSettings(key, val) {

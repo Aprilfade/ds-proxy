@@ -2,7 +2,50 @@
 
 const assert = require('node:assert/strict');
 
+async function checkDashboardFeatureControls(browser, baseUrl, failures) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const posts = [];
+  const initial = {
+    enableAutoBan: true, enableWarning: false, enableDanmuWatch: true,
+    enableAiReplyAll: true, enableKeywordReply: false, enableLadder: true,
+    enableIdleChat: false, enableReplyVeteran: true, enableReplyBoss: false,
+    enableAttackGuard: true, enableLiveLearn: false, enableAiReview: true,
+    enableUnbanNotice: false, enableDanmuLog: true,
+    ladderMinutes: [0, 10, 60, 1440], attackLadderMinutes: [0, 10, 60, 1440],
+    roomId: '10001', roomHistory: []
+  };
+  await page.route('**/api/settings', async route => {
+    if (route.request().method() === 'POST') {
+      posts.push(route.request().postDataJSON());
+      return route.fulfill({ json: { success: true } });
+    }
+    return route.fulfill({ json: initial });
+  });
+  try {
+    await page.goto(baseUrl + '/dashboard', { waitUntil: 'domcontentloaded' });
+    await page.locator('#toggleDanmuLog').waitFor({ state: 'attached' });
+    await page.waitForFunction(() => document.getElementById('toggleAutoBan').checked === true);
+    assert.equal(await page.locator('.control-group').count(), 3);
+    assert.deepEqual(await page.locator('.control-group-title').allTextContents(), ['场控防护', 'AI 互动', '监听与记录']);
+    assert.equal(await page.locator('.controls input[type="checkbox"]').count(), 14);
+    assert.equal(await page.locator('#toggleAutoBan').locator('xpath=ancestor::label').locator('.switch-state').innerText(), '已启用');
+    assert.equal(await page.locator('#toggleWarning').locator('xpath=ancestor::label').locator('.switch-state').innerText(), '已关闭');
+    const saveResponse = page.waitForResponse(response => response.url().includes('/api/settings') && response.request().method() === 'POST');
+    await page.locator('#toggleWarning').locator('xpath=ancestor::label').click();
+    await saveResponse;
+    assert.equal(await page.locator('#toggleWarning').locator('xpath=ancestor::label').locator('.switch-state').innerText(), '已启用');
+    assert.deepEqual(posts, [{ enableWarning: true }]);
+    console.log('通过 交互 /dashboard：14 个开关分组、服务端状态呈现与单项设置提交（API 已拦截）');
+  } catch (error) {
+    failures.push('交互 /dashboard 功能开关：' + error.message);
+  } finally {
+    await context.close();
+  }
+}
+
 async function runDesktopInteractionChecks(browser, baseUrl, failures) {
+  await checkDashboardFeatureControls(browser, baseUrl, failures);
   // 词库：模拟 API，验证搜索过滤和批量导入请求体，不写真实词库。
   {
     const context = await browser.newContext();
