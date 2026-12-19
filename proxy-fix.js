@@ -3877,6 +3877,7 @@ app.get('/mobile', (req, res) => {
   .box .btns{display:flex;gap:8px;flex-wrap:wrap}
   .box button{border:1px solid #30363d;background:#21262d;color:#c9d1d9;border-radius:8px;padding:9px 12px;font-size:13px}
   .box button.d{background:#da3633;border-color:#da3633;color:#fff}
+  .box button:disabled{opacity:.45;cursor:not-allowed}
   .box .tip{margin-top:8px;font-size:12px;color:#6e7681}
 </style>
 </head>
@@ -3889,6 +3890,7 @@ app.get('/mobile', (req, res) => {
     <button class="d" data-min="10">禁言 10 分钟</button>
     <button class="d" data-min="60">禁言 1 小时</button>
     <button class="d" data-min="0">永久禁言</button>
+    <button id="mUnban">立即解禁</button>
     <button id="mCancel">取消</button>
   </div>
   <div class="tip" id="mTip"></div>
@@ -3937,8 +3939,21 @@ app.get('/mobile', (req, res) => {
   startSSE();
   setTimeout(function(){if(!pollTimer&&(!es||es.readyState!==1)){startPoll(1200);}},3000);
   var mask=document.getElementById("mask");
-  function openModal(e){cur=e;document.getElementById("mWho").textContent=e.uname+" · uid "+e.uid;document.getElementById("mQ").textContent=e.text;document.getElementById("mTip").textContent="";mask.classList.add("on");}
+  function openModal(e){cur=e;document.getElementById("mWho").textContent=e.uname+" · uid "+e.uid;document.getElementById("mQ").textContent=e.text;document.getElementById("mTip").textContent="";document.getElementById("mUnban").disabled=!e.uid||String(e.uid)==="0";mask.classList.add("on");}
   document.getElementById("mCancel").onclick=function(){mask.classList.remove("on");cur=null;};
+  document.getElementById("mUnban").onclick=function(){
+    if(!cur||!cur.uid||String(cur.uid)==="0"){document.getElementById("mTip").textContent="这个用户拿不到 uid，无法解禁";return;}
+    var uid=String(cur.uid),uname=cur.uname||"这位水友",btn=this;
+    btn.disabled=true;document.getElementById("mTip").textContent="正在解禁...";
+    fetch("/api/unban",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tuid:uid,uname:uname})}).then(function(r){return r.json();}).then(function(d){
+      if(!d.ok){document.getElementById("mTip").textContent="解禁失败："+(d.error||"");return;}
+      return fetch("/api/bans?fresh=1",{cache:"no-store"}).then(function(r){return r.json();}).then(function(state){
+        if(state.error){document.getElementById("mTip").textContent="已提交解禁，但禁言状态刷新失败："+state.error;return;}
+        var stillBanned=(state.records||[]).some(function(item){return String(item.tuid)===uid;})||(state.pending||[]).some(function(item){return String(item.tuid)===uid;});
+        document.getElementById("mTip").textContent=stillBanned?"已提交解禁，刷新后仍有该用户的禁言记录":"已解禁 "+(d.uname||uname);
+      });
+    }).catch(function(e){document.getElementById("mTip").textContent="解禁后刷新状态失败："+e.message;}).then(function(){btn.disabled=!cur||!cur.uid||String(cur.uid)==="0";});
+  };
   Array.prototype.forEach.call(document.querySelectorAll(".box button[data-min]"),function(btn){
     btn.onclick=function(){
       if(!cur){return;}
