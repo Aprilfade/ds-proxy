@@ -41,6 +41,29 @@
   .tag { background: rgba(0,174,236,.12); border: 1px solid rgba(0,174,236,.35); color: var(--blue); border-radius: 12px; padding: 2px 10px; font-size: 12px; }
   .empty { color: #484f58; text-align: center; padding: 40px; font-size: 13px; }
   .tip { color: var(--dim); font-size: 12px; line-height: 1.9; }
+
+  /* P0 desktop visual system */
+  :root { color-scheme:dark; --bg:#0b1220; --bg2:#151e2e; --bd:#29364b; --dim:#a0aec2; --blue:#7cb8ff; --pink:#e9a0bb; }
+  body { background:#0b1220; color:#e2e8f0; font-family:"Segoe UI","Microsoft YaHei",sans-serif; padding:20px clamp(12px,2.5vw,40px); }
+  header { background:#151e2e; border:1px solid #29364b; border-radius:14px; padding:16px 20px; gap:12px; }
+  header h1 { color:#f1f5ff; font-size:22px; }
+  header a { color:#7cb8ff; background:#20314a; padding:8px 12px; border-radius:8px; white-space:nowrap; }
+  header a:hover { background:#30486a; text-decoration:none; }
+  input:not([type=checkbox]),textarea,select { background:#0e1727; border:1px solid #35465f; color:#e2e8f0; border-radius:8px; padding:8px 10px; }
+  button:not(.x) { min-height:32px; }
+  button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible { outline:2px solid #7cb8ff; outline-offset:2px; }
+  .empty { color:#a0aec2; }
+  body { gap:16px; }
+  .main { gap:16px; }
+  .side { width:clamp(220px,23vw,340px); background:#151e2e; border:1px solid #29364b; border-radius:14px; }
+  .report-item { padding:16px; border-color:#29364b; }
+  .report-item.on { background:#20314a; border-left-color:#7cb8ff; }
+  .content { min-width:0; padding:0 4px 12px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); }
+  .card,.chart { border-radius:14px; padding:18px; min-width:0; }
+  .card .v { font-size:28px; font-variant-numeric:tabular-nums; }
+  .rowbar .b i { background:#649ee9; }
+  @media(max-width:750px) { .main { flex-direction:column; } .side { width:100%; max-height:30vh; } }
 </style>
 </head>
 <body>

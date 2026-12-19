@@ -4070,6 +4070,30 @@ app.get('/danmu', (req, res) => {
   .modal button.danger { background: #da3633; border-color: #da3633; color: #fff; }
   .modal button.danger:hover { background: #f85149; }
   .modal .tip { margin-top: 10px; font-size: 11px; color: #6e7681; }
+
+  /* P0 desktop feed */
+  :root { color-scheme:dark; }
+  body { background:#0b1220; color:#e2e8f0; padding:20px clamp(12px,2.5vw,40px); gap:14px; font-family:"Segoe UI","Microsoft YaHei",sans-serif; }
+  header { background:#151e2e; border:1px solid #29364b; border-radius:14px; padding:16px 20px; }
+  header h1 { color:#f1f5ff; font-size:22px; }
+  header a { color:#7cb8ff; background:#20314a; padding:8px 12px; border-radius:8px; }
+  .tools { gap:12px; color:#a0aec2; }
+  .tools input:not([type=checkbox]) { background:#0e1727; border-color:#35465f; padding:8px 10px; width:220px; }
+  .tools input[type=checkbox] { width:auto; accent-color:#26846d; }
+  .tools button,.modal button { min-height:34px; border-radius:8px; }
+  #feed { min-height:0; background:#151e2e; border:1px solid #29364b; border-radius:14px; padding:12px 20px; font-size:14px; }
+  .row { align-items:baseline; padding:9px 8px; border-color:#29364b; gap:12px; }
+  .row:hover { background:#20314a; }
+  .row.sc:hover { background:#513a12; }
+  .t { color:#a0aec2; width:70px; }
+  .name { color:#7cb8ff; }
+  .text { min-width:0; overflow-wrap:anywhere; word-break:normal; }
+  .flag,.medal { border-radius:6px; padding:1px 6px; }
+  .modal { background:#151e2e; border-color:#35465f; border-radius:16px; width:440px; padding:24px; }
+  .modal h3 { font-size:18px; }
+  .modal .quote { background:#0e1727; }
+  .empty { color:#a0aec2; }
+  button:focus-visible,a:focus-visible,input:focus-visible { outline:2px solid #7cb8ff; outline-offset:2px; }
 </style>
 </head>
 <body>
