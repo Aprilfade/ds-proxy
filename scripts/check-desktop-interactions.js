@@ -1,0 +1,162 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+
+async function runDesktopInteractionChecks(browser, baseUrl, failures) {
+  // 词库：模拟 API，验证搜索过滤和批量导入请求体，不写真实词库。
+  {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const posts = [];
+    await page.route('**/api/words', async route => {
+      if (route.request().method() === 'POST') {
+        posts.push(route.request().postDataJSON());
+        return route.fulfill({ json: { success: true, words: ['广告词', '新词A', '新词B'] } });
+      }
+      return route.fulfill({ json: { words: ['广告词', '代练', '抽卡'] } });
+    });
+    await page.route('**/api/attack-words', route => route.fulfill({ json: { words: ['攻击主播'] } }));
+    await page.route('**/api/boss-list', route => route.fulfill({ json: { uids: ['1001'] } }));
+    try {
+      await page.goto(baseUrl + '/words', { waitUntil: 'domcontentloaded' });
+      await page.locator('#wordList .tag').first().waitFor();
+      await page.locator('#wordSearch').fill('代练');
+      assert.equal(await page.locator('#wordList .tag:visible').count(), 1);
+      assert.match(await page.locator('#wordList').innerText(), /代练/);
+      await page.locator('#wordBatch').fill('新词A\\n新词B');
+      await page.locator('#importWords').click();
+      await page.waitForFunction(() => document.getElementById('hint').textContent.includes('成功处理 2 条'));
+      assert.deepEqual(posts, [{ add: '新词A' }, { add: '新词B' }]);
+      console.log('通过 交互 /words：搜索过滤与批量导入（API 已拦截）');
+    } catch (error) {
+      failures.push('交互 /words：' + error.message);
+    } finally {
+      await context.close();
+    }
+  }
+
+  // 存档：用两天的假数据验证日期切换、违规分类和关键词过滤。
+  {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const dates = ['2026-12-18', '2026-12-17'];
+    const fixtures = {
+      '2026-12-18': [
+        { type: 'danmu', t: 1797552000000, uid: '101', uname: '普通用户', text: '今晚好开心', color: 16777215 },
+        { type: 'danmu', t: 1797552060000, uid: '102', uname: '违规用户', text: 'spamword 测试', violation: true, color: 16777215 }
+      ],
+      '2026-12-17': [
+        { type: 'danmu', t: 1797465600000, uid: '103', uname: '昨天用户', text: '昨天的弹幕', color: 16777215 }
+      ]
+    };
+    await page.route('**/api/words', route => route.fulfill({ json: { words: ['spamword'] } }));
+    await page.route('**/api/archive/**', route => {
+      const pathname = new URL(route.request().url()).pathname;
+      if (pathname.endsWith('/list')) {
+        return route.fulfill({ json: { enabled: true, keepDays: 30, list: dates.map(date => ({ date, count: fixtures[date].length, size: 1024 })) } });
+      }
+      const date = pathname.split('/').pop();
+      return route.fulfill({ json: { entries: fixtures[date] || [] } });
+    });
+    try {
+      await page.goto(baseUrl + '/archive', { waitUntil: 'domcontentloaded' });
+      await page.locator('#list .item').first().waitFor();
+      assert.equal(await page.locator('#list .item').count(), 2);
+      await page.locator('.fbtn[data-f="bad"]').click();
+      assert.equal(await page.locator('#list .item').count(), 1);
+      assert.match(await page.locator('#list').innerText(), /spamword/);
+      await page.locator('#q').fill('不存在的内容');
+      assert.equal(await page.locator('#list .item').count(), 0);
+      await page.locator('#q').fill('');
+      await page.locator('#dateSel').selectOption('2026-12-17');
+      await page.waitForFunction(() => document.getElementById('hint').textContent.includes('2026-12-17'));
+      await page.locator('.fbtn[data-f="all"]').click();
+      assert.equal(await page.locator('#list .item').count(), 1);
+      assert.match(await page.locator('#list').innerText(), /昨天的弹幕/);
+      console.log('通过 交互 /archive：日期切换、违规筛选与关键词搜索（API 已拦截）');
+    } catch (error) {
+      failures.push('交互 /archive：' + error.message);
+    } finally {
+      await context.close();
+    }
+  }
+
+  // 复盘：模拟两场报告，切换列表项并验证详情跟随更新。
+  {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const reports = [
+      { id: 'session-1', startAt: 1797552000000, endAt: 1797553800000, durationMin: 30, danmu: 12, users: 4, income: 2, violations: 1, roomTitle: '第一场' },
+      { id: 'session-2', startAt: 1797465600000, endAt: 1797467400000, durationMin: 30, danmu: 25, users: 8, income: 5, violations: 0, roomTitle: '第二场' }
+    ];
+    const detail = id => ({
+      startAt: 1797552000000, endAt: 1797553800000, roomId: id === 'session-2' ? 'room-2' : 'room-1',
+      durationMin: 30, danmu: id === 'session-2' ? 25 : 12, users: 4, avgPerUser: 3,
+      sc: { count: 1, sum: 2 }, gift: { count: 1, sum: 1 }, guard: { count: 0, sum: 0 },
+      income: 3, violations: { total: 0, warns: 0, bans: 0 }, usage: { cost: 0.01 },
+      hourly: new Array(24).fill(0), topUsers: [], topWords: []
+    });
+    await page.route('**/api/reports', route => route.fulfill({ json: { list: reports } }));
+    await page.route('**/api/reports/*', route => {
+      const id = new URL(route.request().url()).pathname.split('/').pop();
+      return route.fulfill({ json: detail(id) });
+    });
+    await page.route('**/api/archive/list', route => route.fulfill({ json: { list: [{ date: '2026-12-18', count: 2, size: 1024 }] } }));
+    try {
+      await page.goto(baseUrl + '/reports', { waitUntil: 'domcontentloaded' });
+      await page.locator('.report-item[data-id="session-1"]').waitFor();
+      await page.locator('.report-item[data-id="session-2"]').click();
+      await page.waitForFunction(() => document.getElementById('detail').innerText.includes('room-2'));
+      assert.equal(await page.locator('.report-item.on').getAttribute('data-id'), 'session-2');
+      assert.match(await page.locator('#detail').innerText(), /25/);
+      console.log('通过 交互 /reports：场次切换与详情更新（API 已拦截）');
+    } catch (error) {
+      failures.push('交互 /reports：' + error.message);
+    } finally {
+      await context.close();
+    }
+  }
+
+  // 弹幕操作：假弹幕打开弹窗，禁言/解禁 POST 都由浏览器路由拦截。
+  {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const actions = [];
+    await page.route('**/api/danmu-recent*', route => route.fulfill({
+      json: { items: [{ t: 1797552000000, uid: '123456', uname: '测试水友', text: '测试弹幕内容', medal: 30, medalName: '鱼鱼猫', isSelf: false }] }
+    }));
+    await page.route('**/events/danmu', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': test stream\\n\\n' }));
+    await page.route('**/api/unban', async route => {
+      actions.push({ type: 'unban', body: route.request().postDataJSON() });
+      return route.fulfill({ json: { ok: true, uname: '测试水友' } });
+    });
+    await page.route('**/api/ban', async route => {
+      actions.push({ type: 'ban', body: route.request().postDataJSON() });
+      return route.fulfill({ json: { ok: true } });
+    });
+    try {
+      await page.goto(baseUrl + '/danmu', { waitUntil: 'domcontentloaded' });
+      await page.locator('#feed .row').first().waitFor();
+      await page.locator('#feed .row').first().click();
+      await page.locator('#mask.on').waitFor();
+      assert.match(await page.locator('#mWho').innerText(), /测试水友/);
+      await page.locator('#mUnban').click();
+      await page.waitForFunction(() => document.getElementById('mTip').textContent.includes('已解禁'));
+      await page.locator('#mCancel').click();
+      await page.locator('#feed .row').first().click();
+      await page.locator('#mask.on button[data-min="1"]').click();
+      await page.waitForFunction(() => document.getElementById('mTip').textContent.includes('已禁言'));
+      assert.deepEqual(actions, [
+        { type: 'unban', body: { tuid: '123456', uname: '测试水友' } },
+        { type: 'ban', body: { uid: '123456', uname: '测试水友', minutes: 1, msg: '测试弹幕内容' } }
+      ]);
+      console.log('通过 交互 /danmu：操作弹窗、测试禁言与解禁（API 已拦截）');
+    } catch (error) {
+      failures.push('交互 /danmu：' + error.message);
+    } finally {
+      await context.close();
+    }
+  }
+}
+
+module.exports = { runDesktopInteractionChecks };
