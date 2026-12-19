@@ -5,6 +5,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const path = require('node:path');
 const fs = require('node:fs');
 const { chromium } = require('playwright');
+const { runDesktopInteractionChecks } = require('./check-desktop-interactions');
 
 const port = Number(process.env.PORT || 9980);
 const baseUrl = `http://127.0.0.1:${port}`;
@@ -104,6 +105,7 @@ async function waitForServer(child) {
       }
       await context.close();
     }
+    await runDesktopInteractionChecks(browser, baseUrl, failures);
   } catch (error) {
     failures.push(error.stack || error.message);
   } finally {
