@@ -83,6 +83,22 @@ async function waitForServer(child) {
         if (pageErrors.length) failures.push(`${viewport.name} ${route}: JS 异常 ${pageErrors.join('; ')}`);
         const shotName = `${route.slice(1)}-${viewport.name}.png`;
         await page.screenshot({ path: path.join(__dirname, '..', 'desktop-screenshots', shotName), fullPage: true });
+
+        // Keyboard navigation must expose a visible focus indicator.
+        await page.keyboard.press('Tab');
+        const focus = await page.evaluate(() => {
+          const active = document.activeElement;
+          const style = active ? getComputedStyle(active) : null;
+          return {
+            tag: active && active.tagName,
+            outlineStyle: style && style.outlineStyle,
+            outlineWidth: style && style.outlineWidth
+          };
+        });
+        if (!focus.tag || focus.outlineStyle === 'none' || parseFloat(focus.outlineWidth) < 1) {
+          failures.push(viewport.name + ' ' + route + ': 键盘焦点不可见 (' +
+            (focus.tag || 'none') + ' / ' + focus.outlineStyle + ' / ' + focus.outlineWidth + ')');
+        }
         console.log(`${failures.length ? '检查' : '通过'} ${viewport.name} ${route} | ${layout.documentWidth}x${layout.bodyHeight}`);
         await page.close();
       }
