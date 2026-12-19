@@ -48,9 +48,9 @@ async function checkDashboardLogWorkbench(browser, baseUrl, failures) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   const fixtures = Array.from({ length: 505 }, (_, index) => ({
-    type: ['req', 'search', 'reply', 'error'][index % 4],
+    type: index === 504 ? 'error' : ['req', 'search', 'reply', 'error'][index % 4],
     time: String(index).padStart(4, '0'),
-    message: index === 504 ? 'ban denied for user 1001' : 'event ' + index
+    message: index === 504 ? 'ban denied for user 1001' : index === 6 ? 'search cycling team' : 'event ' + index
   }));
   await page.route('**/api/settings', route => route.fulfill({ json: {
     enableAutoBan: true, enableWarning: false, enableDanmuWatch: true,
@@ -72,7 +72,7 @@ async function checkDashboardLogWorkbench(browser, baseUrl, failures) {
     assert.equal(await page.locator('#logCount').innerText(), '500 / 500 条');
     assert.equal(await page.locator('#logs .log-entry').first().locator('.log-time').innerText(), '0005');
     await page.locator('#logTypeFilter').selectOption('error');
-    assert.equal(await page.locator('#logs .log-entry:visible').count(), 125);
+    assert.equal(await page.locator('#logs .log-entry:visible').count(), 126);
     await page.locator('#logTypeFilter').selectOption('all');
     assert.equal(await page.locator('#logs .log-entry:visible').count(), 500);
     await page.locator('#logTypeFilter').selectOption('error');
