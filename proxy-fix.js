@@ -4509,6 +4509,30 @@ app.get('/dashboard', (req, res) => {
   .log-msg { word-break:break-word; }
   @media(max-width:700px) { body { padding:10px; } header { padding:14px; } .bar { padding:12px; } .testbox { margin-left:0; } }
   @media(prefers-reduced-motion:reduce) { .status::before { animation:none; } .slider,.slider:before { transition:none; } }
+
+  /* UI 2.0 — 霓虹指挥中心 */
+  :root { --surface:#10182b; --edge:#30466b; --accent:#58eaff; --muted:#a6b9d6; }
+  body { background:radial-gradient(ellipse at 12% 0%,#203066 0%,transparent 48%),radial-gradient(ellipse at 95% 20%,#321951 0%,transparent 42%),#070b17; }
+  body::before { content:""; position:fixed; inset:0; pointer-events:none; background-image:linear-gradient(#7ceaff0b 1px,transparent 1px),linear-gradient(90deg,#7ceaff0b 1px,transparent 1px); background-size:36px 36px; mask-image:linear-gradient(#000,transparent 85%); }
+  header,.bar,#logs { position:relative; background:linear-gradient(125deg,#17243de8,#0c1428e8); border-color:#45658a; box-shadow:0 8px 32px #0006,inset 0 1px #9aeaff22; backdrop-filter:blur(18px); }
+  header { border-top:2px solid #62eaff; box-shadow:0 0 30px #42dfff20,0 18px 50px #0005; }
+  header h1 { font-size:clamp(22px,2.2vw,34px); letter-spacing:1px; text-shadow:0 0 24px #55ddff88; }
+  header h1::after { content:"NEURAL COMMAND / 02"; display:block; font:600 10px Consolas,monospace; letter-spacing:3px; color:#72d9f3; margin-top:6px; }
+  header a { background:linear-gradient(135deg,#153c53,#25294e); border:1px solid #457c9a; transition:box-shadow .25s,transform .25s; }
+  header a:hover { box-shadow:0 0 18px #4deaff55; transform:translateY(-2px); }
+  .switch-label { background:linear-gradient(145deg,#17243c,#10182b); border-color:#344a70; transition:border-color .25s,box-shadow .25s; }
+  .switch-label:has(input:checked) { border-color:#3dbaad; box-shadow:inset 3px 0 #54f5cf,0 0 15px #45eac418; }
+  input:checked + .slider { background:linear-gradient(90deg,#087e9d,#34c9a6); box-shadow:0 0 12px #44ffcf66; }
+  .bar.metrics > span { background:linear-gradient(150deg,#182b48,#101a30); border-color:#38577e; }
+  .bar.metrics > span b { color:#8cf2ff; font-size:23px; text-shadow:0 0 12px #55dfff55; }
+  .section-title { letter-spacing:1.5px; color:#8cecff; }
+  .section-title::before { content:"// "; color:#bc8cff; }
+  #logs { border-top:2px solid #a58aff; background:linear-gradient(160deg,#0b1426,#11172d); }
+  .log-entry:hover { background:#5cbfff0c; }
+  .status { border:1px solid #45caa277; box-shadow:0 0 18px #37f5ad22; }
+  button { transition:filter .2s,box-shadow .2s; }
+  button:hover { filter:brightness(1.18); box-shadow:0 0 14px #72baff33; }
+  @media(prefers-reduced-motion:reduce) { header a,button,.switch-label { transition:none; } }
 </style>
 </head>
 <body>
