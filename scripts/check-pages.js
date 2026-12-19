@@ -9,51 +9,13 @@ const vm = require('node:vm');
 const sourcePath = path.resolve(__dirname, '..', 'proxy-fix.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
 
-function skipQuoted(text, index, quote) {
-  for (let i = index + 1; i < text.length; i++) {
-    if (text[i] === '\\') {
-      i++;
-    } else if (text[i] === quote) {
-      return i + 1;
-    }
-  }
-  throw new Error('未闭合的字符串');
-}
-
-function skipTemplateExpression(text, index) {
-  let depth = 1;
-  for (let i = index; i < text.length; i++) {
-    const char = text[i];
-    if (char === '\\\\') {
-      i++;
-    } else if (char === "'" || char === '"') {
-      i = skipQuoted(text, i, char) - 1;
-    } else if (char === '`') {
-      i = skipTemplate(text, i) - 1;
-    } else if (char === '/' && text[i + 1] === '/') {
-      const end = text.indexOf('\n', i + 2);
-      i = end === -1 ? text.length : end;
-    } else if (char === '/' && text[i + 1] === '*') {
-      const end = text.indexOf('*/', i + 2);
-      if (end === -1) throw new Error('未闭合的块注释');
-      i = end + 1;
-    } else if (char === '{') {
-      depth++;
-    } else if (char === '}' && --depth === 0) {
-      return i + 1;
-    }
-  }
-  throw new Error('未闭合的模板表达式');
-}
-
 function skipTemplate(text, start) {
+  // 外层模板中的内层反引号必须转义，因此第一个未转义反引号就是结束符。
   for (let i = start + 1; i < text.length; i++) {
     if (text[i] === '\\') {
       i++;
-    } else if (text[i] === '\\') {
+    } else if (text[i] === '`') {
       return i + 1;
-    } else if (text[i] === '\\') {
-      i = skipTemplateExpression(text, i + 2) - 1;
     }
   }
   throw new Error('未闭合的模板字符串');
