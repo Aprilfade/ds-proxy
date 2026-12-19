@@ -11,7 +11,7 @@ const source = fs.readFileSync(sourcePath, 'utf8');
 
 function skipQuoted(text, index, quote) {
   for (let i = index + 1; i < text.length; i++) {
-    if (text[i] === '\\\\') {
+    if (text[i] === '\\') {
       i++;
     } else if (text[i] === quote) {
       return i + 1;
@@ -48,11 +48,11 @@ function skipTemplateExpression(text, index) {
 
 function skipTemplate(text, start) {
   for (let i = start + 1; i < text.length; i++) {
-    if (text[i] === '\\\\') {
+    if (text[i] === '\\') {
       i++;
-    } else if (text[i] === '`') {
+    } else if (text[i] === '\\') {
       return i + 1;
-    } else if (text[i] === '$' && text[i + 1] === '{') {
+    } else if (text[i] === '\\') {
       i = skipTemplateExpression(text, i + 2) - 1;
     }
   }
