@@ -5038,15 +5038,20 @@ app.listen(PORT, () => {
   console.log('⏱  禁言时长: ' + BAN_HOURS + ' 小时（到点自动解禁）');
   console.log(DRY_RUN ? '🧪 演练模式：不会真的发弹幕/禁言' : '⚡ 实战模式：违规会真的警告/禁言');
   console.log('=================================');
-  restoreUnbans();
-  cleanupDanmuLogs();
-  checkCookieHealth();
-  setInterval(checkCookieHealth, 10 * 60 * 1000);
-  setInterval(maybeIdleChat, 30 * 1000);
-  setInterval(runLiveLearn, LEARN_INTERVAL_MS);
-  setInterval(refreshLiveContext, LEARN_INTERVAL_MS);
-  setInterval(cleanupDanmuLogs, 6 * 3600 * 1000).unref();
-  startDanmuWatch();
+  if (process.env.UI_SMOKE_TEST === '1') {
+    // 浏览器布局测试只启动 HTTP 页面；禁止访问 B 站、恢复禁言或运行任何后台任务。
+    pushLog('req', '[测试] UI_SMOKE_TEST 已启用：外部连接和后台任务全部跳过');
+  } else {
+    restoreUnbans();
+    cleanupDanmuLogs();
+    checkCookieHealth();
+    setInterval(checkCookieHealth, 10 * 60 * 1000);
+    setInterval(maybeIdleChat, 30 * 1000);
+    setInterval(runLiveLearn, LEARN_INTERVAL_MS);
+    setInterval(refreshLiveContext, LEARN_INTERVAL_MS);
+    setInterval(cleanupDanmuLogs, 6 * 3600 * 1000).unref();
+    startDanmuWatch();
+  }
 });
 
 // ===== HTTPS（手机常亮需要安全上下文） =====
