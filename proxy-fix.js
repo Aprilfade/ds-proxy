@@ -4234,25 +4234,7 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
 .workspace-nav a:focus-visible { outline:2px solid #a3f7ff !important; outline-offset:3px; }
 @media(max-width:760px) { .workspace-nav { gap:6px; } .workspace-nav a { min-height:32px; padding:5px 8px; font-size:11px; } }
 </style>
-<style>
 
-  /* P0 desktop workspace balance: room overview, moderation tools and live logs */
-  .command-grid { display:grid !important; grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.2fr) !important; gap:16px; align-items:start; }
-  .command-column { min-width:0; align-content:start; }
-  .command-column .metrics { grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); }
-  .command-column .metrics > span:first-child,.command-column .metrics > #roomChips,.command-column .metrics > .testbox { grid-column:1/-1; }
-  .command-column[aria-label="实时运行日志"] #logs { height:clamp(420px,65vh,900px); }
-  @media(max-width:1350px) and (min-width:1051px) {
-    .command-grid { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
-    .command-column[aria-label="实时运行日志"] { grid-column:1/-1; }
-    .command-column[aria-label="实时运行日志"] #logs { height:clamp(300px,45vh,560px); }
-  }
-  @media(max-width:1050px) {
-    .command-grid { grid-template-columns:minmax(0,1fr) !important; }
-    .command-column[aria-label="实时运行日志"] { grid-column:auto; }
-    .command-column[aria-label="实时运行日志"] #logs { height:clamp(300px,45vh,560px); }
-  }
-</style>
 <header>
   <h1>💬 弹幕流</h1>
   <nav class="workspace-nav" aria-label="工作区导航">
@@ -4773,6 +4755,25 @@ app.get('/dashboard', (req, res) => {
 .workspace-nav a[aria-current="page"] { color:#f2fbff !important; border-color:#8af4ff !important; background:linear-gradient(120deg,#12648a,#49306e) !important; box-shadow:inset 0 1px #fff4,0 0 18px #43dfff44 !important; }
 .workspace-nav a:focus-visible { outline:2px solid #a3f7ff !important; outline-offset:3px; }
 @media(max-width:760px) { .workspace-nav { gap:6px; } .workspace-nav a { min-height:32px; padding:5px 8px; font-size:11px; } }
+</style>
+<style>
+
+  /* P0 desktop workspace balance: room overview, moderation tools and live logs */
+  .command-grid { display:grid !important; grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.2fr) !important; gap:16px; align-items:start; }
+  .command-column { min-width:0; align-content:start; }
+  .command-column .metrics { grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); }
+  .command-column .metrics > span:first-child,.command-column .metrics > #roomChips,.command-column .metrics > .testbox { grid-column:1/-1; }
+  .command-column[aria-label="实时运行日志"] #logs { height:clamp(420px,65vh,900px); }
+  @media(max-width:1350px) and (min-width:1051px) {
+    .command-grid { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
+    .command-column[aria-label="实时运行日志"] { grid-column:1/-1; }
+    .command-column[aria-label="实时运行日志"] #logs { height:clamp(300px,45vh,560px); }
+  }
+  @media(max-width:1050px) {
+    .command-grid { grid-template-columns:minmax(0,1fr) !important; }
+    .command-column[aria-label="实时运行日志"] { grid-column:auto; }
+    .command-column[aria-label="实时运行日志"] #logs { height:clamp(300px,45vh,560px); }
+  }
 </style>
 <header>
   <div style="display:flex; align-items:center; gap:20px;">
