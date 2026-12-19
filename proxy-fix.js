@@ -4533,6 +4533,25 @@ app.get('/dashboard', (req, res) => {
   button { transition:filter .2s,box-shadow .2s; }
   button:hover { filter:brightness(1.18); box-shadow:0 0 14px #72baff33; }
   @media(prefers-reduced-motion:reduce) { header a,button,.switch-label { transition:none; } }
+
+  body { background-attachment:fixed; }
+  .command-grid { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr); gap:16px; align-items:start; }
+  .command-column { display:grid; gap:12px; min-width:0; }
+  .command-column .bar { min-width:0; }
+  .command-column .testbox { margin-left:0; }
+  .command-column .metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .command-column .metrics > span:first-child,.command-column .metrics > #roomChips,.command-column .metrics > .testbox { grid-column:1/-1; }
+  .command-column .metrics > span { min-width:0; overflow-wrap:anywhere; }
+  .command-column .metrics > span b { font-size:clamp(16px,1.5vw,25px); }
+  .command-column #logs { height:clamp(320px,55vh,850px); }
+  .command-column .bar.bans { min-height:64px; }
+  .command-column .bar.bans > span:first-child { color:#8cecff; font-weight:600; }
+  .command-column .bar.bans .testbox { width:100%; }
+  .command-heading { display:flex; align-items:center; gap:12px; }
+  .command-heading::after { content:""; flex:1; height:1px; background:linear-gradient(90deg,#58eaff88,transparent); }
+  .command-column .word-list { max-width:100%; }
+  @media(max-width:1050px) { .command-grid { grid-template-columns:minmax(0,1fr); } }
+  @media(max-width:600px) { .command-column .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 </style>
 </head>
 <body>
@@ -4648,14 +4667,9 @@ app.get('/dashboard', (req, res) => {
   </div>
   <div class="status" id="conn">实时连接中</div>
 </header>
-<div class="bar" style="gap:10px;flex-wrap:wrap">
-  <strong>处罚阶梯（分钟）</strong>
-  <label>场控 <input id="ladderMinutes" class="small" style="width:150px" placeholder="0,10,60,1440"></label>
-  <label>护主 <input id="attackLadderMinutes" class="small" style="width:150px" placeholder="0,10,60,1440"></label>
-  <button id="saveLadders" style="background:#1f6feb;border:0;color:#fff;border-radius:6px;padding:5px 10px;cursor:pointer">保存阶梯</button>
-  <span id="ladderHint" style="font-size:12px;color:#8b949e">0=警告，其余为禁言分钟；递增排列</span>
-</div>
-<div class="section-title">直播状态与房间管理</div>
+<main class="command-grid">
+<section class="command-column" aria-label="直播与场控">
+<div class="section-title command-heading">直播状态与房间管理</div>
 <div class="bar metrics">
   <span>房间号：<input id="roomInput" class="small" style="width:110px" placeholder="直播间号">
   <button id="roomBtn" style="background:#1f6feb;border:none;color:#fff;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer">切换房间</button></span>
@@ -4675,6 +4689,14 @@ app.get('/dashboard', (req, res) => {
     <input id="tText" placeholder="模拟弹幕（含违规词）">
     <button id="tBtn">演练拦截</button>
   </div>
+</div>
+<h2 class="section-title command-heading">场控与策略</h2>
+<div class="bar" style="gap:10px;flex-wrap:wrap">
+  <strong>处罚阶梯（分钟）</strong>
+  <label>场控 <input id="ladderMinutes" class="small" style="width:150px" placeholder="0,10,60,1440"></label>
+  <label>护主 <input id="attackLadderMinutes" class="small" style="width:150px" placeholder="0,10,60,1440"></label>
+  <button id="saveLadders" style="background:#1f6feb;border:0;color:#fff;border-radius:6px;padding:5px 10px;cursor:pointer">保存阶梯</button>
+  <span id="ladderHint" style="font-size:12px;color:#8b949e">0=警告，其余为禁言分钟；递增排列</span>
 </div>
 <div class="bar bans">
   <span>待解禁：<b id="pendingCount">0</b></span>
@@ -4708,8 +4730,12 @@ app.get('/dashboard', (req, res) => {
     <button id="addWordBtn">添加</button>
   </div>
 </div>
-<h2 class="section-title">实时运行日志</h2>
+</section>
+<section class="command-column" aria-label="实时运行日志">
+<h2 class="section-title command-heading">实时运行日志</h2>
 <div id="logs"><div class="empty">等待请求...</div></div>
+</section>
+</main>
 <script>
   const logsEl = document.getElementById('logs');
   let hasLogs = false;
