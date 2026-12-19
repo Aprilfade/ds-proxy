@@ -2825,7 +2825,7 @@ function handleChat(req, res) {
 
 // ====== 网页 API 与 Dashboard ======
 app.get('/api/settings', (req, res) => {
-  res.json({ enableAutoBan, enableWarning, enableLadder, enableUnbanNotice, enableAiReview, enableIdleChat, enableReplyVeteran, enableReplyBoss, enableAttackGuard, enableBanAnnounce, enableLiveLearn, enableDanmuWatch, enableAiReplyAll, enableKeywordReply, enableDanmuLog, danmuKeepDays: DANMU_KEEP_DAYS, roomId: ROOM_ID, roomHistory: (loadConfig().roomHistory || []), keywords: KEYWORD_TRIGGERS, dryRun: DRY_RUN });
+  res.json({ enableAutoBan, enableWarning, enableLadder, enableUnbanNotice, enableAiReview, enableIdleChat, enableReplyVeteran, enableReplyBoss, enableAttackGuard, enableBanAnnounce, enableLiveLearn, enableDanmuWatch, enableAiReplyAll, enableKeywordReply, enableDanmuLog, ladderMinutes, attackLadderMinutes, danmuKeepDays: DANMU_KEEP_DAYS, roomId: ROOM_ID, roomHistory: (loadConfig().roomHistory || []), keywords: KEYWORD_TRIGGERS, dryRun: DRY_RUN });
 });
 
 // ====== 违规词库（面板可随时增删） ======
@@ -2952,6 +2952,12 @@ app.post('/api/words', (req, res) => {
 });
 
 app.post('/api/settings', async (req, res) => {
+  const nextLadderMinutes = req.body.ladderMinutes !== undefined ? validateLadderMinutes(req.body.ladderMinutes) : null;
+  const nextAttackLadderMinutes = req.body.attackLadderMinutes !== undefined ? validateLadderMinutes(req.body.attackLadderMinutes) : null;
+  if (req.body.ladderMinutes !== undefined && !nextLadderMinutes) return res.status(400).json({ success: false, error: '场控阶梯格式无效：需要 2-8 个递增分钟数，第一项必须为 0，范围 0-43200' });
+  if (req.body.attackLadderMinutes !== undefined && !nextAttackLadderMinutes) return res.status(400).json({ success: false, error: '护主阶梯格式无效：需要 2-8 个递增分钟数，第一项必须为 0，范围 0-43200' });
+  if (nextLadderMinutes) { ladderMinutes = nextLadderMinutes; LADDER = buildLadder(ladderMinutes); }
+  if (nextAttackLadderMinutes) { attackLadderMinutes = nextAttackLadderMinutes; ATK_LADDER = buildLadder(attackLadderMinutes); }
   if (typeof req.body.enableAutoBan === 'boolean') enableAutoBan = req.body.enableAutoBan;
   if (typeof req.body.enableWarning === 'boolean') enableWarning = req.body.enableWarning;
   if (typeof req.body.enableUnbanNotice === 'boolean') enableUnbanNotice = req.body.enableUnbanNotice;
@@ -3022,7 +3028,7 @@ app.post('/api/settings', async (req, res) => {
   }
   saveConfig({
     enableAutoBan, enableWarning, enableLadder, enableUnbanNotice, enableIdleChat, enableReplyVeteran, enableReplyBoss, enableAttackGuard, enableBanAnnounce, enableLiveLearn, enableDanmuWatch,
-    enableAiReplyAll, enableKeywordReply, enableDanmuLog
+    enableAiReplyAll, enableKeywordReply, enableDanmuLog, ladderMinutes, attackLadderMinutes
   });
   // 暂停期间用户手动改的开关，也记进快照，开播时按最新的来
   if (featuresPaused) {
@@ -3034,7 +3040,7 @@ app.post('/api/settings', async (req, res) => {
     if (changed) { liveFlagsSnapshot = snap; saveConfig({ liveFlagsSnapshot: snap }); }
   }
   pushLog('req', `[系统] 配置更新: 场控=${enableAutoBan ? '开' : '关'}, 首次警告=${enableWarning ? '开' : '关'}, 全量监听=${enableDanmuWatch ? '开' : '关'}, 粉丝牌回复=${enableAiReplyAll ? '开' : '关'}, 关键词回复=${enableKeywordReply ? '开' : '关'}`);
-  res.json({ success: true, roomId: ROOM_ID, realRoomId: wsState.realRoomId, roomHistory: (loadConfig().roomHistory || []), enableAutoBan, enableWarning, enableUnbanNotice, enableDanmuWatch, enableAiReplyAll, enableKeywordReply, enableDanmuLog, aiReplyMinMedal: AI_REPLY_MIN_MEDAL });
+  res.json({ success: true, roomId: ROOM_ID, realRoomId: wsState.realRoomId, roomHistory: (loadConfig().roomHistory || []), enableAutoBan, enableWarning, enableUnbanNotice, enableDanmuWatch, enableAiReplyAll, enableKeywordReply, enableDanmuLog, ladderMinutes, attackLadderMinutes, aiReplyMinMedal: AI_REPLY_MIN_MEDAL });
 });
 
 // 模拟开播/下播（测试用）：state=0 下播暂停，state=1 开播恢复
