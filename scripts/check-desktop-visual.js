@@ -61,8 +61,11 @@ async function waitForServer(child) {
         const page = await context.newPage();
         const pageErrors = [];
         page.on('pageerror', error => pageErrors.push(error.message));
-        const response = await page.goto(baseUrl + route, { waitUntil: 'networkidle', timeout: 20000 });
+        const response = await page.goto(baseUrl + route, { waitUntil: 'domcontentloaded', timeout: 20000 });
         if (!response || !response.ok()) failures.push(`${viewport.name} ${route}: HTTP ${response ? response.status() : 'no response'}`);
+        // SSE connections remain open; wait for rendering rather than network idle.
+        await page.locator('body').waitFor({ state: 'visible' });
+        await page.waitForTimeout(750);
         const title = await page.title();
         if (!title || !title.includes(expectedTitle)) failures.push(`${viewport.name} ${route}: 页面标题异常（${title}）`);
         const layout = await page.evaluate(() => ({
