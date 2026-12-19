@@ -1226,14 +1226,24 @@ const VIOLATION_WINDOW_MS = 7 * 24 * 3600 * 1000;   // 7 天内累计
 const OBSERVE_MS = 24 * 3600 * 1000;                // 解禁后 24h 观察期
 let enableLadder = STARTUP_CFG.enableLadder !== false;
 
-// 阶梯：0=警告，之后按分钟/小时递增
-// 广告/违规词库的阶梯：警告 → 10 分钟 → 1 小时 → 24 小时
-const LADDER = [
-  { label: '警告', hours: 0 },
-  { label: '禁言10分钟', minutes: 10 },
-  { label: '禁言1小时', hours: 1 },
-  { label: '禁言24小时', hours: 24 }
-];
+// 阶梯配置统一以分钟保存；0 表示警告，旧配置缺少字段时沿用原默认值。
+const DEFAULT_LADDER_MINUTES = [0, 10, 60, 1440];
+function validateLadderMinutes(value) {
+  if (!Array.isArray(value) || value.length < 2 || value.length > 8) return null;
+  const minutes = value.map(Number);
+  if (minutes.some((n, i) => !Number.isInteger(n) || n < 0 || n > 43200 || (i === 0 ? n !== 0 : n <= minutes[i - 1]))) return null;
+  return minutes;
+}
+function ladderLabel(minutes) {
+  if (minutes === 0) return '警告';
+  if (minutes % 60 === 0) return '禁言' + (minutes / 60) + '小时';
+  return '禁言' + minutes + '分钟';
+}
+function buildLadder(minutes) {
+  return minutes.map(value => ({ label: ladderLabel(value), minutes: value }));
+}
+let ladderMinutes = validateLadderMinutes(STARTUP_CFG.ladderMinutes) || DEFAULT_LADDER_MINUTES.slice();
+let LADDER = buildLadder(ladderMinutes);
 
 let violationDB = {};
 function loadViolations() {
@@ -1527,13 +1537,9 @@ function attackHit(text) {
   return targeted ? word : '';
 }
 
-// 攻击主播：第 1 次禁言 10 分钟，第 2 次 1 小时，第 3 次 24 小时
-const ATK_LADDER = [
-  { label: '警告', hours: 0 },
-  { label: '禁言10分钟', minutes: 10 },
-  { label: '禁言1小时', hours: 1 },
-  { label: '禁言24小时', hours: 24 }
-];
+// 护主阶梯默认与场控阶梯相同，但可单独配置。
+let attackLadderMinutes = validateLadderMinutes(STARTUP_CFG.attackLadderMinutes) || DEFAULT_LADDER_MINUTES.slice();
+let ATK_LADDER = buildLadder(attackLadderMinutes);
 
 function registerAttack(uid, uname, text, word) {
   const key = 'atk:' + (uid || uname);
