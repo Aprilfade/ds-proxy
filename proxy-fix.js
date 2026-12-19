@@ -23,6 +23,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+const { truncateLogIfNeeded } = require('./scripts/log-rotation');
 
 const app = express();
 app.use(express.json({ limit: '2mb' }));
@@ -395,8 +396,23 @@ function recordUsage(kind, usage) {
 const logs = [];
 const MAX_LOGS = 200;
 const clients = new Set();
+const PROXY_LOG_FILE = path.join(__dirname, 'proxy-run.log');
+
+function rotateProxyLogIfNeeded() {
+  try {
+    if (truncateLogIfNeeded(PROXY_LOG_FILE)) console.warn('[日志] proxy-run.log 超过 5MB，已截断');
+  } catch (e) {
+    console.error('[日志] proxy-run.log 轮转失败:', e.message);
+  }
+}
+
+// 后台启动器通过 stdout 重定向持续写入同一个文件句柄；原位截断可让后续日志继续写入。
+rotateProxyLogIfNeeded();
+const logRotationTimer = setInterval(rotateProxyLogIfNeeded, 30 * 1000);
+if (logRotationTimer.unref) logRotationTimer.unref();
 
 function pushLog(type, message) {
+  rotateProxyLogIfNeeded();
   const entry = { time: new Date().toLocaleTimeString('zh-CN', { hour12: false }), type, message };
   logs.push(entry);
   if (logs.length > MAX_LOGS) logs.shift();
