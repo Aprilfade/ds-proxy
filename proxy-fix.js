@@ -4218,11 +4218,9 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
 .controls .switch-label { display:grid !important; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto auto; align-items:center; gap:5px 10px !important; min-width:0; min-height:66px; padding:9px 10px !important; border:1px solid #344b68 !important; border-radius:9px !important; background:linear-gradient(145deg,#1a2b42,#111b2d) !important; box-shadow:inset 0 1px #fff1,0 3px 10px #0003 !important; }
 .controls .switch-label > span:first-child { grid-column:1; grid-row:1; min-width:0; color:#dce9f8; font-size:12px; line-height:1.35; }
 .controls .switch-label .switch-state { grid-column:1; grid-row:2; justify-self:start; padding:2px 7px; border:1px solid #536176; border-radius:999px; background:#263448; color:#aab8ca; font-size:10px; line-height:1.35; }
-.controls .switch-label .switch-state::before { content:"已关闭"; }
 .controls .switch-label:has(input:checked) { border-color:#328d87 !important; box-shadow:inset 3px 0 #48dfc1,0 0 14px #39d6b51c !important; }
 .controls .switch-label:has(input:checked) > span:first-child { color:#effffb; }
 .controls .switch-label:has(input:checked) .switch-state { border-color:#278f7d; background:#123d3b; color:#75f0d2; }
-.controls .switch-label:has(input:checked) .switch-state::before { content:"已启用"; }
 .controls .switch { grid-column:2; grid-row:1 / span 2; }
 .controls .switch input:focus-visible + .slider { outline:2px solid #a3f7ff; outline-offset:4px; }
 @media(max-width:1050px) { .controls { grid-template-columns:repeat(2,minmax(0,1fr)); } }
@@ -4772,7 +4770,7 @@ app.get('/dashboard', (req, res) => {
         <h2 class="control-group-title">场控防护</h2>
       <label class="switch-label">
         <span>场控拦截</span>
-        <span class="switch-state" aria-hidden="true"></span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleAutoBan">
           <span class="slider"></span>
@@ -5029,6 +5027,15 @@ app.get('/dashboard', (req, res) => {
   const toggleUnbanNotice = document.getElementById('toggleUnbanNotice');
   const toggleDanmuLog = document.getElementById('toggleDanmuLog');
 
+  function syncFeatureControlStates() {
+    document.querySelectorAll('.controls .switch-label').forEach(label => {
+      const input = label.querySelector('input[type="checkbox"]');
+      const state = label.querySelector('.switch-state');
+      if (input && state) state.textContent = input.checked ? '已启用' : '已关闭';
+    });
+  }
+  document.querySelector('.controls').addEventListener('change', syncFeatureControlStates);
+
   async function loadSettings() {
     try {
       const data = await (await fetch('/api/settings')).json();
@@ -5051,6 +5058,7 @@ app.get('/dashboard', (req, res) => {
       document.getElementById('attackLadderMinutes').value = (data.attackLadderMinutes || [0, 10, 60, 1440]).join(', ');
       if (data.roomId) document.getElementById('roomInput').value = data.roomId;
       renderRoomChips(data.roomHistory, data.roomId);
+      syncFeatureControlStates();
     } catch(e) {}
   }
   function updateSettings(key, val) {
