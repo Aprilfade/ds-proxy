@@ -13,7 +13,7 @@ const samples = JSON.parse(fs.readFileSync(path.join(__dirname, 'reply-samples.j
 const tierStart = source.indexOf('let bossUids =');
 const tierEnd = source.indexOf('function tierStyle', tierStart);
 const intentStart = source.indexOf('const MUTE_ASK =');
-const intentEndMatch = /\\r?\\n\\r?\\nconst LEARN_INTERVAL_MS/.exec(source.slice(intentStart));
+const intentEndMatch = /\r?\n\r?\nconst LEARN_INTERVAL_MS/.exec(source.slice(intentStart));
 const intentEnd = intentEndMatch ? intentStart + intentEndMatch.index : -1;
 
 assert.notEqual(tierStart, -1, '找不到粉丝档位规则');
@@ -21,9 +21,9 @@ assert.notEqual(tierEnd, -1, '找不到粉丝档位规则结束位置');
 assert.notEqual(intentStart, -1, '找不到回复意图规则');
 assert.notEqual(intentEnd, -1, '找不到回复意图规则结束位置');
 
-const code = source.slice(tierStart, tierEnd) + '\\n' +
+const code = source.slice(tierStart, tierEnd) + '\n' +
   source.slice(intentStart, intentEnd) +
-  '\\n;({ fanTier, classifyDanmuRoute, shouldSearchReply })';
+  '\n;({ fanTier, classifyDanmuRoute, shouldSearchReply })';
 const rules = new vm.Script(code, { filename: 'proxy-fix.js:reply-routing' })
   .runInNewContext({ STARTUP_CFG: { bossUids: ['boss-sample'] } });
 
