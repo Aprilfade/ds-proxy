@@ -3948,6 +3948,7 @@ app.get('/mobile', (req, res) => {
     fetch("/api/unban",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tuid:uid,uname:uname})}).then(function(r){return r.json();}).then(function(d){
       if(!d.ok){document.getElementById("mTip").textContent="解禁失败："+(d.error||"");return;}
       return fetch("/api/bans?fresh=1",{cache:"no-store"}).then(function(r){return r.json();}).then(function(state){
+        if(state.error){document.getElementById("mTip").textContent="已提交解禁，但禁言状态刷新失败："+state.error;return;}
         var stillBanned=(state.records||[]).some(function(item){return String(item.tuid)===uid;})||(state.pending||[]).some(function(item){return String(item.tuid)===uid;});
         document.getElementById("mTip").textContent=stillBanned?"已提交解禁，刷新后仍有该用户的禁言记录":"已解禁 "+(d.uname||uname);
       });
