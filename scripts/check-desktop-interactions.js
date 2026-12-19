@@ -24,7 +24,7 @@ async function checkDashboardFeatureControls(browser, baseUrl, failures) {
   });
   try {
     await page.goto(baseUrl + '/dashboard', { waitUntil: 'domcontentloaded' });
-    await page.locator('#toggleDanmuLog').waitFor();
+    await page.locator('#toggleDanmuLog').waitFor({ state: 'attached' });
     await page.waitForFunction(() => document.getElementById('toggleAutoBan').checked === true);
     assert.equal(await page.locator('.control-group').count(), 3);
     assert.deepEqual(await page.locator('.control-group-title').allTextContents(), ['场控防护', 'AI 互动', '监听与记录']);
@@ -32,7 +32,7 @@ async function checkDashboardFeatureControls(browser, baseUrl, failures) {
     assert.equal(await page.locator('#toggleAutoBan').locator('xpath=ancestor::label').locator('.switch-state').innerText(), '已启用');
     assert.equal(await page.locator('#toggleWarning').locator('xpath=ancestor::label').locator('.switch-state').innerText(), '已关闭');
     const saveResponse = page.waitForResponse(response => response.url().includes('/api/settings') && response.request().method() === 'POST');
-    await page.locator('#toggleWarning').check();
+    await page.locator('#toggleWarning').locator('xpath=ancestor::label').click();
     await saveResponse;
     assert.equal(await page.locator('#toggleWarning').locator('xpath=ancestor::label').locator('.switch-state').innerText(), '已启用');
     assert.deepEqual(posts, [{ enableWarning: true }]);
