@@ -31,10 +31,10 @@ async function checkDashboardFeatureControls(browser, baseUrl, failures) {
     assert.equal(await page.locator('.controls input[type="checkbox"]').count(), 14);
     assert.equal(await page.locator('#toggleAutoBan').locator('xpath=ancestor::label').locator('.switch-state').innerText(), '已启用');
     assert.equal(await page.locator('#toggleWarning').locator('xpath=ancestor::label').locator('.switch-state').innerText(), '已关闭');
+    const saveResponse = page.waitForResponse(response => response.url().includes('/api/settings') && response.request().method() === 'POST');
     await page.locator('#toggleWarning').check();
-    await page.waitForFunction(() => document.getElementById('toggleWarning').checked);
-    await page.waitForFunction(() => window.__dashboardSettingsPostSeen === true, { timeout: 1000 }).catch(() => {});
-    await page.waitForTimeout(100);
+    await saveResponse;
+    assert.equal(await page.locator('#toggleWarning').locator('xpath=ancestor::label').locator('.switch-state').innerText(), '已启用');
     assert.deepEqual(posts, [{ enableWarning: true }]);
     console.log('通过 交互 /dashboard：14 个开关分组、服务端状态呈现与单项设置提交（API 已拦截）');
   } catch (error) {
