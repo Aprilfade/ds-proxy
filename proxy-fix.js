@@ -1311,8 +1311,8 @@ function planViolation(identifier) {
   const observing = !!(rec.unbanAt && now < rec.unbanAt + OBSERVE_MS);
   if (observing) count += 1;
 
-  // 如果开了「首次警告」，就在阶梯前面插一档警告
-  const ladder = enableWarning ? [{ label: '警告', hours: 0 }].concat(LADDER) : LADDER;
+  // LADDER 配置首项本身就是 0 分钟警告；关闭首次警告时跳过该档，避免重复插入警告。
+  const ladder = enableWarning ? LADDER : LADDER.filter(item => Number(item.minutes) > 0);
   const idx = Math.min(count - 1, ladder.length - 1);
 
   const step = enableLadder ? ladder[idx] : LADDER[LADDER.length - 1];
