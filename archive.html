@@ -64,6 +64,26 @@
   .item.guard .text { color: #a78bfa; }
   .empty { color: #484f58; text-align: center; padding: 40px; font-size: 13px; }
   .drop { outline: 2px dashed rgba(251,114,153,.6); outline-offset: -8px; }
+
+  /* P0 desktop visual system */
+  :root { color-scheme:dark; --bg:#0b1220; --bg2:#151e2e; --bd:#29364b; --dim:#a0aec2; --blue:#7cb8ff; --pink:#e9a0bb; }
+  body { background:#0b1220; color:#e2e8f0; font-family:"Segoe UI","Microsoft YaHei",sans-serif; padding:20px clamp(12px,2.5vw,40px); }
+  header { background:#151e2e; border:1px solid #29364b; border-radius:14px; padding:16px 20px; gap:12px; }
+  header h1 { color:#f1f5ff; font-size:22px; }
+  header a { color:#7cb8ff; background:#20314a; padding:8px 12px; border-radius:8px; white-space:nowrap; }
+  header a:hover { background:#30486a; text-decoration:none; }
+  input:not([type=checkbox]),textarea,select { background:#0e1727; border:1px solid #35465f; color:#e2e8f0; border-radius:8px; padding:8px 10px; }
+  button:not(.x) { min-height:32px; }
+  button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible { outline:2px solid #7cb8ff; outline-offset:2px; }
+  .empty { color:#a0aec2; }
+  .cards { padding:16px 0; display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); }
+  .card,.chart { border-radius:14px; padding:18px; min-width:0; }
+  .card .v { font-size:28px; font-variant-numeric:tabular-nums; }
+  .charts { padding:0 0 16px; }
+  .filters,.meta { padding:12px 0; }
+  .list { padding:12px 18px; background:#151e2e; border:1px solid #29364b; border-radius:14px; }
+  .item { padding:9px 0; border-color:#29364b; }
+  .rowbar .b i { background:#649ee9; }
 </style>
 </head>
 <body>
