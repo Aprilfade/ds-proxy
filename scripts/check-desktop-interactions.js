@@ -44,8 +44,61 @@ async function checkDashboardFeatureControls(browser, baseUrl, failures) {
   }
 }
 
+async function checkDashboardLogWorkbench(browser, baseUrl, failures) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const fixtures = [
+    { type: 'req', time: '12:00:01', message: 'GET /dashboard' },
+    { type: 'search', time: '12:00:02', message: 'search cycling team' },
+    { type: 'reply', time: '12:00:03', message: 'AI reply sent' },
+    { type: 'error', time: '12:00:04', message: 'ban denied for user 1001' }
+  ];
+  await page.route('**/api/settings', route => route.fulfill({ json: {
+    enableAutoBan: true, enableWarning: false, enableDanmuWatch: true,
+    enableAiReplyAll: true, enableKeywordReply: false, enableLadder: true,
+    enableIdleChat: false, enableReplyVeteran: true, enableReplyBoss: false,
+    enableAttackGuard: true, enableLiveLearn: false, enableAiReview: true,
+    enableUnbanNotice: false, enableDanmuLog: true,
+    ladderMinutes: [0, 10, 60, 1440], attackLadderMinutes: [0, 10, 60, 1440],
+    roomId: '10001', roomHistory: []
+  } }));
+  await page.route('**/events', route => route.fulfill({
+    status: 200,
+    headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' },
+    body: 'retry: 3600000\\n\\n' + fixtures.map(entry => 'data: ' + JSON.stringify(entry) + '\\n\\n').join('')
+  }));
+  try {
+    await page.goto(baseUrl + '/dashboard', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.querySelectorAll('#logs .log-entry').length === 4);
+    assert.equal(await page.locator('#logCount').innerText(), '4 / 4 条');
+    await page.locator('#logTypeFilter').selectOption('error');
+    assert.equal(await page.locator('#logs .log-entry:visible').count(), 1);
+    assert.match(await page.locator('#logs .log-entry:visible').innerText(), /ban denied/);
+    await page.locator('#logTypeFilter').selectOption('all');
+    await page.locator('#logSearch').fill('cycling team');
+    assert.equal(await page.locator('#logs .log-entry:visible').count(), 1);
+    await page.locator('#logSearch').fill('no matching entry');
+    assert.equal(await page.locator('#logs .log-entry:visible').count(), 0);
+    await page.locator('#logSearch').clear();
+    await page.locator('#logFollow').click();
+    assert.equal(await page.locator('#logFollow').getAttribute('aria-pressed'), 'false');
+    assert.equal(await page.locator('#logFollow').innerText(), '恢复跟随');
+    await page.locator('#logFollow').click();
+    assert.equal(await page.locator('#logFollow').getAttribute('aria-pressed'), 'true');
+    await page.locator('#logClear').click();
+    assert.equal(await page.locator('#logs .log-entry').count(), 0);
+    assert.equal(await page.locator('#logCount').innerText(), '0 / 0 条');
+    console.log('通过 交互 /dashboard 日志工作台：SSE、类型筛选、关键词搜索、跟随开关与清空视图');
+  } catch (error) {
+    failures.push('交互 /dashboard 日志工作台：' + error.message);
+  } finally {
+    await context.close();
+  }
+}
+
 async function runDesktopInteractionChecks(browser, baseUrl, failures) {
   await checkDashboardFeatureControls(browser, baseUrl, failures);
+  await checkDashboardLogWorkbench(browser, baseUrl, failures);
   // 词库：模拟 API，验证搜索过滤和批量导入请求体，不写真实词库。
   {
     const context = await browser.newContext();
