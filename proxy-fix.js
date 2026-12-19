@@ -4234,6 +4234,7 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
 .workspace-nav a:focus-visible { outline:2px solid #a3f7ff !important; outline-offset:3px; }
 @media(max-width:760px) { .workspace-nav { gap:6px; } .workspace-nav a { min-height:32px; padding:5px 8px; font-size:11px; } }
 </style>
+
 <header>
   <h1>💬 弹幕流</h1>
   <nav class="workspace-nav" aria-label="工作区导航">
@@ -4625,6 +4626,7 @@ app.get('/dashboard', (req, res) => {
   @media(prefers-reduced-motion:reduce) { header a,button,.switch-label { transition:none; } }
 
   body { background-attachment:fixed; }
+
   .command-grid { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr); gap:16px; align-items:start; }
   .command-column { display:grid; gap:12px; min-width:0; }
   .command-column .bar { min-width:0; }
@@ -4744,6 +4746,7 @@ app.get('/dashboard', (req, res) => {
   .telemetry-panel small { color:#a0b9d0; }
   .telemetry-panel polyline { fill:none; stroke-width:2.5; vector-effect:non-scaling-stroke; stroke-linejoin:round; stroke-linecap:round; }
 </style>
+
 </head>
 <body>
 <style>
@@ -4752,6 +4755,26 @@ app.get('/dashboard', (req, res) => {
 .workspace-nav a[aria-current="page"] { color:#f2fbff !important; border-color:#8af4ff !important; background:linear-gradient(120deg,#12648a,#49306e) !important; box-shadow:inset 0 1px #fff4,0 0 18px #43dfff44 !important; }
 .workspace-nav a:focus-visible { outline:2px solid #a3f7ff !important; outline-offset:3px; }
 @media(max-width:760px) { .workspace-nav { gap:6px; } .workspace-nav a { min-height:32px; padding:5px 8px; font-size:11px; } }
+</style>
+<style>
+
+  /* P0 desktop workspace balance: room overview, moderation tools and live logs */
+  .command-grid { display:grid !important; grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.2fr) !important; gap:16px; align-items:start; }
+  .command-column { min-width:0; align-content:start; }
+  .command-column .metrics { grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); }
+  .command-column .metrics > span b { font-size:clamp(14px,1vw,18px) !important; line-height:1.2; white-space:nowrap; }
+  .command-column .metrics > span:first-child,.command-column .metrics > #roomChips,.command-column .metrics > .testbox { grid-column:1/-1; }
+  .command-column[aria-label="实时运行日志"] #logs { height:clamp(420px,65vh,900px); }
+  @media(max-width:1350px) and (min-width:1051px) {
+    .command-grid { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
+    .command-column[aria-label="实时运行日志"] { grid-column:1/-1; }
+    .command-column[aria-label="实时运行日志"] #logs { height:clamp(300px,45vh,560px); }
+  }
+  @media(max-width:1050px) {
+    .command-grid { grid-template-columns:minmax(0,1fr) !important; }
+    .command-column[aria-label="实时运行日志"] { grid-column:auto; }
+    .command-column[aria-label="实时运行日志"] #logs { height:clamp(300px,45vh,560px); }
+  }
 </style>
 <header>
   <div style="display:flex; align-items:center; gap:20px;">
@@ -4893,7 +4916,7 @@ app.get('/dashboard', (req, res) => {
 <section class="hud-deck" aria-label="实时遥测概览"><div class="hud-wing"><div class="hud-stat"><small>01 / 已收弹幕</small><strong id="hudDanmu">0</strong></div><div class="hud-stat"><small>02 / AI 回复</small><strong id="hudAi">0</strong></div></div><div class="hud-core"><i class="hud-ring" aria-hidden="true"></i><i class="hud-ring" aria-hidden="true"></i><i class="hud-ring" aria-hidden="true"></i><div class="hud-core-label">NEURAL<strong>CORE</strong>CONTROL</div></div><div class="hud-wing"><div class="hud-stat"><small>03 / 直播状态</small><strong id="hudLive">--</strong></div><div class="hud-stat"><small>04 / 待解禁</small><strong id="hudPending">0</strong></div></div></section>
 <section class="telemetry-panel" aria-label="实时增量趋势"><div class="telemetry-head"><h2>实时信号 / TELEMETRY</h2><div class="telemetry-legend"><span>● 弹幕 <b id="trendDanmu">--</b></span><span>● AI 回复 <b id="trendAi">--</b></span></div></div><svg viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="最近采样的弹幕和 AI 回复增量"><g stroke="#4b7590" opacity=".35"><path d="M0 10H600 M0 35H600 M0 60H600 M0 85H600 M0 110H600"/></g><polyline id="trendDanmuLine" stroke="#6af4ff"/><polyline id="trendAiLine" stroke="#d0a4ff"/></svg><small id="trendNote">等待首次有效采样 · 每 5 秒采样，最多 60 个点</small></section>
 <main class="command-grid">
-<section class="command-column" aria-label="直播与场控">
+<section class="command-column" aria-label="直播与房间管理">
 <div class="section-title command-heading">直播状态与房间管理</div>
 <div class="bar metrics">
   <span>房间号：<input id="roomInput" class="small" style="width:110px" placeholder="直播间号">
@@ -4915,6 +4938,8 @@ app.get('/dashboard', (req, res) => {
     <button id="tBtn">演练拦截</button>
   </div>
 </div>
+</section>
+<section class="command-column" aria-label="场控与策略">
 <h2 class="section-title command-heading">场控与策略</h2>
 <div class="bar" style="gap:10px;flex-wrap:wrap">
   <strong>处罚阶梯（分钟）</strong>
