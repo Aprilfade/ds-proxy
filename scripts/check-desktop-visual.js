@@ -13,7 +13,7 @@ const routes = [
   ['/danmu', '弹幕流'],
   ['/words', '词库管理'],
   ['/archive', '弹幕存档'],
-  ['/reports', '场次复盘']
+  ['/reports', '复盘报告']
 ];
 const viewports = [
   { name: '1920x1080', width: 1920, height: 1080 },
