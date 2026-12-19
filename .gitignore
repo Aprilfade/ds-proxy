@@ -1,0 +1,29 @@
+# 运行时 / 隐私数据（不要上传）
+secrets.json
+config.json
+config.local.json
+cert.pfx
+*.log
+logs/
+reports/
+usage.json
+violations.json
+bans.json
+words.json
+mine-last.json
+mine-raw.json
+mine-users.json
+*.jsonl
+
+# 备份
+*.bak
+*.backup-*.js
+
+# 依赖
+node_modules/
+
+# 其他工具（独立项目）
+clipboard/
+*.lnk
+# 切片雷达（独立工具）
+*切片雷达*.bat

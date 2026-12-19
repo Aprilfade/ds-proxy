@@ -1,0 +1,1752 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>词库管理 - 鱼鱼猫</title>
+<style>
+  :root { --pink:#fb7299; --blue:#00aeec; --bg:#0d1117; --bg2:#161b22; --bd:#30363d; --dim:#8b949e; --green:#3ddc97; --red:#f85149; --yellow:#f5c542; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; background: var(--bg); color: #e6e9ef; min-height: 100vh; }
+  header { padding: 10px 20px; background: linear-gradient(180deg,#161b22,#12161d); border-bottom: 1px solid var(--bd); display: flex; align-items: center; gap: 14px; flex-wrap: wrap; position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 16px; font-weight: 700; color: var(--pink); }
+  header a { color: #58a6ff; font-size: 12px; text-decoration: none; }
+  header a:hover { text-decoration: underline; }
+  .wrap { padding: 18px 20px; display: flex; gap: 16px; flex-wrap: wrap; max-width: 1200px; }
+  .panel { background: var(--bg2); border: 1px solid var(--bd); border-radius: 12px; padding: 16px 18px; flex: 1; min-width: 340px; }
+  .panel h2 { font-size: 14px; margin-bottom: 12px; color: #f0f6fc; }
+  .panel h2 small { color: var(--dim); font-weight: 400; font-size: 11px; margin-left: 8px; }
+  textarea, input { width: 100%; background: #0d1117; border: 1px solid var(--bd); color: #e6e9ef; border-radius: 8px; padding: 8px 10px; font-size: 13px; font-family: inherit; }
+  textarea { height: 70px; resize: vertical; }
+  button { background: #21262d; border: 1px solid var(--bd); color: #e6e9ef; border-radius: 8px; padding: 6px 14px; font-size: 13px; cursor: pointer; }
+  button:hover { background: #30363d; }
+  button.primary { background: rgba(251,114,153,.18); border-color: var(--pink); color: var(--pink); }
+  .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .tag { display: inline-flex; align-items: center; gap: 6px; background: rgba(0,174,236,.12); border: 1px solid rgba(0,174,236,.35); color: var(--blue); border-radius: 14px; padding: 2px 10px; font-size: 12px; }
+  .tag .x { cursor: pointer; color: #6e7681; font-weight: 700; }
+  .tag .x:hover { color: var(--red); }
+  .tag.bad { background: rgba(251,114,153,.12); border-color: rgba(251,114,153,.4); color: var(--pink); }
+  .result { margin-top: 12px; font-size: 13px; line-height: 2; background: #0d1117; border: 1px solid var(--bd); border-radius: 8px; padding: 10px 12px; min-height: 40px; }
+  .ok { color: var(--green); } .no { color: var(--red); } .warn { color: var(--yellow); }
+  .muted { color: var(--dim); font-size: 12px; }
+  .switch-line { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-top: 12px; color: var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>📚 词库管理</h1>
+  <a href="/dashboard">← 监控面板</a>
+  <a href="/danmu">弹幕流</a>
+  <a href="/archive">弹幕存档</a>
+  <a href="/reports">复盘报告</a>
+  <span id="hint" style="margin-left:auto;font-size:12px;color:#8b949e"></span>
+</header>
+
+<div class="wrap">
+  <div class="panel">
+    <h2>🔍 词库测试器 <small>输入一句话，看会不会被判违规</small></h2>
+    <textarea id="testInput" placeholder="例如：加 V 代练 秒回 / 这个代练机制我没看懂"></textarea>
+    <div class="row">
+      <button class="primary" id="testBtn">测试</button>
+      <button id="whiteBtn">加进白名单</button>
+    </div>
+    <div class="result" id="testResult"><span class="muted">还没有测试</span></div>
+  </div>
+
+  <div class="panel">
+    <h2>🚫 违禁词 <small id="wordCount"></small></h2>
+    <div class="row">
+      <input id="wordInput" placeholder="输入一个词，回车添加">
+      <button id="addWord">添加</button>
+    </div>
+    <div class="tags" id="wordList"></div>
+  </div>
+
+  <div class="panel" style="flex-basis:100%">
+    <h2>🧠 实时学习 <small>每 5 分钟总结本场语境（喂给回复）+ 给场控建议词</small></h2>
+    <div class="row">
+      <button class="primary" id="learnRun">立即学习</button>
+      <button id="learnCtx">刷新本场语境</button>
+      <span id="learnHint" class="muted"></span>
+    </div>
+    <div id="learnCtxBox" class="muted" style="margin-top:8px;font-size:12px"></div>
+    <div id="learnBox" style="margin-top:10px"></div>
+  </div>
+
+  <div class="panel" style="flex-basis:100%">
+    <h2>🕵️ 自动挖掘 <small>用 AI 扫历史存档，挑出还没被词库覆盖的广告</small></h2>
+    <div class="row">
+      <select id="mineDate" style="background:#0d1117;border:1px solid #30363d;color:#e6e9ef;border-radius:8px;padding:8px 10px;font-size:13px;"></select>
+      <button class="primary" id="mineScan">扫存档</button>
+      <label style="display:inline-block;background:rgba(251,114,153,.15);border:1px solid rgba(251,114,153,.5);color:#fb7299;border-radius:8px;padding:6px 14px;font-size:13px;cursor:pointer;">扫 XML 文件<input type="file" id="mineFile" accept=".xml,.jsonl,.json,.txt" style="display:none"></label>
+      <button id="mineDir">扫整个录制目录</button>
+      <span id="mineHint" class="muted"></span>
+    </div>
+    <div id="mineList" style="margin-top:10px"></div>
+  </div>
+  <div class="panel">
+    <h2>👑 老板名单 <small>这些 uid 按老板对待（和大航海、35+ 牌子并列），可直接发「禁言 昵称」</small></h2>
+    <div class="row">
+      <input id="bossInput" placeholder="输入 uid（数字）">
+      <button id="addBoss">添加</button>
+    </div>
+    <div class="tags" id="bossList"></div>
+  </div>
+
+  <div class="panel">
+    <h2>🛡️ 护主词库 <small id="atkCount">攻击主播的词，独立于广告词库</small></h2>
+    <div class="row">
+      <input id="atkInput" placeholder="输入一个词，回车添加">
+      <button id="addAtk">添加</button>
+    </div>
+    <div class="tags" id="atkList"></div>
+  </div>
+
+  <div class="panel">
+    <h2>✅ 白名单 <small>AI 判定为误判的内容，命中也不再处罚</small></h2>
+    <div class="row">
+      <input id="whiteInput" placeholder="输入整句，加进白名单">
+      <button id="addWhite">添加</button>
+    </div>
+    <div class="switch-line">
+      <input type="checkbox" id="autoWhite" style="width:auto">
+      <span>AI 判误判时自动加白</span>
+    </div>
+    <div class="tags" id="whiteList"></div>
+  </div>
+</div>
+
+<script>
+  const hint = document.getElementById('hint');
+
+  function esc(s) { const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
+
+  async function load() {
+    const d = await (await fetch('/api/words')).json();
+    document.getElementById('wordCount').textContent = '共 ' + d.words.length + ' 个';
+    document.getElementById('wordList').innerHTML = d.words.map(w =>
+      '<span class="tag bad">' + esc(w) + '<span class="x" data-w="' + esc(w) + '">×</span></span>'
+    ).join('') || '<span class="muted">还没有词</span>';
+    document.getElementById('wordList').querySelectorAll('.x').forEach(el => {
+      el.onclick = async () => {
+        await fetch('/api/words', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ remove: el.dataset.w }) });
+        // ---------- 老板名单 ----------
+  async function loadBoss() {
+    const d = await (await fetch('/api/boss-list')).json();
+    document.getElementById('bossList').innerHTML = (d.uids || []).map(u =>
+      '<span class="tag">' + esc(u) + '<span class="x" data-w="' + esc(u) + '">×</span></span>'
+    ).join('') || '<span class="muted">还没有指定的老板</span>';
+    document.getElementById('bossList').querySelectorAll('.x').forEach(el => {
+      el.onclick = async () => {
+        await fetch('/api/boss-list', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ remove: el.dataset.w }) });
+        loadBoss();
+      };
+    });
+  }
+
+  document.getElementById('addBoss').onclick = async () => {
+    const v = document.getElementById('bossInput').value.trim();
+    if (!v) return;
+    await fetch('/api/boss-list', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add: v }) });
+    document.getElementById('bossInput').value = '';
+    loadBoss();
+  };
+  document.getElementById('bossInput').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('addBoss').click(); });
+
+  // ---------- 护主词库 ----------
+  async function loadAttack() {
+    const d = await (await fetch('/api/attack-words')).json();
+    document.getElementById('atkCount').textContent = '共 ' + d.words.length + ' 个（攻击主播，独立于广告词库）';
+    document.getElementById('atkList').innerHTML = d.words.map(w =>
+      '<span class="tag bad">' + esc(w) + '<span class="x" data-w="' + esc(w) + '">×</span></span>'
+    ).join('') || '<span class="muted">还没有词</span>';
+    document.getElementById('atkList').querySelectorAll('.x').forEach(el => {
+      el.onclick = async () => {
+        await fetch('/api/attack-words', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ remove: el.dataset.w }) });
+        loadBoss();
+  loadAttack();
+      };
+    });
+  }
+
+  document.getElementById('addAtk').onclick = async () => {
+    const v = document.getElementById('atkInput').value.trim();
+    if (!v) return;
+    await fetch('/api/attack-words', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add: v }) });
+    document.getElementById('atkInput').value = '';
+    loadBoss();
+  loadAttack();
+  };
+  document.getElementById('atkInput').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('addAtk').click(); });
+
+  // ---------- 自动挖掘 ----------
+  let mineResult = null;
+
+  async function loadMineDates() {
+    try {
+      const d = await (await fetch('/api/archive/list')).json();
+      const sel = document.getElementById('mineDate');
+      sel.innerHTML = '';
+      if (!d.list || !d.list.length) {
+        const o = document.createElement('option');
+        o.textContent = '没有存档';
+        sel.appendChild(o);
+        return;
+      }
+      d.list.forEach(it => {
+        const o = document.createElement('option');
+        o.value = it.date;
+        o.textContent = it.date + '（' + it.count + ' 条）';
+        sel.appendChild(o);
+      });
+    } catch (e) {}
+  }
+
+  document.getElementById('mineScan').onclick = async () => {
+    const date = document.getElementById('mineDate').value;
+    if (!date) return;
+    const btn = document.getElementById('mineScan');
+    const hintEl = document.getElementById('mineHint');
+    btn.disabled = true; btn.textContent = '扫描中...';
+    hintEl.textContent = '正在读存档并让 AI 判定，可能要十几秒';
+    try {
+      const r = await (await fetch('/api/mine/scan', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date })
+      })).json();
+      if (r.error) { hintEl.textContent = r.error; return; }
+      mineResult = r;
+      hintEl.textContent = '扫描 ' + r.scanned + ' 条弹幕，可疑用户 ' + r.candidates + ' 个，判定广告号 ' + r.found + ' 个';
+      renderMine();
+    } catch (e) { hintEl.textContent = '扫描失败: ' + e.message; }
+    btn.disabled = false; btn.textContent = '开始扫描';
+  };
+
+  // 从本地 XML / JSONL 里抽出弹幕文本
+  function parseXmlTexts(text) {
+    const clean = String(text).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+    const out = [];
+    for (const line of clean.split('\n')) {
+      const m = line.trim().match(/^<d\b[^>]*>([\s\S]*?)<\/d>\s*$/);
+      if (m) out.push(m[1]);
+    }
+    return out;
+  }
+
+  function parseJsonlTexts(text) {
+    const out = [];
+    for (const line of String(text).split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const e = JSON.parse(line);
+        const type = e.type || (e.isSC ? 'sc' : (e.isGift ? 'gift' : 'danmu'));
+        if (type === 'danmu' && e.text) out.push(e.text);
+      } catch (x) {}
+    }
+    return out;
+  }
+
+  document.getElementById('mineFile').addEventListener('change', async (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    const hintEl = document.getElementById('mineHint');
+    hintEl.textContent = '读取 ' + f.name + ' ...';
+    try {
+      const text = await f.text();
+      const texts = text.trim().startsWith('<') ? parseXmlTexts(text) : parseJsonlTexts(text);
+      if (!texts.length) { hintEl.textContent = '没从文件里读到弹幕'; return; }
+      hintEl.textContent = '读到 ' + texts.length + ' 条弹幕，正在让 AI 判定...';
+      const r = await (await fetch('/api/mine/scan-texts', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ texts, label: f.name })
+      })).json();
+      if (r.error) { hintEl.textContent = r.error; return; }
+      mineResult = r;
+      hintEl.textContent = f.name + '：' + r.scanned + ' 条弹幕，可疑用户 ' + r.candidates + ' 个，判定广告号 ' + r.found + ' 个';
+      renderMine();
+    } catch (e) {
+      hintEl.textContent = '读取失败: ' + e.message;
+    }
+    ev.target.value = '';
+  });
+
+  function renderMine() {
+    const box = document.getElementById('mineList');
+    const users = (mineResult && mineResult.users) || [];
+    if (!users.length) {
+      box.innerHTML = '<span class="muted">没发现行为可疑的用户</span>';
+      return;
+    }
+    const adUsers = users.filter(u => u.ad);
+    const ws = mineResult.wordSuggestions || [];
+
+    let html = '';
+    if (ws.length) {
+      html += '<div style="margin-bottom:8px;font-size:13px;color:#8b949e">建议加进词库的关键词（勾选后一键添加）：</div><div class="tags" style="margin-bottom:14px">';
+      html += ws.map(w => '<label class="tag" style="cursor:pointer"><input type="checkbox" checked data-word="' + esc(w.word) + '" style="width:auto;margin-right:2px"> ' + esc(w.word) + ' <span class="muted">×' + w.times + '</span></label>').join('');
+      html += '</div>';
+    }
+    html += '<div style="font-size:13px;color:#8b949e;margin-bottom:6px">可疑用户（' + adUsers.length + ' 个判定为广告号 / 共 ' + users.length + ' 个进候选）：</div>';
+    html += users.slice(0, 40).map(u => {
+      const color = u.ad ? '#fb7299' : '#8b949e';
+      const badge = u.ad ? '<span class="tag bad" style="margin-left:6px">广告号</span>' : '<span class="tag" style="margin-left:6px;opacity:.6">正常</span>';
+      const samples = (u.samples || []).slice(0, 3).map(s => '<div class="muted" style="padding-left:10px">· ' + esc(s) + '</div>').join('');
+      return '<div style="border-bottom:1px solid #21262d;padding:8px 0">' +
+        '<div><span style="color:' + color + ';font-weight:600">' + esc(u.name) + '</span>' + badge +
+          '<span class="muted" style="margin-left:8px">发言 ' + u.total + ' 条 · 可疑 ' + u.suspect + ' 条' + (u.links ? ' · 含链接 ' + u.links : '') + (u.nums ? ' · 含号码 ' + u.nums : '') + (u.repeat > 2 ? ' · 复读 ' + u.repeat : '') + '</span></div>' +
+        (u.reason ? '<div class="muted" style="padding-left:10px">判定理由：' + esc(u.reason) + '</div>' : '') +
+        samples +
+        ((u.words && u.words.length) ? '<div style="padding-left:10px;margin-top:4px">' + u.words.map(w => '<span class="tag">' + esc(w) + '</span>').join(' ') + '</div>' : '') +
+        '</div>';
+    }).join('');
+    html += '<div class="row"><button class="primary" id="mineApply">把勾选的词加进词库</button></div>';
+    box.innerHTML = html;
+    document.getElementById('mineApply').onclick = applyMine;
+  }
+  async function applyMine() {
+    const words = [...document.querySelectorAll('#mineList input[data-word]:checked')].map(el => el.dataset.word);
+    if (!words.length) return;
+    const r = await (await fetch('/api/mine/apply', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words })
+    })).json();
+    document.getElementById('mineHint').textContent = '已加入 ' + r.added.length + ' 个词：' + r.added.join('、');
+    load();
+  }
+
+  document.getElementById('mineDir').onclick = async () => {
+    const btn = document.getElementById('mineDir');
+    const hintEl = document.getElementById('mineHint');
+    btn.disabled = true; btn.textContent = '扫描中...';
+    hintEl.textContent = '正在读取整个录制目录（几百个文件，要几十秒）...';
+    try {
+      const r = await (await fetch('/api/mine/scan-dir', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      if (r.error) { hintEl.textContent = r.error; return; }
+      mineResult = r;
+      hintEl.textContent = r.files + ' 个文件 / ' + r.scanned + ' 条弹幕 · 可疑用户 ' + r.candidates + ' 个 · 判定广告号 ' + r.found + ' 个';
+      renderMine();
+    } catch (e) { hintEl.textContent = '扫描失败: ' + e.message; }
+    btn.disabled = false; btn.textContent = '扫整个录制目录';
+  };
+
+  // ---------- 实时学习 ----------
+  async function loadLearn() {
+    const d = await (await fetch('/api/learn')).json();
+    const box = document.getElementById('learnBox');
+    const hint = document.getElementById('learnHint');
+    const parts = [];
+    if (d.enabled === false) { hint.textContent = '实时学习已关闭（在监控面板顶部打开）'; }
+    else if (d.running) hint.textContent = '正在学习...';
+    else if (d.lastRun) hint.textContent = '上次学习：' + new Date(d.lastRun).toLocaleTimeString('zh-CN', { hour12: false }) + ' · 看了 ' + d.checked + ' 条';
+    else hint.textContent = '还没跑过，点「立即学习」试试';
+
+    const render = (list, kind, label) => {
+      if (!list || !list.length) return '<div class="muted" style="margin-bottom:8px">' + label + '：暂无建议</div>';
+      return '<div style="margin-bottom:10px"><div style="font-size:13px;color:#8b949e;margin-bottom:4px">' + label + '</div><div class="tags">' +
+        list.map(x => '<label class="tag" style="cursor:pointer"><input type="checkbox" checked data-word="' + esc(x.word) + '" data-kind="' + kind + '" style="width:auto;margin-right:2px"> ' + esc(x.word) + '</label>').join('') +
+        '</div><div class="muted" style="font-size:11px;margin-top:2px">例：' + list.map(x => esc(x.sample)).slice(0, 2).join(' / ') + '</div></div>';
+    };
+    const cx = d.ctx || {};
+    document.getElementById('learnCtxBox').innerHTML = cx.updatedAt
+      ? '<b>本场语境</b>（' + new Date(cx.updatedAt).toLocaleTimeString('zh-CN', { hour12: false }) + '）：在播 ' + esc(cx.game || '-') + ' · 聊 ' + esc(cx.topics || '-') + (cx.memes && cx.memes.length ? ' · 梗 ' + cx.memes.map(esc).join('、') : '')
+      : '<b>本场语境</b>：还没生成（点「刷新本场语境」）';
+    box.innerHTML = render(d.ads, 'ads', '广告/引流') + render(d.attacks, 'attacks', '攻击主播') +
+      '<div class="row"><button class="primary" id="learnAdopt">采纳勾选的词</button></div>';
+    document.getElementById('learnAdopt').onclick = adoptLearn;
+  }
+
+  async function adoptLearn() {
+    const boxes = [...document.querySelectorAll('#learnBox input[data-word]:checked')];
+    const ads = boxes.filter(b => b.dataset.kind === 'ads').map(b => b.dataset.word);
+    const attacks = boxes.filter(b => b.dataset.kind === 'attacks').map(b => b.dataset.word);
+    if (ads.length) await fetch('/api/learn/adopt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words: ads, kind: 'ads' }) });
+    if (attacks.length) await fetch('/api/learn/adopt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words: attacks, kind: 'ads' }) });
+    document.getElementById('learnHint').textContent = '已采纳 ' + (ads.length + attacks.length) + ' 个词';
+    load();
+    loadBoss();
+  loadAttack();
+  loadLearn();
+  }
+
+  document.getElementById('learnCtx').onclick = async () => {
+    const btn = document.getElementById('learnCtx');
+    btn.disabled = true; btn.textContent = '生成中...';
+    try {
+      const r = await (await fetch('/api/learn/ctx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      if (!r.ok) alert('生成失败（可能弹幕太少或实时学习没开）');
+    } catch (e) {}
+    btn.disabled = false; btn.textContent = '刷新本场语境';
+    loadBoss();
+  loadAttack();
+  loadLearn();
+  };
+
+  document.getElementById('learnRun').onclick = async () => {
+    if ((await (await fetch('/api/learn')).json()).enabled === false) { alert('实时学习已关闭，请先在监控面板顶部打开开关'); return; }
+    const btn = document.getElementById('learnRun');
+    btn.disabled = true; btn.textContent = '学习中...';
+    try {
+      await fetch('/api/learn/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    } catch (e) {}
+    btn.disabled = false; btn.textContent = '立即学习';
+    loadBoss();
+  loadAttack();
+  loadLearn();
+  };
+
+  loadBoss();
+  loadAttack();
+  loadLearn();
+
+  loadMineDates();
+  load();
+      };
+    });
+
+    document.getElementById('autoWhite').checked = d.autoWhitelist !== false;
+    document.getElementById('whiteList').innerHTML = (d.whitelist || []).map(w =>
+      '<span class="tag">' + esc(w) + '<span class="x" data-w="' + esc(w) + '">×</span></span>'
+    ).join('') || '<span class="muted">还没有白名单</span>';
+    document.getElementById('whiteList').querySelectorAll('.x').forEach(el => {
+      el.onclick = async () => {
+        await fetch('/api/whitelist?text=' + encodeURIComponent(el.dataset.w), { method: 'DELETE' });
+        // ---------- 老板名单 ----------
+  async function loadBoss() {
+    const d = await (await fetch('/api/boss-list')).json();
+    document.getElementById('bossList').innerHTML = (d.uids || []).map(u =>
+      '<span class="tag">' + esc(u) + '<span class="x" data-w="' + esc(u) + '">×</span></span>'
+    ).join('') || '<span class="muted">还没有指定的老板</span>';
+    document.getElementById('bossList').querySelectorAll('.x').forEach(el => {
+      el.onclick = async () => {
+        await fetch('/api/boss-list', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ remove: el.dataset.w }) });
+        loadBoss();
+      };
+    });
+  }
+
+  document.getElementById('addBoss').onclick = async () => {
+    const v = document.getElementById('bossInput').value.trim();
+    if (!v) return;
+    await fetch('/api/boss-list', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add: v }) });
+    document.getElementById('bossInput').value = '';
+    loadBoss();
+  };
+  document.getElementById('bossInput').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('addBoss').click(); });
+
+  // ---------- 护主词库 ----------
+  async function loadAttack() {
+    const d = await (await fetch('/api/attack-words')).json();
+    document.getElementById('atkCount').textContent = '共 ' + d.words.length + ' 个（攻击主播，独立于广告词库）';
+    document.getElementById('atkList').innerHTML = d.words.map(w =>
+      '<span class="tag bad">' + esc(w) + '<span class="x" data-w="' + esc(w) + '">×</span></span>'
+    ).join('') || '<span class="muted">还没有词</span>';
+    document.getElementById('atkList').querySelectorAll('.x').forEach(el => {
+      el.onclick = async () => {
+        await fetch('/api/attack-words', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ remove: el.dataset.w }) });
+        loadBoss();
+  loadAttack();
+      };
+    });
+  }
+
+  document.getElementById('addAtk').onclick = async () => {
+    const v = document.getElementById('atkInput').value.trim();
+    if (!v) return;
+    await fetch('/api/attack-words', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add: v }) });
+    document.getElementById('atkInput').value = '';
+    loadBoss();
+  loadAttack();
+  };
+  document.getElementById('atkInput').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('addAtk').click(); });
+
+  // ---------- 自动挖掘 ----------
+  let mineResult = null;
+
+  async function loadMineDates() {
+    try {
+      const d = await (await fetch('/api/archive/list')).json();
+      const sel = document.getElementById('mineDate');
+      sel.innerHTML = '';
+      if (!d.list || !d.list.length) {
+        const o = document.createElement('option');
+        o.textContent = '没有存档';
+        sel.appendChild(o);
+        return;
+      }
+      d.list.forEach(it => {
+        const o = document.createElement('option');
+        o.value = it.date;
+        o.textContent = it.date + '（' + it.count + ' 条）';
+        sel.appendChild(o);
+      });
+    } catch (e) {}
+  }
+
+  document.getElementById('mineScan').onclick = async () => {
+    const date = document.getElementById('mineDate').value;
+    if (!date) return;
+    const btn = document.getElementById('mineScan');
+    const hintEl = document.getElementById('mineHint');
+    btn.disabled = true; btn.textContent = '扫描中...';
+    hintEl.textContent = '正在读存档并让 AI 判定，可能要十几秒';
+    try {
+      const r = await (await fetch('/api/mine/scan', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date })
+      })).json();
+      if (r.error) { hintEl.textContent = r.error; return; }
+      mineResult = r;
+      hintEl.textContent = '扫描 ' + r.scanned + ' 条弹幕，可疑用户 ' + r.candidates + ' 个，判定广告号 ' + r.found + ' 个';
+      renderMine();
+    } catch (e) { hintEl.textContent = '扫描失败: ' + e.message; }
+    btn.disabled = false; btn.textContent = '开始扫描';
+  };
+
+  // 从本地 XML / JSONL 里抽出弹幕文本
+  function parseXmlTexts(text) {
+    const clean = String(text).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+    const out = [];
+    for (const line of clean.split('\n')) {
+      const m = line.trim().match(/^<d\b[^>]*>([\s\S]*?)<\/d>\s*$/);
+      if (m) out.push(m[1]);
+    }
+    return out;
+  }
+
+  function parseJsonlTexts(text) {
+    const out = [];
+    for (const line of String(text).split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const e = JSON.parse(line);
+        const type = e.type || (e.isSC ? 'sc' : (e.isGift ? 'gift' : 'danmu'));
+        if (type === 'danmu' && e.text) out.push(e.text);
+      } catch (x) {}
+    }
+    return out;
+  }
+
+  document.getElementById('mineFile').addEventListener('change', async (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    const hintEl = document.getElementById('mineHint');
+    hintEl.textContent = '读取 ' + f.name + ' ...';
+    try {
+      const text = await f.text();
+      const texts = text.trim().startsWith('<') ? parseXmlTexts(text) : parseJsonlTexts(text);
+      if (!texts.length) { hintEl.textContent = '没从文件里读到弹幕'; return; }
+      hintEl.textContent = '读到 ' + texts.length + ' 条弹幕，正在让 AI 判定...';
+      const r = await (await fetch('/api/mine/scan-texts', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ texts, label: f.name })
+      })).json();
+      if (r.error) { hintEl.textContent = r.error; return; }
+      mineResult = r;
+      hintEl.textContent = f.name + '：' + r.scanned + ' 条弹幕，可疑用户 ' + r.candidates + ' 个，判定广告号 ' + r.found + ' 个';
+      renderMine();
+    } catch (e) {
+      hintEl.textContent = '读取失败: ' + e.message;
+    }
+    ev.target.value = '';
+  });
+
+  function renderMine() {
+    const box = document.getElementById('mineList');
+    if (!mineResult || !mineResult.items.length) {
+      box.innerHTML = '<span class="muted">没发现新的疑似广告，词库覆盖得不错</span>';
+      return;
+    }
+    const ws = mineResult.wordSuggestions || [];
+    let html = '<div style="margin-bottom:8px;font-size:13px;color:#8b949e">建议加进词库的关键词（勾选后一键添加）：</div><div class="tags" style="margin-bottom:14px">';
+    html += ws.map(w => '<label class="tag" style="cursor:pointer"><input type="checkbox" checked data-word="' + esc(w.word) + '" style="width:auto;margin-right:2px"> ' + esc(w.word) + ' <span class="muted">×' + w.times + '</span></label>').join('');
+    html += '</div><div style="font-size:13px;color:#8b949e;margin-bottom:6px">命中的弹幕：</div>';
+    html += mineResult.items.slice(0, 60).map(it =>
+      '<div style="font-size:12px;line-height:2;border-bottom:1px solid #21262d;padding:2px 0">' +
+        '<span style="color:#00aeec;margin-right:8px">' + esc(it.uname) + '</span>' +
+        '<span>' + esc(it.text) + '</span>' +
+        '<span style="color:#8b949e;margin-left:8px">' + esc(it.word) + (it.why ? ' · ' + esc(it.why) : '') + '</span>' +
+      '</div>'
+    ).join('');
+    html += '<div class="row"><button class="primary" id="mineApply">把勾选的词加进词库</button></div>';
+    box.innerHTML = html;
+    document.getElementById('mineApply').onclick = applyMine;
+  }
+
+  async function applyMine() {
+    const words = [...document.querySelectorAll('#mineList input[data-word]:checked')].map(el => el.dataset.word);
+    if (!words.length) return;
+    const r = await (await fetch('/api/mine/apply', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words })
+    })).json();
+    document.getElementById('mineHint').textContent = '已加入 ' + r.added.length + ' 个词：' + r.added.join('、');
+    load();
+  }
+
+  document.getElementById('mineDir').onclick = async () => {
+    const btn = document.getElementById('mineDir');
+    const hintEl = document.getElementById('mineHint');
+    btn.disabled = true; btn.textContent = '扫描中...';
+    hintEl.textContent = '正在读取整个录制目录（几百个文件，要几十秒）...';
+    try {
+      const r = await (await fetch('/api/mine/scan-dir', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      if (r.error) { hintEl.textContent = r.error; return; }
+      mineResult = r;
+      hintEl.textContent = r.files + ' 个文件 / ' + r.scanned + ' 条弹幕 · 可疑用户 ' + r.candidates + ' 个 · 判定广告号 ' + r.found + ' 个';
+      renderMine();
+    } catch (e) { hintEl.textContent = '扫描失败: ' + e.message; }
+    btn.disabled = false; btn.textContent = '扫整个录制目录';
+  };
+
+  // ---------- 实时学习 ----------
+  async function loadLearn() {
+    const d = await (await fetch('/api/learn')).json();
+    const box = document.getElementById('learnBox');
+    const hint = document.getElementById('learnHint');
+    const parts = [];
+    if (d.enabled === false) { hint.textContent = '实时学习已关闭（在监控面板顶部打开）'; }
+    else if (d.running) hint.textContent = '正在学习...';
+    else if (d.lastRun) hint.textContent = '上次学习：' + new Date(d.lastRun).toLocaleTimeString('zh-CN', { hour12: false }) + ' · 看了 ' + d.checked + ' 条';
+    else hint.textContent = '还没跑过，点「立即学习」试试';
+
+    const render = (list, kind, label) => {
+      if (!list || !list.length) return '<div class="muted" style="margin-bottom:8px">' + label + '：暂无建议</div>';
+      return '<div style="margin-bottom:10px"><div style="font-size:13px;color:#8b949e;margin-bottom:4px">' + label + '</div><div class="tags">' +
+        list.map(x => '<label class="tag" style="cursor:pointer"><input type="checkbox" checked data-word="' + esc(x.word) + '" data-kind="' + kind + '" style="width:auto;margin-right:2px"> ' + esc(x.word) + '</label>').join('') +
+        '</div><div class="muted" style="font-size:11px;margin-top:2px">例：' + list.map(x => esc(x.sample)).slice(0, 2).join(' / ') + '</div></div>';
+    };
+    const cx = d.ctx || {};
+    document.getElementById('learnCtxBox').innerHTML = cx.updatedAt
+      ? '<b>本场语境</b>（' + new Date(cx.updatedAt).toLocaleTimeString('zh-CN', { hour12: false }) + '）：在播 ' + esc(cx.game || '-') + ' · 聊 ' + esc(cx.topics || '-') + (cx.memes && cx.memes.length ? ' · 梗 ' + cx.memes.map(esc).join('、') : '')
+      : '<b>本场语境</b>：还没生成（点「刷新本场语境」）';
+    box.innerHTML = render(d.ads, 'ads', '广告/引流') + render(d.attacks, 'attacks', '攻击主播') +
+      '<div class="row"><button class="primary" id="learnAdopt">采纳勾选的词</button></div>';
+    document.getElementById('learnAdopt').onclick = adoptLearn;
+  }
+
+  async function adoptLearn() {
+    const boxes = [...document.querySelectorAll('#learnBox input[data-word]:checked')];
+    const ads = boxes.filter(b => b.dataset.kind === 'ads').map(b => b.dataset.word);
+    const attacks = boxes.filter(b => b.dataset.kind === 'attacks').map(b => b.dataset.word);
+    if (ads.length) await fetch('/api/learn/adopt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words: ads, kind: 'ads' }) });
+    if (attacks.length) await fetch('/api/learn/adopt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words: attacks, kind: 'ads' }) });
+    document.getElementById('learnHint').textContent = '已采纳 ' + (ads.length + attacks.length) + ' 个词';
+    load();
+    loadBoss();
+  loadAttack();
+  loadLearn();
+  }
+
+  document.getElementById('learnCtx').onclick = async () => {
+    const btn = document.getElementById('learnCtx');
+    btn.disabled = true; btn.textContent = '生成中...';
+    try {
+      const r = await (await fetch('/api/learn/ctx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      if (!r.ok) alert('生成失败（可能弹幕太少或实时学习没开）');
+    } catch (e) {}
+    btn.disabled = false; btn.textContent = '刷新本场语境';
+    loadBoss();
+  loadAttack();
+  loadLearn();
+  };
+
+  document.getElementById('learnRun').onclick = async () => {
+    if ((await (await fetch('/api/learn')).json()).enabled === false) { alert('实时学习已关闭，请先在监控面板顶部打开开关'); return; }
+    const btn = document.getElementById('learnRun');
+    btn.disabled = true; btn.textContent = '学习中...';
+    try {
+      await fetch('/api/learn/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    } catch (e) {}
+    btn.disabled = false; btn.textContent = '立即学习';
+    loadBoss();
+  loadAttack();
+  loadLearn();
+  };
+
+  loadBoss();
+  loadAttack();
+  loadLearn();
+
+  loadMineDates();
+  load();
+      };
+    });
+
+    hint.textContent = '违禁词 ' + d.words.length + ' 个 · 白名单 ' + (d.whitelist || []).length + ' 条';
+  }
+
+  document.getElementById('addWord').onclick = async () => {
+    const v = document.getElementById('wordInput').value.trim();
+    if (!v) return;
+    await fetch('/api/words', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add: v }) });
+    document.getElementById('wordInput').value = '';
+    // ---------- 老板名单 ----------
+  async function loadBoss() {
+    const d = await (await fetch('/api/boss-list')).json();
+    document.getElementById('bossList').innerHTML = (d.uids || []).map(u =>
+      '<span class="tag">' + esc(u) + '<span class="x" data-w="' + esc(u) + '">×</span></span>'
+    ).join('') || '<span class="muted">还没有指定的老板</span>';
+    document.getElementById('bossList').querySelectorAll('.x').forEach(el => {
+      el.onclick = async () => {
+        await fetch('/api/boss-list', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ remove: el.dataset.w }) });
+        loadBoss();
+      };
+    });
+  }
+
+  document.getElementById('addBoss').onclick = async () => {
+    const v = document.getElementById('bossInput').value.trim();
+    if (!v) return;
+    await fetch('/api/boss-list', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add: v }) });
+    document.getElementById('bossInput').value = '';
+    loadBoss();
+  };
+  document.getElementById('bossInput').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('addBoss').click(); });
+
+  // ---------- 护主词库 ----------
+  async function loadAttack() {
+    const d = await (await fetch('/api/attack-words')).json();
+    document.getElementById('atkCount').textContent = '共 ' + d.words.length + ' 个（攻击主播，独立于广告词库）';
+    document.getElementById('atkList').innerHTML = d.words.map(w =>
+      '<span class="tag bad">' + esc(w) + '<span class="x" data-w="' + esc(w) + '">×</span></span>'
+    ).join('') || '<span class="muted">还没有词</span>';
+    document.getElementById('atkList').querySelectorAll('.x').forEach(el => {
+      el.onclick = async () => {
+        await fetch('/api/attack-words', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ remove: el.dataset.w }) });
+        loadBoss();
+  loadAttack();
+      };
+    });
+  }
+
+  document.getElementById('addAtk').onclick = async () => {
+    const v = document.getElementById('atkInput').value.trim();
+    if (!v) return;
+    await fetch('/api/attack-words', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add: v }) });
+    document.getElementById('atkInput').value = '';
+    loadBoss();
+  loadAttack();
+  };
+  document.getElementById('atkInput').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('addAtk').click(); });
+
+  // ---------- 自动挖掘 ----------
+  let mineResult = null;
+
+  async function loadMineDates() {
+    try {
+      const d = await (await fetch('/api/archive/list')).json();
+      const sel = document.getElementById('mineDate');
+      sel.innerHTML = '';
+      if (!d.list || !d.list.length) {
+        const o = document.createElement('option');
+        o.textContent = '没有存档';
+        sel.appendChild(o);
+        return;
+      }
+      d.list.forEach(it => {
+        const o = document.createElement('option');
+        o.value = it.date;
+        o.textContent = it.date + '（' + it.count + ' 条）';
+        sel.appendChild(o);
+      });
+    } catch (e) {}
+  }
+
+  document.getElementById('mineScan').onclick = async () => {
+    const date = document.getElementById('mineDate').value;
+    if (!date) return;
+    const btn = document.getElementById('mineScan');
+    const hintEl = document.getElementById('mineHint');
+    btn.disabled = true; btn.textContent = '扫描中...';
+    hintEl.textContent = '正在读存档并让 AI 判定，可能要十几秒';
+    try {
+      const r = await (await fetch('/api/mine/scan', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date })
+      })).json();
+      if (r.error) { hintEl.textContent = r.error; return; }
+      mineResult = r;
+      hintEl.textContent = '扫描 ' + r.scanned + ' 条弹幕，可疑用户 ' + r.candidates + ' 个，判定广告号 ' + r.found + ' 个';
+      renderMine();
+    } catch (e) { hintEl.textContent = '扫描失败: ' + e.message; }
+    btn.disabled = false; btn.textContent = '开始扫描';
+  };
+
+  // 从本地 XML / JSONL 里抽出弹幕文本
+  function parseXmlTexts(text) {
+    const clean = String(text).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+    const out = [];
+    for (const line of clean.split('\n')) {
+      const m = line.trim().match(/^<d\b[^>]*>([\s\S]*?)<\/d>\s*$/);
+      if (m) out.push(m[1]);
+    }
+    return out;
+  }
+
+  function parseJsonlTexts(text) {
+    const out = [];
+    for (const line of String(text).split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const e = JSON.parse(line);
+        const type = e.type || (e.isSC ? 'sc' : (e.isGift ? 'gift' : 'danmu'));
+        if (type === 'danmu' && e.text) out.push(e.text);
+      } catch (x) {}
+    }
+    return out;
+  }
+
+  document.getElementById('mineFile').addEventListener('change', async (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    const hintEl = document.getElementById('mineHint');
+    hintEl.textContent = '读取 ' + f.name + ' ...';
+    try {
+      const text = await f.text();
+      const texts = text.trim().startsWith('<') ? parseXmlTexts(text) : parseJsonlTexts(text);
+      if (!texts.length) { hintEl.textContent = '没从文件里读到弹幕'; return; }
+      hintEl.textContent = '读到 ' + texts.length + ' 条弹幕，正在让 AI 判定...';
+      const r = await (await fetch('/api/mine/scan-texts', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ texts, label: f.name })
+      })).json();
+      if (r.error) { hintEl.textContent = r.error; return; }
+      mineResult = r;
+      hintEl.textContent = f.name + '：' + r.scanned + ' 条弹幕，可疑用户 ' + r.candidates + ' 个，判定广告号 ' + r.found + ' 个';
+      renderMine();
+    } catch (e) {
+      hintEl.textContent = '读取失败: ' + e.message;
+    }
+    ev.target.value = '';
+  });
+
+  function renderMine() {
+    const box = document.getElementById('mineList');
+    if (!mineResult || !mineResult.items.length) {
+      box.innerHTML = '<span class="muted">没发现新的疑似广告，词库覆盖得不错</span>';
+      return;
+    }
+    const ws = mineResult.wordSuggestions || [];
+    let html = '<div style="margin-bottom:8px;font-size:13px;color:#8b949e">建议加进词库的关键词（勾选后一键添加）：</div><div class="tags" style="margin-bottom:14px">';
+    html += ws.map(w => '<label class="tag" style="cursor:pointer"><input type="checkbox" checked data-word="' + esc(w.word) + '" style="width:auto;margin-right:2px"> ' + esc(w.word) + ' <span class="muted">×' + w.times + '</span></label>').join('');
+    html += '</div><div style="font-size:13px;color:#8b949e;margin-bottom:6px">命中的弹幕：</div>';
+    html += mineResult.items.slice(0, 60).map(it =>
+      '<div style="font-size:12px;line-height:2;border-bottom:1px solid #21262d;padding:2px 0">' +
+        '<span style="color:#00aeec;margin-right:8px">' + esc(it.uname) + '</span>' +
+        '<span>' + esc(it.text) + '</span>' +
+        '<span style="color:#8b949e;margin-left:8px">' + esc(it.word) + (it.why ? ' · ' + esc(it.why) : '') + '</span>' +
+      '</div>'
+    ).join('');
+    html += '<div class="row"><button class="primary" id="mineApply">把勾选的词加进词库</button></div>';
+    box.innerHTML = html;
+    document.getElementById('mineApply').onclick = applyMine;
+  }
+
+  async function applyMine() {
+    const words = [...document.querySelectorAll('#mineList input[data-word]:checked')].map(el => el.dataset.word);
+    if (!words.length) return;
+    const r = await (await fetch('/api/mine/apply', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words })
+    })).json();
+    document.getElementById('mineHint').textContent = '已加入 ' + r.added.length + ' 个词：' + r.added.join('、');
+    load();
+  }
+
+  document.getElementById('mineDir').onclick = async () => {
+    const btn = document.getElementById('mineDir');
+    const hintEl = document.getElementById('mineHint');
+    btn.disabled = true; btn.textContent = '扫描中...';
+    hintEl.textContent = '正在读取整个录制目录（几百个文件，要几十秒）...';
+    try {
+      const r = await (await fetch('/api/mine/scan-dir', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      if (r.error) { hintEl.textContent = r.error; return; }
+      mineResult = r;
+      hintEl.textContent = r.files + ' 个文件 / ' + r.scanned + ' 条弹幕 · 可疑用户 ' + r.candidates + ' 个 · 判定广告号 ' + r.found + ' 个';
+      renderMine();
+    } catch (e) { hintEl.textContent = '扫描失败: ' + e.message; }
+    btn.disabled = false; btn.textContent = '扫整个录制目录';
+  };
+
+  // ---------- 实时学习 ----------
+  async function loadLearn() {
+    const d = await (await fetch('/api/learn')).json();
+    const box = document.getElementById('learnBox');
+    const hint = document.getElementById('learnHint');
+    const parts = [];
+    if (d.enabled === false) { hint.textContent = '实时学习已关闭（在监控面板顶部打开）'; }
+    else if (d.running) hint.textContent = '正在学习...';
+    else if (d.lastRun) hint.textContent = '上次学习：' + new Date(d.lastRun).toLocaleTimeString('zh-CN', { hour12: false }) + ' · 看了 ' + d.checked + ' 条';
+    else hint.textContent = '还没跑过，点「立即学习」试试';
+
+    const render = (list, kind, label) => {
+      if (!list || !list.length) return '<div class="muted" style="margin-bottom:8px">' + label + '：暂无建议</div>';
+      return '<div style="margin-bottom:10px"><div style="font-size:13px;color:#8b949e;margin-bottom:4px">' + label + '</div><div class="tags">' +
+        list.map(x => '<label class="tag" style="cursor:pointer"><input type="checkbox" checked data-word="' + esc(x.word) + '" data-kind="' + kind + '" style="width:auto;margin-right:2px"> ' + esc(x.word) + '</label>').join('') +
+        '</div><div class="muted" style="font-size:11px;margin-top:2px">例：' + list.map(x => esc(x.sample)).slice(0, 2).join(' / ') + '</div></div>';
+    };
+    const cx = d.ctx || {};
+    document.getElementById('learnCtxBox').innerHTML = cx.updatedAt
+      ? '<b>本场语境</b>（' + new Date(cx.updatedAt).toLocaleTimeString('zh-CN', { hour12: false }) + '）：在播 ' + esc(cx.game || '-') + ' · 聊 ' + esc(cx.topics || '-') + (cx.memes && cx.memes.length ? ' · 梗 ' + cx.memes.map(esc).join('、') : '')
+      : '<b>本场语境</b>：还没生成（点「刷新本场语境」）';
+    box.innerHTML = render(d.ads, 'ads', '广告/引流') + render(d.attacks, 'attacks', '攻击主播') +
+      '<div class="row"><button class="primary" id="learnAdopt">采纳勾选的词</button></div>';
+    document.getElementById('learnAdopt').onclick = adoptLearn;
+  }
+
+  async function adoptLearn() {
+    const boxes = [...document.querySelectorAll('#learnBox input[data-word]:checked')];
+    const ads = boxes.filter(b => b.dataset.kind === 'ads').map(b => b.dataset.word);
+    const attacks = boxes.filter(b => b.dataset.kind === 'attacks').map(b => b.dataset.word);
+    if (ads.length) await fetch('/api/learn/adopt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words: ads, kind: 'ads' }) });
+    if (attacks.length) await fetch('/api/learn/adopt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words: attacks, kind: 'ads' }) });
+    document.getElementById('learnHint').textContent = '已采纳 ' + (ads.length + attacks.length) + ' 个词';
+    load();
+    loadBoss();
+  loadAttack();
+  loadLearn();
+  }
+
+  document.getElementById('learnCtx').onclick = async () => {
+    const btn = document.getElementById('learnCtx');
+    btn.disabled = true; btn.textContent = '生成中...';
+    try {
+      const r = await (await fetch('/api/learn/ctx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      if (!r.ok) alert('生成失败（可能弹幕太少或实时学习没开）');
+    } catch (e) {}
+    btn.disabled = false; btn.textContent = '刷新本场语境';
+    loadBoss();
+  loadAttack();
+  loadLearn();
+  };
+
+  document.getElementById('learnRun').onclick = async () => {
+    if ((await (await fetch('/api/learn')).json()).enabled === false) { alert('实时学习已关闭，请先在监控面板顶部打开开关'); return; }
+    const btn = document.getElementById('learnRun');
+    btn.disabled = true; btn.textContent = '学习中...';
+    try {
+      await fetch('/api/learn/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    } catch (e) {}
+    btn.disabled = false; btn.textContent = '立即学习';
+    loadBoss();
+  loadAttack();
+  loadLearn();
+  };
+
+  loadBoss();
+  loadAttack();
+  loadLearn();
+
+  loadMineDates();
+  load();
+  };
+  document.getElementById('wordInput').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('addWord').click(); });
+
+  document.getElementById('addWhite').onclick = async () => {
+    const v = document.getElementById('whiteInput').value.trim();
+    if (!v) return;
+    await fetch('/api/whitelist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: v }) });
+    document.getElementById('whiteInput').value = '';
+    // ---------- 老板名单 ----------
+  async function loadBoss() {
+    const d = await (await fetch('/api/boss-list')).json();
+    document.getElementById('bossList').innerHTML = (d.uids || []).map(u =>
+      '<span class="tag">' + esc(u) + '<span class="x" data-w="' + esc(u) + '">×</span></span>'
+    ).join('') || '<span class="muted">还没有指定的老板</span>';
+    document.getElementById('bossList').querySelectorAll('.x').forEach(el => {
+      el.onclick = async () => {
+        await fetch('/api/boss-list', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ remove: el.dataset.w }) });
+        loadBoss();
+      };
+    });
+  }
+
+  document.getElementById('addBoss').onclick = async () => {
+    const v = document.getElementById('bossInput').value.trim();
+    if (!v) return;
+    await fetch('/api/boss-list', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add: v }) });
+    document.getElementById('bossInput').value = '';
+    loadBoss();
+  };
+  document.getElementById('bossInput').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('addBoss').click(); });
+
+  // ---------- 护主词库 ----------
+  async function loadAttack() {
+    const d = await (await fetch('/api/attack-words')).json();
+    document.getElementById('atkCount').textContent = '共 ' + d.words.length + ' 个（攻击主播，独立于广告词库）';
+    document.getElementById('atkList').innerHTML = d.words.map(w =>
+      '<span class="tag bad">' + esc(w) + '<span class="x" data-w="' + esc(w) + '">×</span></span>'
+    ).join('') || '<span class="muted">还没有词</span>';
+    document.getElementById('atkList').querySelectorAll('.x').forEach(el => {
+      el.onclick = async () => {
+        await fetch('/api/attack-words', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ remove: el.dataset.w }) });
+        loadBoss();
+  loadAttack();
+      };
+    });
+  }
+
+  document.getElementById('addAtk').onclick = async () => {
+    const v = document.getElementById('atkInput').value.trim();
+    if (!v) return;
+    await fetch('/api/attack-words', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add: v }) });
+    document.getElementById('atkInput').value = '';
+    loadBoss();
+  loadAttack();
+  };
+  document.getElementById('atkInput').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('addAtk').click(); });
+
+  // ---------- 自动挖掘 ----------
+  let mineResult = null;
+
+  async function loadMineDates() {
+    try {
+      const d = await (await fetch('/api/archive/list')).json();
+      const sel = document.getElementById('mineDate');
+      sel.innerHTML = '';
+      if (!d.list || !d.list.length) {
+        const o = document.createElement('option');
+        o.textContent = '没有存档';
+        sel.appendChild(o);
+        return;
+      }
+      d.list.forEach(it => {
+        const o = document.createElement('option');
+        o.value = it.date;
+        o.textContent = it.date + '（' + it.count + ' 条）';
+        sel.appendChild(o);
+      });
+    } catch (e) {}
+  }
+
+  document.getElementById('mineScan').onclick = async () => {
+    const date = document.getElementById('mineDate').value;
+    if (!date) return;
+    const btn = document.getElementById('mineScan');
+    const hintEl = document.getElementById('mineHint');
+    btn.disabled = true; btn.textContent = '扫描中...';
+    hintEl.textContent = '正在读存档并让 AI 判定，可能要十几秒';
+    try {
+      const r = await (await fetch('/api/mine/scan', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date })
+      })).json();
+      if (r.error) { hintEl.textContent = r.error; return; }
+      mineResult = r;
+      hintEl.textContent = '扫描 ' + r.scanned + ' 条弹幕，可疑用户 ' + r.candidates + ' 个，判定广告号 ' + r.found + ' 个';
+      renderMine();
+    } catch (e) { hintEl.textContent = '扫描失败: ' + e.message; }
+    btn.disabled = false; btn.textContent = '开始扫描';
+  };
+
+  // 从本地 XML / JSONL 里抽出弹幕文本
+  function parseXmlTexts(text) {
+    const clean = String(text).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+    const out = [];
+    for (const line of clean.split('\n')) {
+      const m = line.trim().match(/^<d\b[^>]*>([\s\S]*?)<\/d>\s*$/);
+      if (m) out.push(m[1]);
+    }
+    return out;
+  }
+
+  function parseJsonlTexts(text) {
+    const out = [];
+    for (const line of String(text).split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const e = JSON.parse(line);
+        const type = e.type || (e.isSC ? 'sc' : (e.isGift ? 'gift' : 'danmu'));
+        if (type === 'danmu' && e.text) out.push(e.text);
+      } catch (x) {}
+    }
+    return out;
+  }
+
+  document.getElementById('mineFile').addEventListener('change', async (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    const hintEl = document.getElementById('mineHint');
+    hintEl.textContent = '读取 ' + f.name + ' ...';
+    try {
+      const text = await f.text();
+      const texts = text.trim().startsWith('<') ? parseXmlTexts(text) : parseJsonlTexts(text);
+      if (!texts.length) { hintEl.textContent = '没从文件里读到弹幕'; return; }
+      hintEl.textContent = '读到 ' + texts.length + ' 条弹幕，正在让 AI 判定...';
+      const r = await (await fetch('/api/mine/scan-texts', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ texts, label: f.name })
+      })).json();
+      if (r.error) { hintEl.textContent = r.error; return; }
+      mineResult = r;
+      hintEl.textContent = f.name + '：' + r.scanned + ' 条弹幕，可疑用户 ' + r.candidates + ' 个，判定广告号 ' + r.found + ' 个';
+      renderMine();
+    } catch (e) {
+      hintEl.textContent = '读取失败: ' + e.message;
+    }
+    ev.target.value = '';
+  });
+
+  function renderMine() {
+    const box = document.getElementById('mineList');
+    if (!mineResult || !mineResult.items.length) {
+      box.innerHTML = '<span class="muted">没发现新的疑似广告，词库覆盖得不错</span>';
+      return;
+    }
+    const ws = mineResult.wordSuggestions || [];
+    let html = '<div style="margin-bottom:8px;font-size:13px;color:#8b949e">建议加进词库的关键词（勾选后一键添加）：</div><div class="tags" style="margin-bottom:14px">';
+    html += ws.map(w => '<label class="tag" style="cursor:pointer"><input type="checkbox" checked data-word="' + esc(w.word) + '" style="width:auto;margin-right:2px"> ' + esc(w.word) + ' <span class="muted">×' + w.times + '</span></label>').join('');
+    html += '</div><div style="font-size:13px;color:#8b949e;margin-bottom:6px">命中的弹幕：</div>';
+    html += mineResult.items.slice(0, 60).map(it =>
+      '<div style="font-size:12px;line-height:2;border-bottom:1px solid #21262d;padding:2px 0">' +
+        '<span style="color:#00aeec;margin-right:8px">' + esc(it.uname) + '</span>' +
+        '<span>' + esc(it.text) + '</span>' +
+        '<span style="color:#8b949e;margin-left:8px">' + esc(it.word) + (it.why ? ' · ' + esc(it.why) : '') + '</span>' +
+      '</div>'
+    ).join('');
+    html += '<div class="row"><button class="primary" id="mineApply">把勾选的词加进词库</button></div>';
+    box.innerHTML = html;
+    document.getElementById('mineApply').onclick = applyMine;
+  }
+
+  async function applyMine() {
+    const words = [...document.querySelectorAll('#mineList input[data-word]:checked')].map(el => el.dataset.word);
+    if (!words.length) return;
+    const r = await (await fetch('/api/mine/apply', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words })
+    })).json();
+    document.getElementById('mineHint').textContent = '已加入 ' + r.added.length + ' 个词：' + r.added.join('、');
+    load();
+  }
+
+  document.getElementById('mineDir').onclick = async () => {
+    const btn = document.getElementById('mineDir');
+    const hintEl = document.getElementById('mineHint');
+    btn.disabled = true; btn.textContent = '扫描中...';
+    hintEl.textContent = '正在读取整个录制目录（几百个文件，要几十秒）...';
+    try {
+      const r = await (await fetch('/api/mine/scan-dir', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      if (r.error) { hintEl.textContent = r.error; return; }
+      mineResult = r;
+      hintEl.textContent = r.files + ' 个文件 / ' + r.scanned + ' 条弹幕 · 可疑用户 ' + r.candidates + ' 个 · 判定广告号 ' + r.found + ' 个';
+      renderMine();
+    } catch (e) { hintEl.textContent = '扫描失败: ' + e.message; }
+    btn.disabled = false; btn.textContent = '扫整个录制目录';
+  };
+
+  // ---------- 实时学习 ----------
+  async function loadLearn() {
+    const d = await (await fetch('/api/learn')).json();
+    const box = document.getElementById('learnBox');
+    const hint = document.getElementById('learnHint');
+    const parts = [];
+    if (d.enabled === false) { hint.textContent = '实时学习已关闭（在监控面板顶部打开）'; }
+    else if (d.running) hint.textContent = '正在学习...';
+    else if (d.lastRun) hint.textContent = '上次学习：' + new Date(d.lastRun).toLocaleTimeString('zh-CN', { hour12: false }) + ' · 看了 ' + d.checked + ' 条';
+    else hint.textContent = '还没跑过，点「立即学习」试试';
+
+    const render = (list, kind, label) => {
+      if (!list || !list.length) return '<div class="muted" style="margin-bottom:8px">' + label + '：暂无建议</div>';
+      return '<div style="margin-bottom:10px"><div style="font-size:13px;color:#8b949e;margin-bottom:4px">' + label + '</div><div class="tags">' +
+        list.map(x => '<label class="tag" style="cursor:pointer"><input type="checkbox" checked data-word="' + esc(x.word) + '" data-kind="' + kind + '" style="width:auto;margin-right:2px"> ' + esc(x.word) + '</label>').join('') +
+        '</div><div class="muted" style="font-size:11px;margin-top:2px">例：' + list.map(x => esc(x.sample)).slice(0, 2).join(' / ') + '</div></div>';
+    };
+    const cx = d.ctx || {};
+    document.getElementById('learnCtxBox').innerHTML = cx.updatedAt
+      ? '<b>本场语境</b>（' + new Date(cx.updatedAt).toLocaleTimeString('zh-CN', { hour12: false }) + '）：在播 ' + esc(cx.game || '-') + ' · 聊 ' + esc(cx.topics || '-') + (cx.memes && cx.memes.length ? ' · 梗 ' + cx.memes.map(esc).join('、') : '')
+      : '<b>本场语境</b>：还没生成（点「刷新本场语境」）';
+    box.innerHTML = render(d.ads, 'ads', '广告/引流') + render(d.attacks, 'attacks', '攻击主播') +
+      '<div class="row"><button class="primary" id="learnAdopt">采纳勾选的词</button></div>';
+    document.getElementById('learnAdopt').onclick = adoptLearn;
+  }
+
+  async function adoptLearn() {
+    const boxes = [...document.querySelectorAll('#learnBox input[data-word]:checked')];
+    const ads = boxes.filter(b => b.dataset.kind === 'ads').map(b => b.dataset.word);
+    const attacks = boxes.filter(b => b.dataset.kind === 'attacks').map(b => b.dataset.word);
+    if (ads.length) await fetch('/api/learn/adopt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words: ads, kind: 'ads' }) });
+    if (attacks.length) await fetch('/api/learn/adopt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words: attacks, kind: 'ads' }) });
+    document.getElementById('learnHint').textContent = '已采纳 ' + (ads.length + attacks.length) + ' 个词';
+    load();
+    loadBoss();
+  loadAttack();
+  loadLearn();
+  }
+
+  document.getElementById('learnCtx').onclick = async () => {
+    const btn = document.getElementById('learnCtx');
+    btn.disabled = true; btn.textContent = '生成中...';
+    try {
+      const r = await (await fetch('/api/learn/ctx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      if (!r.ok) alert('生成失败（可能弹幕太少或实时学习没开）');
+    } catch (e) {}
+    btn.disabled = false; btn.textContent = '刷新本场语境';
+    loadBoss();
+  loadAttack();
+  loadLearn();
+  };
+
+  document.getElementById('learnRun').onclick = async () => {
+    if ((await (await fetch('/api/learn')).json()).enabled === false) { alert('实时学习已关闭，请先在监控面板顶部打开开关'); return; }
+    const btn = document.getElementById('learnRun');
+    btn.disabled = true; btn.textContent = '学习中...';
+    try {
+      await fetch('/api/learn/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    } catch (e) {}
+    btn.disabled = false; btn.textContent = '立即学习';
+    loadBoss();
+  loadAttack();
+  loadLearn();
+  };
+
+  loadBoss();
+  loadAttack();
+  loadLearn();
+
+  loadMineDates();
+  load();
+  };
+  document.getElementById('whiteInput').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('addWhite').click(); });
+
+  document.getElementById('autoWhite').onchange = async (e) => {
+    await fetch('/api/whitelist/auto', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: e.target.checked }) });
+  };
+
+  document.getElementById('testBtn').onclick = async () => {
+    const text = document.getElementById('testInput').value.trim();
+    if (!text) return;
+    const box = document.getElementById('testResult');
+    box.innerHTML = '<span class="muted">判定中...</span>';
+    try {
+      const r = await (await fetch('/api/words/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) })).json();
+      if (r.error) { box.innerHTML = '<span class="no">' + esc(r.error) + '</span>'; return; }
+      let html = '归一化：<span class="muted">' + esc(r.normalized) + '</span><br>';
+      if (r.whitelisted) html += '结果：<span class="ok">在白名单里，直接放过</span>';
+      else if (!r.hit) html += '结果：<span class="ok">不违规</span>（没命中任何词）';
+      else {
+        html += '命中：<span class="no">' + esc(r.hit) + '</span><br>';
+        if (r.ai === null) html += 'AI 复核：<span class="muted">未开启或调用失败，按命中处理</span>';
+        else html += 'AI 复核：' + (r.ai ? '<span class="no">确认违规</span>' : '<span class="ok">误判，会放过</span>');
+      }
+      box.innerHTML = html;
+    } catch (e) { box.innerHTML = '<span class="no">测试失败: ' + esc(e.message) + '</span>'; }
+  };
+
+  document.getElementById('whiteBtn').onclick = async () => {
+    const text = document.getElementById('testInput').value.trim();
+    if (!text) return;
+    await fetch('/api/whitelist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    // ---------- 老板名单 ----------
+  async function loadBoss() {
+    const d = await (await fetch('/api/boss-list')).json();
+    document.getElementById('bossList').innerHTML = (d.uids || []).map(u =>
+      '<span class="tag">' + esc(u) + '<span class="x" data-w="' + esc(u) + '">×</span></span>'
+    ).join('') || '<span class="muted">还没有指定的老板</span>';
+    document.getElementById('bossList').querySelectorAll('.x').forEach(el => {
+      el.onclick = async () => {
+        await fetch('/api/boss-list', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ remove: el.dataset.w }) });
+        loadBoss();
+      };
+    });
+  }
+
+  document.getElementById('addBoss').onclick = async () => {
+    const v = document.getElementById('bossInput').value.trim();
+    if (!v) return;
+    await fetch('/api/boss-list', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add: v }) });
+    document.getElementById('bossInput').value = '';
+    loadBoss();
+  };
+  document.getElementById('bossInput').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('addBoss').click(); });
+
+  // ---------- 护主词库 ----------
+  async function loadAttack() {
+    const d = await (await fetch('/api/attack-words')).json();
+    document.getElementById('atkCount').textContent = '共 ' + d.words.length + ' 个（攻击主播，独立于广告词库）';
+    document.getElementById('atkList').innerHTML = d.words.map(w =>
+      '<span class="tag bad">' + esc(w) + '<span class="x" data-w="' + esc(w) + '">×</span></span>'
+    ).join('') || '<span class="muted">还没有词</span>';
+    document.getElementById('atkList').querySelectorAll('.x').forEach(el => {
+      el.onclick = async () => {
+        await fetch('/api/attack-words', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ remove: el.dataset.w }) });
+        loadBoss();
+  loadAttack();
+      };
+    });
+  }
+
+  document.getElementById('addAtk').onclick = async () => {
+    const v = document.getElementById('atkInput').value.trim();
+    if (!v) return;
+    await fetch('/api/attack-words', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add: v }) });
+    document.getElementById('atkInput').value = '';
+    loadBoss();
+  loadAttack();
+  };
+  document.getElementById('atkInput').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('addAtk').click(); });
+
+  // ---------- 自动挖掘 ----------
+  let mineResult = null;
+
+  async function loadMineDates() {
+    try {
+      const d = await (await fetch('/api/archive/list')).json();
+      const sel = document.getElementById('mineDate');
+      sel.innerHTML = '';
+      if (!d.list || !d.list.length) {
+        const o = document.createElement('option');
+        o.textContent = '没有存档';
+        sel.appendChild(o);
+        return;
+      }
+      d.list.forEach(it => {
+        const o = document.createElement('option');
+        o.value = it.date;
+        o.textContent = it.date + '（' + it.count + ' 条）';
+        sel.appendChild(o);
+      });
+    } catch (e) {}
+  }
+
+  document.getElementById('mineScan').onclick = async () => {
+    const date = document.getElementById('mineDate').value;
+    if (!date) return;
+    const btn = document.getElementById('mineScan');
+    const hintEl = document.getElementById('mineHint');
+    btn.disabled = true; btn.textContent = '扫描中...';
+    hintEl.textContent = '正在读存档并让 AI 判定，可能要十几秒';
+    try {
+      const r = await (await fetch('/api/mine/scan', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date })
+      })).json();
+      if (r.error) { hintEl.textContent = r.error; return; }
+      mineResult = r;
+      hintEl.textContent = '扫描 ' + r.scanned + ' 条弹幕，可疑用户 ' + r.candidates + ' 个，判定广告号 ' + r.found + ' 个';
+      renderMine();
+    } catch (e) { hintEl.textContent = '扫描失败: ' + e.message; }
+    btn.disabled = false; btn.textContent = '开始扫描';
+  };
+
+  // 从本地 XML / JSONL 里抽出弹幕文本
+  function parseXmlTexts(text) {
+    const clean = String(text).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+    const out = [];
+    for (const line of clean.split('\n')) {
+      const m = line.trim().match(/^<d\b[^>]*>([\s\S]*?)<\/d>\s*$/);
+      if (m) out.push(m[1]);
+    }
+    return out;
+  }
+
+  function parseJsonlTexts(text) {
+    const out = [];
+    for (const line of String(text).split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const e = JSON.parse(line);
+        const type = e.type || (e.isSC ? 'sc' : (e.isGift ? 'gift' : 'danmu'));
+        if (type === 'danmu' && e.text) out.push(e.text);
+      } catch (x) {}
+    }
+    return out;
+  }
+
+  document.getElementById('mineFile').addEventListener('change', async (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    const hintEl = document.getElementById('mineHint');
+    hintEl.textContent = '读取 ' + f.name + ' ...';
+    try {
+      const text = await f.text();
+      const texts = text.trim().startsWith('<') ? parseXmlTexts(text) : parseJsonlTexts(text);
+      if (!texts.length) { hintEl.textContent = '没从文件里读到弹幕'; return; }
+      hintEl.textContent = '读到 ' + texts.length + ' 条弹幕，正在让 AI 判定...';
+      const r = await (await fetch('/api/mine/scan-texts', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ texts, label: f.name })
+      })).json();
+      if (r.error) { hintEl.textContent = r.error; return; }
+      mineResult = r;
+      hintEl.textContent = f.name + '：' + r.scanned + ' 条弹幕，可疑用户 ' + r.candidates + ' 个，判定广告号 ' + r.found + ' 个';
+      renderMine();
+    } catch (e) {
+      hintEl.textContent = '读取失败: ' + e.message;
+    }
+    ev.target.value = '';
+  });
+
+  function renderMine() {
+    const box = document.getElementById('mineList');
+    if (!mineResult || !mineResult.items.length) {
+      box.innerHTML = '<span class="muted">没发现新的疑似广告，词库覆盖得不错</span>';
+      return;
+    }
+    const ws = mineResult.wordSuggestions || [];
+    let html = '<div style="margin-bottom:8px;font-size:13px;color:#8b949e">建议加进词库的关键词（勾选后一键添加）：</div><div class="tags" style="margin-bottom:14px">';
+    html += ws.map(w => '<label class="tag" style="cursor:pointer"><input type="checkbox" checked data-word="' + esc(w.word) + '" style="width:auto;margin-right:2px"> ' + esc(w.word) + ' <span class="muted">×' + w.times + '</span></label>').join('');
+    html += '</div><div style="font-size:13px;color:#8b949e;margin-bottom:6px">命中的弹幕：</div>';
+    html += mineResult.items.slice(0, 60).map(it =>
+      '<div style="font-size:12px;line-height:2;border-bottom:1px solid #21262d;padding:2px 0">' +
+        '<span style="color:#00aeec;margin-right:8px">' + esc(it.uname) + '</span>' +
+        '<span>' + esc(it.text) + '</span>' +
+        '<span style="color:#8b949e;margin-left:8px">' + esc(it.word) + (it.why ? ' · ' + esc(it.why) : '') + '</span>' +
+      '</div>'
+    ).join('');
+    html += '<div class="row"><button class="primary" id="mineApply">把勾选的词加进词库</button></div>';
+    box.innerHTML = html;
+    document.getElementById('mineApply').onclick = applyMine;
+  }
+
+  async function applyMine() {
+    const words = [...document.querySelectorAll('#mineList input[data-word]:checked')].map(el => el.dataset.word);
+    if (!words.length) return;
+    const r = await (await fetch('/api/mine/apply', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words })
+    })).json();
+    document.getElementById('mineHint').textContent = '已加入 ' + r.added.length + ' 个词：' + r.added.join('、');
+    load();
+  }
+
+  document.getElementById('mineDir').onclick = async () => {
+    const btn = document.getElementById('mineDir');
+    const hintEl = document.getElementById('mineHint');
+    btn.disabled = true; btn.textContent = '扫描中...';
+    hintEl.textContent = '正在读取整个录制目录（几百个文件，要几十秒）...';
+    try {
+      const r = await (await fetch('/api/mine/scan-dir', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      if (r.error) { hintEl.textContent = r.error; return; }
+      mineResult = r;
+      hintEl.textContent = r.files + ' 个文件 / ' + r.scanned + ' 条弹幕 · 可疑用户 ' + r.candidates + ' 个 · 判定广告号 ' + r.found + ' 个';
+      renderMine();
+    } catch (e) { hintEl.textContent = '扫描失败: ' + e.message; }
+    btn.disabled = false; btn.textContent = '扫整个录制目录';
+  };
+
+  // ---------- 实时学习 ----------
+  async function loadLearn() {
+    const d = await (await fetch('/api/learn')).json();
+    const box = document.getElementById('learnBox');
+    const hint = document.getElementById('learnHint');
+    const parts = [];
+    if (d.enabled === false) { hint.textContent = '实时学习已关闭（在监控面板顶部打开）'; }
+    else if (d.running) hint.textContent = '正在学习...';
+    else if (d.lastRun) hint.textContent = '上次学习：' + new Date(d.lastRun).toLocaleTimeString('zh-CN', { hour12: false }) + ' · 看了 ' + d.checked + ' 条';
+    else hint.textContent = '还没跑过，点「立即学习」试试';
+
+    const render = (list, kind, label) => {
+      if (!list || !list.length) return '<div class="muted" style="margin-bottom:8px">' + label + '：暂无建议</div>';
+      return '<div style="margin-bottom:10px"><div style="font-size:13px;color:#8b949e;margin-bottom:4px">' + label + '</div><div class="tags">' +
+        list.map(x => '<label class="tag" style="cursor:pointer"><input type="checkbox" checked data-word="' + esc(x.word) + '" data-kind="' + kind + '" style="width:auto;margin-right:2px"> ' + esc(x.word) + '</label>').join('') +
+        '</div><div class="muted" style="font-size:11px;margin-top:2px">例：' + list.map(x => esc(x.sample)).slice(0, 2).join(' / ') + '</div></div>';
+    };
+    const cx = d.ctx || {};
+    document.getElementById('learnCtxBox').innerHTML = cx.updatedAt
+      ? '<b>本场语境</b>（' + new Date(cx.updatedAt).toLocaleTimeString('zh-CN', { hour12: false }) + '）：在播 ' + esc(cx.game || '-') + ' · 聊 ' + esc(cx.topics || '-') + (cx.memes && cx.memes.length ? ' · 梗 ' + cx.memes.map(esc).join('、') : '')
+      : '<b>本场语境</b>：还没生成（点「刷新本场语境」）';
+    box.innerHTML = render(d.ads, 'ads', '广告/引流') + render(d.attacks, 'attacks', '攻击主播') +
+      '<div class="row"><button class="primary" id="learnAdopt">采纳勾选的词</button></div>';
+    document.getElementById('learnAdopt').onclick = adoptLearn;
+  }
+
+  async function adoptLearn() {
+    const boxes = [...document.querySelectorAll('#learnBox input[data-word]:checked')];
+    const ads = boxes.filter(b => b.dataset.kind === 'ads').map(b => b.dataset.word);
+    const attacks = boxes.filter(b => b.dataset.kind === 'attacks').map(b => b.dataset.word);
+    if (ads.length) await fetch('/api/learn/adopt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words: ads, kind: 'ads' }) });
+    if (attacks.length) await fetch('/api/learn/adopt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words: attacks, kind: 'ads' }) });
+    document.getElementById('learnHint').textContent = '已采纳 ' + (ads.length + attacks.length) + ' 个词';
+    load();
+    loadBoss();
+  loadAttack();
+  loadLearn();
+  }
+
+  document.getElementById('learnCtx').onclick = async () => {
+    const btn = document.getElementById('learnCtx');
+    btn.disabled = true; btn.textContent = '生成中...';
+    try {
+      const r = await (await fetch('/api/learn/ctx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      if (!r.ok) alert('生成失败（可能弹幕太少或实时学习没开）');
+    } catch (e) {}
+    btn.disabled = false; btn.textContent = '刷新本场语境';
+    loadBoss();
+  loadAttack();
+  loadLearn();
+  };
+
+  document.getElementById('learnRun').onclick = async () => {
+    if ((await (await fetch('/api/learn')).json()).enabled === false) { alert('实时学习已关闭，请先在监控面板顶部打开开关'); return; }
+    const btn = document.getElementById('learnRun');
+    btn.disabled = true; btn.textContent = '学习中...';
+    try {
+      await fetch('/api/learn/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    } catch (e) {}
+    btn.disabled = false; btn.textContent = '立即学习';
+    loadBoss();
+  loadAttack();
+  loadLearn();
+  };
+
+  loadBoss();
+  loadAttack();
+  loadLearn();
+
+  loadMineDates();
+  load();
+    document.getElementById('testResult').innerHTML += '<br><span class="ok">已加入白名单</span>';
+  };
+
+  // ---------- 老板名单 ----------
+  async function loadBoss() {
+    const d = await (await fetch('/api/boss-list')).json();
+    document.getElementById('bossList').innerHTML = (d.uids || []).map(u =>
+      '<span class="tag">' + esc(u) + '<span class="x" data-w="' + esc(u) + '">×</span></span>'
+    ).join('') || '<span class="muted">还没有指定的老板</span>';
+    document.getElementById('bossList').querySelectorAll('.x').forEach(el => {
+      el.onclick = async () => {
+        await fetch('/api/boss-list', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ remove: el.dataset.w }) });
+        loadBoss();
+      };
+    });
+  }
+
+  document.getElementById('addBoss').onclick = async () => {
+    const v = document.getElementById('bossInput').value.trim();
+    if (!v) return;
+    await fetch('/api/boss-list', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add: v }) });
+    document.getElementById('bossInput').value = '';
+    loadBoss();
+  };
+  document.getElementById('bossInput').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('addBoss').click(); });
+
+  // ---------- 护主词库 ----------
+  async function loadAttack() {
+    const d = await (await fetch('/api/attack-words')).json();
+    document.getElementById('atkCount').textContent = '共 ' + d.words.length + ' 个（攻击主播，独立于广告词库）';
+    document.getElementById('atkList').innerHTML = d.words.map(w =>
+      '<span class="tag bad">' + esc(w) + '<span class="x" data-w="' + esc(w) + '">×</span></span>'
+    ).join('') || '<span class="muted">还没有词</span>';
+    document.getElementById('atkList').querySelectorAll('.x').forEach(el => {
+      el.onclick = async () => {
+        await fetch('/api/attack-words', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ remove: el.dataset.w }) });
+        loadBoss();
+  loadAttack();
+      };
+    });
+  }
+
+  document.getElementById('addAtk').onclick = async () => {
+    const v = document.getElementById('atkInput').value.trim();
+    if (!v) return;
+    await fetch('/api/attack-words', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add: v }) });
+    document.getElementById('atkInput').value = '';
+    loadBoss();
+  loadAttack();
+  };
+  document.getElementById('atkInput').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('addAtk').click(); });
+
+  // ---------- 自动挖掘 ----------
+  let mineResult = null;
+
+  async function loadMineDates() {
+    try {
+      const d = await (await fetch('/api/archive/list')).json();
+      const sel = document.getElementById('mineDate');
+      sel.innerHTML = '';
+      if (!d.list || !d.list.length) {
+        const o = document.createElement('option');
+        o.textContent = '没有存档';
+        sel.appendChild(o);
+        return;
+      }
+      d.list.forEach(it => {
+        const o = document.createElement('option');
+        o.value = it.date;
+        o.textContent = it.date + '（' + it.count + ' 条）';
+        sel.appendChild(o);
+      });
+    } catch (e) {}
+  }
+
+  document.getElementById('mineScan').onclick = async () => {
+    const date = document.getElementById('mineDate').value;
+    if (!date) return;
+    const btn = document.getElementById('mineScan');
+    const hintEl = document.getElementById('mineHint');
+    btn.disabled = true; btn.textContent = '扫描中...';
+    hintEl.textContent = '正在读存档并让 AI 判定，可能要十几秒';
+    try {
+      const r = await (await fetch('/api/mine/scan', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date })
+      })).json();
+      if (r.error) { hintEl.textContent = r.error; return; }
+      mineResult = r;
+      hintEl.textContent = '扫描 ' + r.scanned + ' 条弹幕，可疑用户 ' + r.candidates + ' 个，判定广告号 ' + r.found + ' 个';
+      renderMine();
+    } catch (e) { hintEl.textContent = '扫描失败: ' + e.message; }
+    btn.disabled = false; btn.textContent = '开始扫描';
+  };
+
+  // 从本地 XML / JSONL 里抽出弹幕文本
+  function parseXmlTexts(text) {
+    const clean = String(text).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+    const out = [];
+    for (const line of clean.split('\n')) {
+      const m = line.trim().match(/^<d\b[^>]*>([\s\S]*?)<\/d>\s*$/);
+      if (m) out.push(m[1]);
+    }
+    return out;
+  }
+
+  function parseJsonlTexts(text) {
+    const out = [];
+    for (const line of String(text).split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const e = JSON.parse(line);
+        const type = e.type || (e.isSC ? 'sc' : (e.isGift ? 'gift' : 'danmu'));
+        if (type === 'danmu' && e.text) out.push(e.text);
+      } catch (x) {}
+    }
+    return out;
+  }
+
+  document.getElementById('mineFile').addEventListener('change', async (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    const hintEl = document.getElementById('mineHint');
+    hintEl.textContent = '读取 ' + f.name + ' ...';
+    try {
+      const text = await f.text();
+      const texts = text.trim().startsWith('<') ? parseXmlTexts(text) : parseJsonlTexts(text);
+      if (!texts.length) { hintEl.textContent = '没从文件里读到弹幕'; return; }
+      hintEl.textContent = '读到 ' + texts.length + ' 条弹幕，正在让 AI 判定...';
+      const r = await (await fetch('/api/mine/scan-texts', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ texts, label: f.name })
+      })).json();
+      if (r.error) { hintEl.textContent = r.error; return; }
+      mineResult = r;
+      hintEl.textContent = f.name + '：' + r.scanned + ' 条弹幕，可疑用户 ' + r.candidates + ' 个，判定广告号 ' + r.found + ' 个';
+      renderMine();
+    } catch (e) {
+      hintEl.textContent = '读取失败: ' + e.message;
+    }
+    ev.target.value = '';
+  });
+
+  function renderMine() {
+    const box = document.getElementById('mineList');
+    if (!mineResult || !mineResult.items.length) {
+      box.innerHTML = '<span class="muted">没发现新的疑似广告，词库覆盖得不错</span>';
+      return;
+    }
+    const ws = mineResult.wordSuggestions || [];
+    let html = '<div style="margin-bottom:8px;font-size:13px;color:#8b949e">建议加进词库的关键词（勾选后一键添加）：</div><div class="tags" style="margin-bottom:14px">';
+    html += ws.map(w => '<label class="tag" style="cursor:pointer"><input type="checkbox" checked data-word="' + esc(w.word) + '" style="width:auto;margin-right:2px"> ' + esc(w.word) + ' <span class="muted">×' + w.times + '</span></label>').join('');
+    html += '</div><div style="font-size:13px;color:#8b949e;margin-bottom:6px">命中的弹幕：</div>';
+    html += mineResult.items.slice(0, 60).map(it =>
+      '<div style="font-size:12px;line-height:2;border-bottom:1px solid #21262d;padding:2px 0">' +
+        '<span style="color:#00aeec;margin-right:8px">' + esc(it.uname) + '</span>' +
+        '<span>' + esc(it.text) + '</span>' +
+        '<span style="color:#8b949e;margin-left:8px">' + esc(it.word) + (it.why ? ' · ' + esc(it.why) : '') + '</span>' +
+      '</div>'
+    ).join('');
+    html += '<div class="row"><button class="primary" id="mineApply">把勾选的词加进词库</button></div>';
+    box.innerHTML = html;
+    document.getElementById('mineApply').onclick = applyMine;
+  }
+
+  async function applyMine() {
+    const words = [...document.querySelectorAll('#mineList input[data-word]:checked')].map(el => el.dataset.word);
+    if (!words.length) return;
+    const r = await (await fetch('/api/mine/apply', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words })
+    })).json();
+    document.getElementById('mineHint').textContent = '已加入 ' + r.added.length + ' 个词：' + r.added.join('、');
+    load();
+  }
+
+  document.getElementById('mineDir').onclick = async () => {
+    const btn = document.getElementById('mineDir');
+    const hintEl = document.getElementById('mineHint');
+    btn.disabled = true; btn.textContent = '扫描中...';
+    hintEl.textContent = '正在读取整个录制目录（几百个文件，要几十秒）...';
+    try {
+      const r = await (await fetch('/api/mine/scan-dir', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      if (r.error) { hintEl.textContent = r.error; return; }
+      mineResult = r;
+      hintEl.textContent = r.files + ' 个文件 / ' + r.scanned + ' 条弹幕 · 可疑用户 ' + r.candidates + ' 个 · 判定广告号 ' + r.found + ' 个';
+      renderMine();
+    } catch (e) { hintEl.textContent = '扫描失败: ' + e.message; }
+    btn.disabled = false; btn.textContent = '扫整个录制目录';
+  };
+
+  // ---------- 实时学习 ----------
+  async function loadLearn() {
+    const d = await (await fetch('/api/learn')).json();
+    const box = document.getElementById('learnBox');
+    const hint = document.getElementById('learnHint');
+    const parts = [];
+    if (d.enabled === false) { hint.textContent = '实时学习已关闭（在监控面板顶部打开）'; }
+    else if (d.running) hint.textContent = '正在学习...';
+    else if (d.lastRun) hint.textContent = '上次学习：' + new Date(d.lastRun).toLocaleTimeString('zh-CN', { hour12: false }) + ' · 看了 ' + d.checked + ' 条';
+    else hint.textContent = '还没跑过，点「立即学习」试试';
+
+    const render = (list, kind, label) => {
+      if (!list || !list.length) return '<div class="muted" style="margin-bottom:8px">' + label + '：暂无建议</div>';
+      return '<div style="margin-bottom:10px"><div style="font-size:13px;color:#8b949e;margin-bottom:4px">' + label + '</div><div class="tags">' +
+        list.map(x => '<label class="tag" style="cursor:pointer"><input type="checkbox" checked data-word="' + esc(x.word) + '" data-kind="' + kind + '" style="width:auto;margin-right:2px"> ' + esc(x.word) + '</label>').join('') +
+        '</div><div class="muted" style="font-size:11px;margin-top:2px">例：' + list.map(x => esc(x.sample)).slice(0, 2).join(' / ') + '</div></div>';
+    };
+    const cx = d.ctx || {};
+    document.getElementById('learnCtxBox').innerHTML = cx.updatedAt
+      ? '<b>本场语境</b>（' + new Date(cx.updatedAt).toLocaleTimeString('zh-CN', { hour12: false }) + '）：在播 ' + esc(cx.game || '-') + ' · 聊 ' + esc(cx.topics || '-') + (cx.memes && cx.memes.length ? ' · 梗 ' + cx.memes.map(esc).join('、') : '')
+      : '<b>本场语境</b>：还没生成（点「刷新本场语境」）';
+    box.innerHTML = render(d.ads, 'ads', '广告/引流') + render(d.attacks, 'attacks', '攻击主播') +
+      '<div class="row"><button class="primary" id="learnAdopt">采纳勾选的词</button></div>';
+    document.getElementById('learnAdopt').onclick = adoptLearn;
+  }
+
+  async function adoptLearn() {
+    const boxes = [...document.querySelectorAll('#learnBox input[data-word]:checked')];
+    const ads = boxes.filter(b => b.dataset.kind === 'ads').map(b => b.dataset.word);
+    const attacks = boxes.filter(b => b.dataset.kind === 'attacks').map(b => b.dataset.word);
+    if (ads.length) await fetch('/api/learn/adopt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words: ads, kind: 'ads' }) });
+    if (attacks.length) await fetch('/api/learn/adopt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words: attacks, kind: 'ads' }) });
+    document.getElementById('learnHint').textContent = '已采纳 ' + (ads.length + attacks.length) + ' 个词';
+    load();
+    loadBoss();
+  loadAttack();
+  loadLearn();
+  }
+
+  document.getElementById('learnCtx').onclick = async () => {
+    const btn = document.getElementById('learnCtx');
+    btn.disabled = true; btn.textContent = '生成中...';
+    try {
+      const r = await (await fetch('/api/learn/ctx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      if (!r.ok) alert('生成失败（可能弹幕太少或实时学习没开）');
+    } catch (e) {}
+    btn.disabled = false; btn.textContent = '刷新本场语境';
+    loadBoss();
+  loadAttack();
+  loadLearn();
+  };
+
+  document.getElementById('learnRun').onclick = async () => {
+    if ((await (await fetch('/api/learn')).json()).enabled === false) { alert('实时学习已关闭，请先在监控面板顶部打开开关'); return; }
+    const btn = document.getElementById('learnRun');
+    btn.disabled = true; btn.textContent = '学习中...';
+    try {
+      await fetch('/api/learn/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    } catch (e) {}
+    btn.disabled = false; btn.textContent = '立即学习';
+    loadBoss();
+  loadAttack();
+  loadLearn();
+  };
+
+  loadBoss();
+  loadAttack();
+  loadLearn();
+
+  loadMineDates();
+  load();
+</script>
+</body>
+</html>
