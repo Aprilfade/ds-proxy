@@ -4762,6 +4762,7 @@ app.get('/dashboard', (req, res) => {
   .command-grid { display:grid !important; grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.2fr) !important; gap:16px; align-items:start; }
   .command-column { min-width:0; align-content:start; }
   .command-column .metrics { grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); }
+  .command-column .metrics > span b { font-size:clamp(14px,1vw,18px) !important; line-height:1.2; white-space:nowrap; }
   .command-column .metrics > span:first-child,.command-column .metrics > #roomChips,.command-column .metrics > .testbox { grid-column:1/-1; }
   .command-column[aria-label="实时运行日志"] #logs { height:clamp(420px,65vh,900px); }
   @media(max-width:1350px) and (min-width:1051px) {
