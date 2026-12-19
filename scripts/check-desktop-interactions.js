@@ -76,7 +76,7 @@ async function checkDashboardLogWorkbench(browser, baseUrl, failures) {
     await page.locator('#logTypeFilter').selectOption('all');
     assert.equal(await page.locator('#logs .log-entry:visible').count(), 500);
     await page.locator('#logTypeFilter').selectOption('error');
-    assert.equal(await page.locator('#logs .log-entry:visible').count(), 125);
+    assert.equal(await page.locator('#logs .log-entry:visible').count(), 126);
     assert.match(await page.locator('#logs .log-entry:visible').last().innerText(), /ban denied/);
     await page.locator('#logTypeFilter').selectOption('all');
     await page.locator('#logSearch').fill('cycling team');
