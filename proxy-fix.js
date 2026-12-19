@@ -4703,6 +4703,16 @@ app.get('/dashboard', (req, res) => {
   .command-column .metrics > span:first-child { min-height:54px; flex-direction:row; align-items:center; justify-content:flex-start; }
   @media(max-width:900px) { header > div:first-child { padding-right:0; } header .status { position:static; margin-left:auto; } }
   @media(max-width:600px) { header .controls { grid-template-columns:repeat(2,minmax(0,1fr)); } header .switch-label { font-size:11px; padding:8px; } }
+
+  .telemetry-panel { margin:16px 0; padding:16px 20px; border:1px solid #5286a9; border-radius:14px; background:linear-gradient(125deg,#10263d,#10182d 65%,#261938); box-shadow:0 0 24px #42dfff22; }
+  .telemetry-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+  .telemetry-head h2 { margin:0; color:#9cf6ff; font-size:15px; letter-spacing:2px; }
+  .telemetry-legend { display:flex; gap:18px; flex-wrap:wrap; font-size:12px; }
+  .telemetry-legend span:first-child { color:#6af4ff; }
+  .telemetry-legend span:last-child { color:#d0a4ff; }
+  .telemetry-panel svg { display:block; width:100%; height:150px; margin:12px 0 4px; overflow:hidden; }
+  .telemetry-panel small { color:#a0b9d0; }
+  .telemetry-panel polyline { fill:none; stroke-width:2.5; vector-effect:non-scaling-stroke; stroke-linejoin:round; stroke-linecap:round; }
 </style>
 </head>
 <body>
@@ -4819,6 +4829,7 @@ app.get('/dashboard', (req, res) => {
   <div class="status" id="conn">实时连接中</div>
 </header>
 <section class="hud-deck" aria-label="实时遥测概览"><div class="hud-wing"><div class="hud-stat"><small>01 / 已收弹幕</small><strong id="hudDanmu">0</strong></div><div class="hud-stat"><small>02 / AI 回复</small><strong id="hudAi">0</strong></div></div><div class="hud-core"><i class="hud-ring" aria-hidden="true"></i><i class="hud-ring" aria-hidden="true"></i><i class="hud-ring" aria-hidden="true"></i><div class="hud-core-label">NEURAL<strong>CORE</strong>CONTROL</div></div><div class="hud-wing"><div class="hud-stat"><small>03 / 直播状态</small><strong id="hudLive">--</strong></div><div class="hud-stat"><small>04 / 待解禁</small><strong id="hudPending">0</strong></div></div></section>
+<section class="telemetry-panel" aria-label="实时增量趋势"><div class="telemetry-head"><h2>实时信号 / TELEMETRY</h2><div class="telemetry-legend"><span>● 弹幕 <b id="trendDanmu">--</b></span><span>● AI 回复 <b id="trendAi">--</b></span></div></div><svg viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="最近采样的弹幕和 AI 回复增量"><g stroke="#4b7590" opacity=".35"><path d="M0 10H600 M0 35H600 M0 60H600 M0 85H600 M0 110H600"/></g><polyline id="trendDanmuLine" stroke="#6af4ff"/><polyline id="trendAiLine" stroke="#d0a4ff"/></svg><small id="trendNote">等待首次有效采样 · 每 5 秒采样，最多 60 个点</small></section>
 <main class="command-grid">
 <section class="command-column" aria-label="直播与场控">
 <div class="section-title command-heading">直播状态与房间管理</div>
@@ -4895,6 +4906,35 @@ app.get('/dashboard', (req, res) => {
     const sync=()=>{ to.textContent=from.textContent; };
     sync(); new MutationObserver(sync).observe(from,{childList:true,characterData:true,subtree:true});
   }
+
+  // 仅采样已展示的累计计数，不新增网络请求；计数重置时重新建立基线。
+  const trendSamples = [];
+  let trendPrevious = null;
+  function sampleTelemetry() {
+    const read = id => { const raw = document.getElementById(id).textContent.trim(); return raw && Number.isFinite(Number(raw)) && Number(raw)>=0 ? Number(raw) : null; };
+    const room = document.getElementById('roomId').textContent.trim();
+    const now = [read('danmuCount'), read('aiSent')];
+    if (!room || room === '--' || now.some(v=>v===null)) return;
+    if (!trendPrevious || trendPrevious.room!==room || now.some((v,n)=>v<trendPrevious.values[n])) {
+      trendPrevious = {room,values:now}; trendSamples.length=0;
+      for (const id of ['trendDanmu','trendAi']) document.getElementById(id).textContent='--';
+      for (const id of ['trendDanmuLine','trendAiLine']) document.getElementById(id).removeAttribute('points');
+      document.getElementById('trendNote').textContent='已建立基线，等待下一次采样';
+      return;
+    }
+    const delta=now.map((v,n)=>v-trendPrevious.values[n]);
+    trendPrevious={room,values:now}; trendSamples.push(delta);
+    if(trendSamples.length>60) trendSamples.shift();
+    const max=Math.max(1,...trendSamples.flat());
+    for(const [n,id] of ['trendDanmu','trendAi'].entries()){
+      document.getElementById(id).textContent='+'+delta[n];
+      const points=trendSamples.map((v,x)=>(x*600/59)+','+(110-v[n]*100/max));
+      if(points.length===1) points.push('10,'+(110-delta[n]*100/max));
+      document.getElementById(id+'Line').setAttribute('points',points.join(' '));
+    }
+    document.getElementById('trendNote').textContent='每 5 秒采样 · '+trendSamples.length+'/60 个点 · 纵轴峰值 '+max+' 条/采样';
+  }
+  setInterval(sampleTelemetry,5000);
   const logsEl = document.getElementById('logs');
   let hasLogs = false;
   function addLog(entry) {
