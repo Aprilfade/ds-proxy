@@ -85,14 +85,15 @@ async function waitForServer(child) {
         if (!layout.hasMainContent || layout.bodyHeight < 100) failures.push(`${viewport.name} ${route}: 页面主体内容缺失`);
         if (route === '/dashboard') {
           const workspace = await page.locator('.command-grid').evaluate(el => ({
-            columns: getComputedStyle(el).gridTemplateColumns.split(' ').length,
+            columns: new Set([...el.querySelectorAll(':scope > .command-column')].map(node => Math.round(node.getBoundingClientRect().left))).size,
             labels: [...el.querySelectorAll(':scope > .command-column')].map(node => node.getAttribute('aria-label')),
-            logsColumn: getComputedStyle(el.querySelector('[aria-label="实时运行日志"]')).gridColumn
+            logsColumnStart: getComputedStyle(el.querySelector('[aria-label="实时运行日志"]')).gridColumnStart,
+            logsColumnEnd: getComputedStyle(el.querySelector('[aria-label="实时运行日志"]')).gridColumnEnd
           }));
           const expectedColumns = viewport.width > 1350 ? 3 : viewport.width > 1050 ? 2 : 1;
           if (workspace.columns !== expectedColumns) failures.push(`${viewport.name} /dashboard: 工作区列数错误（${workspace.columns}，预期 ${expectedColumns}）`);
           if (JSON.stringify(workspace.labels) !== JSON.stringify(['直播与房间管理', '场控与策略', '实时运行日志'])) failures.push(`${viewport.name} /dashboard: 工作区分区或顺序错误`);
-          if (viewport.width <= 1350 && viewport.width > 1050 && !workspace.logsColumn.includes('1 / -1')) failures.push(`${viewport.name} /dashboard: 中等桌面日志区未横跨双列`);
+          if (viewport.width <= 1350 && viewport.width > 1050 && !(workspace.logsColumnStart === '1' && workspace.logsColumnEnd === '-1')) failures.push(`${viewport.name} /dashboard: 中等桌面日志区未横跨双列`);
         }
         if (['/dashboard', '/danmu', '/archive', '/reports', '/words'].includes(route)) {
           const nav = page.locator('nav[aria-label="工作区导航"]');
