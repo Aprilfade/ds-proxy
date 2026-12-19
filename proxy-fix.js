@@ -4486,6 +4486,13 @@ app.get('/dashboard', (req, res) => {
   </div>
   <div class="status" id="conn">实时连接中</div>
 </header>
+<div class="bar" style="gap:10px;flex-wrap:wrap">
+  <strong>处罚阶梯（分钟）</strong>
+  <label>场控 <input id="ladderMinutes" class="small" style="width:150px" placeholder="0,10,60,1440"></label>
+  <label>护主 <input id="attackLadderMinutes" class="small" style="width:150px" placeholder="0,10,60,1440"></label>
+  <button id="saveLadders" style="background:#1f6feb;border:0;color:#fff;border-radius:6px;padding:5px 10px;cursor:pointer">保存阶梯</button>
+  <span id="ladderHint" style="font-size:12px;color:#8b949e">0=警告，其余为禁言分钟；递增排列</span>
+</div>
 <div class="bar">
   <span>房间号：<input id="roomInput" class="small" style="width:110px" placeholder="直播间号">
   <button id="roomBtn" style="background:#1f6feb;border:none;color:#fff;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer">切换房间</button></span>
@@ -4588,6 +4595,8 @@ app.get('/dashboard', (req, res) => {
       { const el = document.getElementById('banAnnounce'); if (el) el.checked = data.enableBanAnnounce !== false; }
       toggleUnbanNotice.checked = data.enableUnbanNotice;
       toggleDanmuLog.checked = data.enableDanmuLog;
+      document.getElementById('ladderMinutes').value = (data.ladderMinutes || [0, 10, 60, 1440]).join(', ');
+      document.getElementById('attackLadderMinutes').value = (data.attackLadderMinutes || [0, 10, 60, 1440]).join(', ');
       if (data.roomId) document.getElementById('roomInput').value = data.roomId;
       renderRoomChips(data.roomHistory, data.roomId);
     } catch(e) {}
@@ -4600,6 +4609,20 @@ app.get('/dashboard', (req, res) => {
       body: JSON.stringify({ [key]: val })
     }).catch(() => {});
   }
+  document.getElementById('saveLadders').addEventListener('click', async () => {
+    const parseMinutes = id => document.getElementById(id).value.split(/[，,\s]+/).filter(Boolean).map(Number);
+    const hint = document.getElementById('ladderHint');
+    const payload = { ladderMinutes: parseMinutes('ladderMinutes'), attackLadderMinutes: parseMinutes('attackLadderMinutes') };
+    hint.textContent = '保存中...';
+    try {
+      const r = await fetch('/api/settings', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
+      const d = await r.json();
+      if (!r.ok || !d.success) { hint.textContent = d.error || '保存失败'; hint.style.color = '#f85149'; return; }
+      document.getElementById('ladderMinutes').value = d.ladderMinutes.join(', ');
+      document.getElementById('attackLadderMinutes').value = d.attackLadderMinutes.join(', ');
+      hint.textContent = '已保存到 config.json；重启后仍生效'; hint.style.color = '#3fb950';
+    } catch (e) { hint.textContent = '保存失败：' + e.message; hint.style.color = '#f85149'; }
+  });
   toggleAutoBan.addEventListener('change', () => updateSettings('enableAutoBan', toggleAutoBan.checked));
   toggleWarning.addEventListener('change', () => updateSettings('enableWarning', toggleWarning.checked));
   toggleWatch.addEventListener('change', () => updateSettings('enableDanmuWatch', toggleWatch.checked));
