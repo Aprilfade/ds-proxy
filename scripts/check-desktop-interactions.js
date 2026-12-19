@@ -65,7 +65,7 @@ async function checkDashboardLogWorkbench(browser, baseUrl, failures) {
   await page.route('**/events', route => route.fulfill({
     status: 200,
     headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' },
-    body: 'retry: 3600000\\n\\n' + fixtures.map(entry => 'data: ' + JSON.stringify(entry) + '\\n\\n').join('')
+    body: 'retry: 3600000\n\n' + fixtures.map(entry => 'data: ' + JSON.stringify(entry) + '\n\n').join('')
   }));
   try {
     await page.goto(baseUrl + '/dashboard', { waitUntil: 'domcontentloaded' });
