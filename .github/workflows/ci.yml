@@ -13,4 +13,4 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: node --check proxy-fix.js
+      - run: npm test

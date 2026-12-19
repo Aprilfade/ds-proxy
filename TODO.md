@@ -8,7 +8,7 @@
 
 ## 待办（按优先级从上到下）
 
-- [ ] 1. 加 `scripts/check-pages.js`：把 `proxy-fix.js` 里所有 `res.send(\`...\`)` 页面的 `<script>` 抽出来用 `node:vm` 编译校验，`npm test` 调用它（现在 CI 只跑了 `node --check`，页面脚本的语法坑抓不到）。
+- [x] 1. 加 `scripts/check-pages.js`：把 `proxy-fix.js` 里所有 `res.send(\`...\`)` 页面的 `<script>` 抽出来用 `node:vm` 编译校验，`npm test` 调用它（现在 CI 只跑了 `node --check`，页面脚本的语法坑抓不到）。
 - [ ] 2. 手机页 `/mobile`：点击弹幕的操作框补一个「解禁」按钮（调用 `/api/unban`，传 uid），和电脑端弹幕流一致；操作后刷新状态。
 - [ ] 3. 面板与手机页：把「常亮」「全屏」状态持久化（刷新后保留），并处理 iPhone 上 Wake Lock 不可用时的提示。
 - [ ] 4. 场控阶梯 `LADDER` 和护主阶梯 `ATK_LADDER` 改为可配置（config.json 字段，面板可改；默认值保持现状），并兼容旧配置。
