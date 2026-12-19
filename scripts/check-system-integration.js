@@ -76,12 +76,25 @@ async function waitUntil(check, message, timeoutMs = 6000) {
     assert(added.ok && added.words.includes('integration-spam'), '测试词没有进入内存词库');
 
     await requestJson('/debug/danmu', { uid: '990001', uname: '集成测试用户', text: 'integration-spam 第一次触发' });
-    await requestJson('/debug/danmu', { uid: '990001', uname: '集成测试用户', text: 'integration-spam 第二次触发' });
-    const violations = await requestJson('/api/violations');
-    const record = violations.list.find(item => item.uid === '990001');
+    let violations = await requestJson('/api/violations');
+    let record = violations.list.find(item => item.uid === '990001');
     assert(record, '词库命中后没有生成场控记录');
+    assert.equal(record.count, 1, '首次违规计数不正确');
+    assert.equal(record.lastAction, '警告', '默认首次违规应为警告');
+
+    await requestJson('/debug/danmu', { uid: '990001', uname: '集成测试用户', text: 'integration-spam 第二次触发' });
+    violations = await requestJson('/api/violations');
+    record = violations.list.find(item => item.uid === '990001');
     assert.equal(record.count, 2, '同一用户两次违规没有正确累计');
-    assert.match(record.lastAction, /10|分钟|禁言/, '第二次违规没有进入阶梯处罚');
+    assert.equal(record.lastAction, '禁言10分钟', '第二次违规应升级到 10 分钟');
+
+    // 关闭首次警告后，第一条违规应直接进入第一档禁言，不再被 0 分钟档拦住。
+    await requestJson('/api/settings', { enableWarning: false });
+    await requestJson('/debug/danmu', { uid: '990003', uname: '关闭警告测试用户', text: 'integration-spam 首次即处罚' });
+    violations = await requestJson('/api/violations');
+    const noWarningRecord = violations.list.find(item => item.uid === '990003');
+    assert(noWarningRecord, '关闭首次警告后没有生成场控记录');
+    assert.equal(noWarningRecord.lastAction, '禁言10分钟', '关闭首次警告后首次违规应直接禁言 10 分钟');
 
     // B. 直播状态模拟：下播暂停 FEATURE_KEYS，监听开关保留；开播恢复原快照。
     const before = await requestJson('/api/settings');
