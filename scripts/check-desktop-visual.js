@@ -83,7 +83,7 @@ async function waitForServer(child) {
           failures.push(`${viewport.name} ${route}: 页面横向溢出 ${layout.documentWidth}px > ${layout.viewportWidth}px`);
         }
         if (!layout.hasMainContent || layout.bodyHeight < 100) failures.push(`${viewport.name} ${route}: 页面主体内容缺失`);
-        if (['/archive', '/reports', '/words'].includes(route)) {
+        if (['/dashboard', '/danmu', '/archive', '/reports', '/words'].includes(route)) {
           const nav = page.locator('nav[aria-label="工作区导航"]');
           const links = await nav.locator('a').evaluateAll(nodes => nodes.map(node => ({ href: node.getAttribute('href'), current: node.getAttribute('aria-current') })));
           const expected = ['/dashboard', '/danmu', '/archive', '/reports', '/words'];
