@@ -168,13 +168,25 @@ header h1::before { animation:ui3-live-ping 2.4s ease-in-out infinite; }
 .item { transition:background .18s ease,padding-left .18s ease; }
 .item:hover { padding-left:12px; }
 .fbtn.on { animation:ui3-signal 3s ease-in-out infinite; }
+
+/* Shared desktop workspace navigation */
+.workspace-nav { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0; }
+.workspace-nav a { display:inline-flex; align-items:center; justify-content:center; min-height:34px; padding:6px 11px; border:1px solid #426b91; border-radius:8px; white-space:nowrap; }
+.workspace-nav a[aria-current="page"] { color:#f2fbff !important; border-color:#8af4ff !important; background:linear-gradient(120deg,#12648a,#49306e) !important; box-shadow:inset 0 1px #fff4,0 0 18px #43dfff44 !important; }
+.workspace-nav a:focus-visible { outline:2px solid #a3f7ff !important; outline-offset:3px; }
+@media(max-width:760px) { .workspace-nav { gap:6px; } .workspace-nav a { min-height:32px; padding:5px 8px; font-size:11px; } }
 </style>
 </head>
 <body>
 <header>
   <h1>📊 弹幕存档</h1>
-  <a href="/dashboard">← 监控面板</a>
-  <a href="/danmu">弹幕流</a>
+    <nav class="workspace-nav" aria-label="工作区导航">
+      <a href="/dashboard">监控面板</a>
+      <a href="/danmu">弹幕流</a>
+      <a href="/archive" aria-current="page">弹幕存档</a>
+      <a href="/reports">复盘报告</a>
+      <a href="/words">词库管理</a>
+    </nav>
   <div class="tools">
     <label class="filebtn">打开录播 XML<input type="file" id="fileInput" accept=".xml,.jsonl,.json,.txt" multiple style="display:none"></label>
     <select id="dateSel"></select>
