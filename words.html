@@ -76,6 +76,38 @@ input:focus,select:focus,textarea:focus { outline:1px solid #66edff !important; 
 .report-item,.item,.rowbar { border-color:#3c6085 !important; background:linear-gradient(110deg,#172b45,#101a30) !important; }
 .report-item:hover,.item:hover { border-color:#71eaff !important; box-shadow:0 0 22px #3cdfff2b !important; }
 @media(prefers-reduced-motion:no-preference) { .panel,.card,.chart { animation:ui2-pulse 5s ease-in-out infinite; } }
+
+/* UI 2.2 — cinematic workspace surfaces */
+@keyframes workspace-scan { 0% { background-position:-160% 0; } 100% { background-position:160% 0; } }
+@keyframes workspace-breathe { 0%,100% { box-shadow:0 0 14px #42dfff18,inset 0 1px #dffaff18; } 50% { box-shadow:0 0 26px #42dfff35,inset 0 1px #dffaff26; } }
+header { min-height:66px; padding:14px 20px !important; }
+header h1 { display:flex; align-items:center; gap:10px; }
+header h1::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:#60ffda; box-shadow:0 0 8px #60ffda,0 0 18px #60ffda; }
+header::after { content:"NEON OPERATIONS  /  WORKSPACE 02"; margin-left:auto; color:#7ecfe8; font:700 9px Consolas,monospace; letter-spacing:2.4px; opacity:.8; }
+.wrap,.main,.filters,.meta,.cards,.charts,.list,.content,.side,#feed { position:relative; z-index:1; }
+.panel,.card,.chart,.side,.list,#feed,.result { backdrop-filter:blur(14px); }
+.panel,.card,.chart { isolation:isolate; }
+.panel::after,.card::after,.chart::after { content:""; position:absolute; z-index:-1; inset:0; pointer-events:none; opacity:.38; background:linear-gradient(115deg,transparent 10%,#83edff0b 45%,transparent 75%); background-size:220% 100%; animation:workspace-scan 12s linear infinite; }
+button, a, input, select, textarea { transition:border-color .2s ease,box-shadow .2s ease,filter .2s ease,transform .2s ease; }
+button:active { transform:translateY(1px) scale(.985); }
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible { outline:2px solid #80f3ff !important; outline-offset:3px; box-shadow:0 0 0 5px #58eaff20,0 0 18px #58eaff44 !important; }
+::selection { background:#56dfff55; color:#fff; }
+@media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none !important; transition:none !important; scroll-behavior:auto !important; } }
+
+/* Knowledge matrix */
+header::after { content:"KNOWLEDGE MATRIX  /  RULE ENGINE"; }
+.wrap { gap:18px; }
+.panel { border:1px solid #4b789a !important; box-shadow:inset 0 1px #e0faff22,0 16px 38px #0008,0 0 28px #3edfff12 !important; }
+.panel h2 { display:flex; align-items:center; gap:9px; padding-bottom:12px; border-bottom:1px solid #4b789a55; color:#b9f6ff !important; letter-spacing:.7px; }
+.panel h2::before { content:""; width:4px; height:17px; border-radius:3px; background:linear-gradient(#65f4ff,#a77bff); box-shadow:0 0 12px #54eaff; }
+.panel h2 small { margin-left:auto; }
+.tags { max-height:320px; padding:8px; border:1px solid #426b9144; border-radius:10px; background:#08142688; }
+.tag { border-radius:7px !important; padding:5px 9px !important; font-weight:600; }
+.tag:hover { border-color:#a4f7ff !important; box-shadow:0 0 16px #54dfff44 !important; transform:translateY(-1px); }
+.tag.bad { border-color:#ad658b !important; background:linear-gradient(135deg,#542642,#2c1b35) !important; }
+.row { align-items:stretch; }
+.result { border-left:3px solid #63eaff !important; }
+.switch-line { padding:10px 12px; border:1px solid #426b9166; border-radius:9px; background:linear-gradient(100deg,#162c47,#15182d); }
 </style>
 </head>
 <body>
