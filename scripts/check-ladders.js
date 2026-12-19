@@ -8,7 +8,8 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.resolve(__dirname, '..', 'proxy-fix.js'), 'utf8');
 const start = source.indexOf('const DEFAULT_LADDER_MINUTES =');
-const end = source.indexOf('\n\nlet violationDB', start);
+const endMatch = /\r?\n\r?\nlet violationDB/.exec(source.slice(start));
+const end = endMatch ? start + endMatch.index : -1;
 assert.notEqual(start, -1, '找不到阶梯配置辅助函数');
 assert.notEqual(end, -1, '找不到阶梯配置辅助函数结束位置');
 
