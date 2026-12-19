@@ -47,12 +47,11 @@ async function checkDashboardFeatureControls(browser, baseUrl, failures) {
 async function checkDashboardLogWorkbench(browser, baseUrl, failures) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
-  const fixtures = [
-    { type: 'req', time: '12:00:01', message: 'GET /dashboard' },
-    { type: 'search', time: '12:00:02', message: 'search cycling team' },
-    { type: 'reply', time: '12:00:03', message: 'AI reply sent' },
-    { type: 'error', time: '12:00:04', message: 'ban denied for user 1001' }
-  ];
+  const fixtures = Array.from({ length: 505 }, (_, index) => ({
+    type: ['req', 'search', 'reply', 'error'][index % 4],
+    time: String(index).padStart(4, '0'),
+    message: index === 504 ? 'ban denied for user 1001' : 'event ' + index
+  }));
   await page.route('**/api/settings', route => route.fulfill({ json: {
     enableAutoBan: true, enableWarning: false, enableDanmuWatch: true,
     enableAiReplyAll: true, enableKeywordReply: false, enableLadder: true,
@@ -69,11 +68,16 @@ async function checkDashboardLogWorkbench(browser, baseUrl, failures) {
   }));
   try {
     await page.goto(baseUrl + '/dashboard', { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => document.querySelectorAll('#logs .log-entry').length === 4);
-    assert.equal(await page.locator('#logCount').innerText(), '4 / 4 条');
+    await page.waitForFunction(() => document.querySelectorAll('#logs .log-entry').length === 500);
+    assert.equal(await page.locator('#logCount').innerText(), '500 / 500 条');
+    assert.equal(await page.locator('#logs .log-entry').first().locator('.log-time').innerText(), '0005');
     await page.locator('#logTypeFilter').selectOption('error');
-    assert.equal(await page.locator('#logs .log-entry:visible').count(), 1);
-    assert.match(await page.locator('#logs .log-entry:visible').innerText(), /ban denied/);
+    assert.equal(await page.locator('#logs .log-entry:visible').count(), 125);
+    await page.locator('#logTypeFilter').selectOption('all');
+    assert.equal(await page.locator('#logs .log-entry:visible').count(), 500);
+    await page.locator('#logTypeFilter').selectOption('error');
+    assert.equal(await page.locator('#logs .log-entry:visible').count(), 125);
+    assert.match(await page.locator('#logs .log-entry:visible').last().innerText(), /ban denied/);
     await page.locator('#logTypeFilter').selectOption('all');
     await page.locator('#logSearch').fill('cycling team');
     assert.equal(await page.locator('#logs .log-entry:visible').count(), 1);
