@@ -38,6 +38,18 @@ function findPageTemplates(text) {
   return pages;
 }
 
+function extractMobileSnippet(text) {
+  const declaration = "const MOBILE_SNIPPET =";
+  const start = text.indexOf(declaration);
+  if (start === -1) return null;
+  const expressionStart = start + declaration.length;
+  const tail = text.slice(expressionStart);
+  const end = /;\s*app\.use\(\(req, res, next\) =>/.exec(tail);
+  if (!end) throw new Error("无法定位 MOBILE_SNIPPET 结束位置");
+  const expression = tail.slice(0, end.index);
+  return new vm.Script(expression, { filename: "proxy-fix.js:MOBILE_SNIPPET" }).runInNewContext({});
+}
+
 function extractScripts(html) {
   const scripts = [];
   const pattern = /<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi;
@@ -55,6 +67,8 @@ function extractScripts(html) {
 let pageCount = 0;
 let scriptCount = 0;
 const pages = findPageTemplates(source);
+const mobileSnippet = extractMobileSnippet(source);
+if (mobileSnippet) pages.push({ content: mobileSnippet, label: "proxy-fix.js:MOBILE_SNIPPET" });
 
 for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
   const scripts = extractScripts(pages[pageIndex].content);
@@ -62,7 +76,7 @@ for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
   pageCount++;
   for (let scriptIndex = 0; scriptIndex < scripts.length; scriptIndex++) {
     const script = scripts[scriptIndex];
-    const filename = `proxy-fix.js:res.send#${pageIndex + 1}:script#${scriptIndex + 1}`;
+    const filename = `${pages[pageIndex].label || `proxy-fix.js:res.send#${pageIndex + 1}`}:script#${scriptIndex + 1}`;
     try {
       new vm.Script(script.code, { filename });
       scriptCount++;
