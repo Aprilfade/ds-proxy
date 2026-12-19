@@ -1,0 +1,106 @@
+'use strict';
+
+const { spawn } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
+const path = require('node:path');
+const fs = require('node:fs');
+const { chromium } = require('playwright');
+
+const port = Number(process.env.PORT || 9980);
+const baseUrl = `http://127.0.0.1:${port}`;
+const routes = [
+  ['/dashboard', '鱼鱼猫代理监控'],
+  ['/danmu', '弹幕流'],
+  ['/words', '词库管理'],
+  ['/archive', '弹幕存档'],
+  ['/reports', '复盘报告']
+];
+const viewports = [
+  { name: '1920x1080', width: 1920, height: 1080 },
+  { name: '1440x900', width: 1440, height: 900 },
+  { name: '1280x720', width: 1280, height: 720 }
+];
+
+async function waitForServer(child) {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    if (child.exitCode !== null) throw new Error(`应用提前退出，exitCode=${child.exitCode}`);
+    try {
+      const response = await fetch(baseUrl + '/dashboard');
+      if (response.ok) return;
+    } catch {}
+    await delay(500);
+  }
+  throw new Error('等待本地演练服务器启动超时');
+}
+
+(async () => {
+  const server = spawn(process.execPath, [path.join(__dirname, '..', 'proxy-fix.js')], {
+    cwd: path.join(__dirname, '..'),
+    env: {
+      ...process.env,
+      PORT: String(port),
+      HTTPS_PORT: '0',
+      PROXY_DRY_RUN: '1',
+      UI_SMOKE_TEST: '1',
+      DEBUG_DANMU: '1'
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  let serverOutput = '';
+  server.stdout.on('data', chunk => { serverOutput += chunk.toString(); });
+  server.stderr.on('data', chunk => { serverOutput += chunk.toString(); });
+
+  let browser;
+  let failures = [];
+  fs.mkdirSync(path.join(__dirname, '..', 'desktop-screenshots'), { recursive: true });
+  try {
+    await waitForServer(server);
+    browser = await chromium.launch({ headless: true });
+    for (const viewport of viewports) {
+      const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, deviceScaleFactor: 1 });
+      for (const [route, expectedTitle] of routes) {
+        const page = await context.newPage();
+        const pageErrors = [];
+        page.on('pageerror', error => pageErrors.push(error.message));
+        const response = await page.goto(baseUrl + route, { waitUntil: 'domcontentloaded', timeout: 20000 });
+        if (!response || !response.ok()) failures.push(`${viewport.name} ${route}: HTTP ${response ? response.status() : 'no response'}`);
+        // SSE connections remain open; wait for rendering rather than network idle.
+        await page.locator('body').waitFor({ state: 'visible' });
+        await page.waitForTimeout(750);
+        const title = await page.title();
+        if (!title || !title.includes(expectedTitle)) failures.push(`${viewport.name} ${route}: 页面标题异常（${title}）`);
+        const layout = await page.evaluate(() => ({
+          viewportWidth: document.documentElement.clientWidth,
+          documentWidth: document.documentElement.scrollWidth,
+          bodyHeight: document.body.scrollHeight,
+          bodyWidth: document.body.scrollWidth,
+          hasMainContent: !!document.body.innerText.trim()
+        }));
+        if (layout.documentWidth > layout.viewportWidth + 2) {
+          failures.push(`${viewport.name} ${route}: 页面横向溢出 ${layout.documentWidth}px > ${layout.viewportWidth}px`);
+        }
+        if (!layout.hasMainContent || layout.bodyHeight < 100) failures.push(`${viewport.name} ${route}: 页面主体内容缺失`);
+        if (pageErrors.length) failures.push(`${viewport.name} ${route}: JS 异常 ${pageErrors.join('; ')}`);
+        const shotName = `${route.slice(1)}-${viewport.name}.png`;
+        await page.screenshot({ path: path.join(__dirname, '..', 'desktop-screenshots', shotName), fullPage: true });
+        console.log(`${failures.length ? '检查' : '通过'} ${viewport.name} ${route} | ${layout.documentWidth}x${layout.bodyHeight}`);
+        await page.close();
+      }
+      await context.close();
+    }
+  } catch (error) {
+    failures.push(error.stack || error.message);
+  } finally {
+    if (browser) await browser.close();
+    server.kill('SIGTERM');
+    await Promise.race([new Promise(resolve => server.once('exit', resolve)), delay(3000)]);
+  }
+
+  if (failures.length) {
+    console.error('\n桌面浏览器测试失败：\n- ' + failures.join('\n- '));
+    if (serverOutput) console.error('\n服务器日志：\n' + serverOutput.slice(-6000));
+    process.exitCode = 1;
+  } else {
+    console.log(`\n✓ ${routes.length * viewports.length} 个页面/视口组合通过 Chromium 冒烟检查。`);
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
