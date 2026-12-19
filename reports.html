@@ -87,6 +87,42 @@ input:focus,select:focus,textarea:focus { outline:1px solid #66edff !important; 
 .report-item,.item,.rowbar { border-color:#3c6085 !important; background:linear-gradient(110deg,#172b45,#101a30) !important; }
 .report-item:hover,.item:hover { border-color:#71eaff !important; box-shadow:0 0 22px #3cdfff2b !important; }
 @media(prefers-reduced-motion:no-preference) { .panel,.card,.chart { animation:ui2-pulse 5s ease-in-out infinite; } }
+
+/* UI 2.2 — cinematic workspace surfaces */
+@keyframes workspace-scan { 0% { background-position:-160% 0; } 100% { background-position:160% 0; } }
+@keyframes workspace-breathe { 0%,100% { box-shadow:0 0 14px #42dfff18,inset 0 1px #dffaff18; } 50% { box-shadow:0 0 26px #42dfff35,inset 0 1px #dffaff26; } }
+header { min-height:66px; padding:14px 20px !important; }
+header h1 { display:flex; align-items:center; gap:10px; }
+header h1::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:#60ffda; box-shadow:0 0 8px #60ffda,0 0 18px #60ffda; }
+header::after { content:"NEON OPERATIONS  /  WORKSPACE 02"; margin-left:auto; color:#7ecfe8; font:700 9px Consolas,monospace; letter-spacing:2.4px; opacity:.8; }
+.wrap,.main,.filters,.meta,.cards,.charts,.list,.content,.side,#feed { position:relative; z-index:1; }
+.panel,.card,.chart,.side,.list,#feed,.result { backdrop-filter:blur(14px); }
+.panel,.card,.chart { isolation:isolate; }
+.panel::after,.card::after,.chart::after { content:""; position:absolute; z-index:-1; inset:0; pointer-events:none; opacity:.38; background:linear-gradient(115deg,transparent 10%,#83edff0b 45%,transparent 75%); background-size:220% 100%; animation:workspace-scan 12s linear infinite; }
+button, a, input, select, textarea { transition:border-color .2s ease,box-shadow .2s ease,filter .2s ease,transform .2s ease; }
+button:active { transform:translateY(1px) scale(.985); }
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible { outline:2px solid #80f3ff !important; outline-offset:3px; box-shadow:0 0 0 5px #58eaff20,0 0 18px #58eaff44 !important; }
+::selection { background:#56dfff55; color:#fff; }
+@media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none !important; transition:none !important; scroll-behavior:auto !important; } }
+
+/* Session intelligence cockpit */
+header::after { content:"SESSION INTELLIGENCE  /  POST-LIVE ANALYSIS"; }
+.main { min-height:0; }
+.side { padding:8px; }
+.side::before { content:"SESSION INDEX  /  01"; display:block; padding:12px 12px 14px; color:#88eaff; font:700 10px Consolas,monospace; letter-spacing:2px; border-bottom:1px solid #4b719155; }
+.report-item { margin:5px 0; border:1px solid transparent !important; border-radius:9px; transition:all .2s ease; }
+.report-item .t { color:#c2eaff !important; }
+.report-item .m { color:#9cb5d0 !important; }
+.report-item.on { border:1px solid #6beaff88 !important; background:linear-gradient(110deg,#14507188,#37224e88) !important; box-shadow:inset 3px 0 #5ceaff,0 0 20px #43dfff24 !important; }
+.content { border:1px solid #426b91 !important; border-radius:14px; padding:18px !important; }
+.card { min-height:100px; border-color:#477b9d !important; }
+.card .k { letter-spacing:1px; }
+.card .v { color:#91f1ff !important; text-shadow:0 0 16px #43dcff66; }
+.chart { border-color:#456d91 !important; }
+.chart h3 { color:#b8d9ef !important; letter-spacing:.8px; }
+.hbar { border-radius:4px 4px 1px 1px; box-shadow:0 0 12px #50cfff55; background:linear-gradient(180deg,#8cf6ff,#378ce4 65%,#57439b) !important; }
+.rowbar .b { background:#071426 !important; border:1px solid #345775; }
+.rowbar .b i { background:linear-gradient(90deg,#38d9e9,#7e8cff,#bb83ff) !important; box-shadow:0 0 12px #56dfff55; }
 </style>
 </head>
 <body>
