@@ -4209,10 +4209,22 @@ app.get('/danmu', (req, res) => {
 </style>
 </head>
 <body>
+<style>
+.workspace-nav { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0; }
+.workspace-nav a { display:inline-flex; align-items:center; justify-content:center; min-height:34px; padding:6px 11px; border:1px solid #426b91; border-radius:8px; white-space:nowrap; text-decoration:none; }
+.workspace-nav a[aria-current="page"] { color:#f2fbff !important; border-color:#8af4ff !important; background:linear-gradient(120deg,#12648a,#49306e) !important; box-shadow:inset 0 1px #fff4,0 0 18px #43dfff44 !important; }
+.workspace-nav a:focus-visible { outline:2px solid #a3f7ff !important; outline-offset:3px; }
+@media(max-width:760px) { .workspace-nav { gap:6px; } .workspace-nav a { min-height:32px; padding:5px 8px; font-size:11px; } }
+</style>
 <header>
   <h1>💬 弹幕流</h1>
-  <a href="/dashboard">← 回监控面板</a>
-  <a href="/archive">弹幕存档</a>
+  <nav class="workspace-nav" aria-label="工作区导航">
+    <a href="/dashboard">监控面板</a>
+    <a href="/danmu" aria-current="page">弹幕流</a>
+    <a href="/archive">弹幕存档</a>
+    <a href="/reports">复盘报告</a>
+    <a href="/words">词库管理</a>
+  </nav>
   <div class="tools">
     <span>已显示 <b id="cnt">0</b> 条 / 共收 <b id="total">0</b> 条</span>
     <span>实时：<b id="connState" style="color:#d29922">连接中</b></span>
@@ -4716,13 +4728,23 @@ app.get('/dashboard', (req, res) => {
 </style>
 </head>
 <body>
+<style>
+.workspace-nav { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0; }
+.workspace-nav a { display:inline-flex; align-items:center; justify-content:center; min-height:34px; padding:6px 11px; border:1px solid #426b91; border-radius:8px; white-space:nowrap; text-decoration:none; }
+.workspace-nav a[aria-current="page"] { color:#f2fbff !important; border-color:#8af4ff !important; background:linear-gradient(120deg,#12648a,#49306e) !important; box-shadow:inset 0 1px #fff4,0 0 18px #43dfff44 !important; }
+.workspace-nav a:focus-visible { outline:2px solid #a3f7ff !important; outline-offset:3px; }
+@media(max-width:760px) { .workspace-nav { gap:6px; } .workspace-nav a { min-height:32px; padding:5px 8px; font-size:11px; } }
+</style>
 <header>
   <div style="display:flex; align-items:center; gap:20px;">
     <h1>🐟 鱼鱼猫代理监控</h1>
-    <a href="/danmu" target="_blank" style="font-size:12px;color:#58a6ff;text-decoration:none;">弹幕流 →</a>
-    <a href="/archive" target="_blank" style="font-size:12px;color:#58a6ff;text-decoration:none;">弹幕存档 →</a>
-    <a href="/reports" target="_blank" style="font-size:12px;color:#58a6ff;text-decoration:none;">复盘报告 →</a>
-    <a href="/words" target="_blank" style="font-size:12px;color:#58a6ff;text-decoration:none;">词库 →</a>
+    <nav class="workspace-nav" aria-label="工作区导航">
+      <a href="/dashboard" aria-current="page">监控面板</a>
+      <a href="/danmu" target="_blank" rel="noopener">弹幕流 ↗</a>
+      <a href="/archive" target="_blank" rel="noopener">弹幕存档 ↗</a>
+      <a href="/reports" target="_blank" rel="noopener">复盘报告 ↗</a>
+      <a href="/words" target="_blank" rel="noopener">词库管理 ↗</a>
+    </nav>
     <button id="btnPanelPwd" style="font-size:12px;background:#21262d;border:1px solid #30363d;color:#c9d1d9;border-radius:6px;padding:2px 8px;cursor:pointer;">面板密码</button>
     <button id="btnFinalize" style="font-size:12px;background:#21262d;border:1px solid #30363d;color:#c9d1d9;border-radius:6px;padding:2px 8px;cursor:pointer;">生成复盘</button>
     <div class="controls">
