@@ -83,6 +83,15 @@ async function waitForServer(child) {
           failures.push(`${viewport.name} ${route}: 页面横向溢出 ${layout.documentWidth}px > ${layout.viewportWidth}px`);
         }
         if (!layout.hasMainContent || layout.bodyHeight < 100) failures.push(`${viewport.name} ${route}: 页面主体内容缺失`);
+        if (['/archive', '/reports', '/words'].includes(route)) {
+          const nav = page.locator('nav[aria-label="工作区导航"]');
+          const links = await nav.locator('a').evaluateAll(nodes => nodes.map(node => ({ href: node.getAttribute('href'), current: node.getAttribute('aria-current') })));
+          const expected = ['/dashboard', '/danmu', '/archive', '/reports', '/words'];
+          const active = links.filter(link => link.current === 'page').map(link => link.href);
+          if (JSON.stringify(links.map(link => link.href)) !== JSON.stringify(expected)) failures.push(`${viewport.name} ${route}: 工作区导航顺序或入口不完整`);
+          if (JSON.stringify(active) !== JSON.stringify([route])) failures.push(`${viewport.name} ${route}: 当前工作区状态不正确`);
+        }
+
         if (pageErrors.length) failures.push(`${viewport.name} ${route}: JS 异常 ${pageErrors.join('; ')}`);
         const shotName = `${route.slice(1)}-${viewport.name}.png`;
         await page.screenshot({ path: path.join(__dirname, '..', 'desktop-screenshots', shotName), fullPage: true });
