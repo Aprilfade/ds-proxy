@@ -23,7 +23,7 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
       await page.locator('#wordSearch').fill('代练');
       assert.equal(await page.locator('#wordList .tag:visible').count(), 1);
       assert.match(await page.locator('#wordList').innerText(), /代练/);
-      await page.locator('#wordBatch').fill('新词A\\n新词B');
+      await page.locator('#wordBatch').fill(['新词A', '新词B'].join(String.fromCharCode(10)));
       await page.locator('#importWords').click();
       await page.waitForFunction(() => document.getElementById('hint').textContent.includes('成功处理 2 条'));
       assert.deepEqual(posts, [{ add: '新词A' }, { add: '新词B' }]);
@@ -125,7 +125,7 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
     await page.route('**/api/danmu-recent*', route => route.fulfill({
       json: { items: [{ t: 1797552000000, uid: '123456', uname: '测试水友', text: '测试弹幕内容', medal: 30, medalName: '鱼鱼猫', isSelf: false }] }
     }));
-    await page.route('**/events/danmu', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': test stream\\n\\n' }));
+    await page.route('**/events/danmu', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }));
     await page.route('**/api/unban', async route => {
       actions.push({ type: 'unban', body: route.request().postDataJSON() });
       return route.fulfill({ json: { ok: true, uname: '测试水友' } });
