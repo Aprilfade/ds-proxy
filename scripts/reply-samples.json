@@ -1,0 +1,93 @@
+{
+  "description": "Deterministic reply-routing regression samples. These cases test local rules only; they never call the model or send danmaku.",
+  "cases": [
+    {
+      "name": "普通粉 25 级",
+      "uid": "fan-25",
+      "medalLevel": 25,
+      "guardLevel": 0,
+      "text": "今晚直播好热闹",
+      "senderIsBoss": false,
+      "expectedTier": "fan",
+      "expectedRoute": "normal",
+      "expectedSearch": false
+    },
+    {
+      "name": "老粉 30 级",
+      "uid": "veteran-30",
+      "medalLevel": 30,
+      "guardLevel": 0,
+      "text": "又见面啦",
+      "senderIsBoss": false,
+      "expectedTier": "veteran",
+      "expectedRoute": "normal",
+      "expectedSearch": false
+    },
+    {
+      "name": "老板 35 级",
+      "uid": "boss-35",
+      "medalLevel": 35,
+      "guardLevel": 0,
+      "text": "老板来啦",
+      "senderIsBoss": true,
+      "expectedTier": "boss",
+      "expectedRoute": "normal",
+      "expectedSearch": false
+    },
+    {
+      "name": "老板 UID 名单",
+      "uid": "boss-sample",
+      "medalLevel": 0,
+      "guardLevel": 0,
+      "text": "来了",
+      "senderIsBoss": true,
+      "expectedTier": "boss",
+      "expectedRoute": "normal",
+      "expectedSearch": false
+    },
+    {
+      "name": "问能不能禁言",
+      "uid": "fan-ask",
+      "medalLevel": 25,
+      "guardLevel": 0,
+      "text": "可以禁言我吗？",
+      "senderIsBoss": false,
+      "expectedTier": "fan",
+      "expectedRoute": "muteAsk",
+      "expectedSearch": false
+    },
+    {
+      "name": "老板用疑问句问禁言",
+      "uid": "boss-sample",
+      "medalLevel": 0,
+      "guardLevel": 0,
+      "text": "老板可以禁言我吗？",
+      "senderIsBoss": true,
+      "expectedTier": "boss",
+      "expectedRoute": "muteAsk",
+      "expectedSearch": false
+    },
+    {
+      "name": "老板发出禁言命令",
+      "uid": "boss-sample",
+      "medalLevel": 0,
+      "guardLevel": 0,
+      "text": "禁言 小明",
+      "senderIsBoss": true,
+      "expectedTier": "boss",
+      "expectedRoute": "bossBan",
+      "expectedSearch": false
+    },
+    {
+      "name": "事实问题应联网搜索",
+      "uid": "veteran-30",
+      "medalLevel": 30,
+      "guardLevel": 0,
+      "text": "《原神》是谁开发的？",
+      "senderIsBoss": false,
+      "expectedTier": "veteran",
+      "expectedRoute": "normal",
+      "expectedSearch": true
+    }
+  ]
+}
