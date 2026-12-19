@@ -4146,6 +4146,23 @@ app.get('/danmu', (req, res) => {
   .modal .quote { background:#0e1727; }
   .empty { color:#a0aec2; }
   button:focus-visible,a:focus-visible,input:focus-visible { outline:2px solid #7cb8ff; outline-offset:2px; }
+
+  /* UI 2.1 — live chat tactical console */
+  @keyframes live-glow { 0%,100% { box-shadow:0 0 12px #4beaff22; } 50% { box-shadow:0 0 26px #4beaff55; } }
+  body { background:radial-gradient(ellipse at 12% 0%,#1a4774,transparent 45%),radial-gradient(ellipse at 100% 30%,#54266f,transparent 38%),#050914 !important; background-attachment:fixed; }
+  body::before { content:""; position:fixed; inset:0; z-index:0; pointer-events:none; background-image:linear-gradient(#69eaff12 1px,transparent 1px),linear-gradient(90deg,#69eaff12 1px,transparent 1px); background-size:30px 30px; opacity:.3; }
+  header { position:relative; z-index:2; background:linear-gradient(110deg,#102640ee,#11172ced 55%,#28153bed) !important; border:1px solid #55dfffa0 !important; border-top:2px solid #7af5ff !important; box-shadow:0 12px 42px #0008,0 0 32px #3bdcff24,inset 0 1px #d8fbff24 !important; backdrop-filter:blur(18px); }
+  header h1 { color:#f2fbff !important; font-size:20px !important; letter-spacing:1.4px; text-shadow:0 0 8px #58eaff,0 0 24px #58eaff88; }
+  header a { color:#9cefff !important; border:1px solid #4c88a8; border-radius:7px; padding:5px 9px; background:linear-gradient(135deg,#173b58,#292044); }
+  .top,.feed,.panel,.box { border-color:#426b91 !important; background:linear-gradient(145deg,#142641ed,#0d172bed 65%,#1b1832ed) !important; box-shadow:inset 0 1px #e0f8ff17,0 10px 30px #0006,0 0 20px #36dfff16 !important; }
+  .row { border-bottom:1px solid #47709355 !important; transition:background .2s,box-shadow .2s; }
+  .row:hover { background:#3bdfff12 !important; box-shadow:inset 3px 0 #65edff,0 0 18px #36dfff18; }
+  .box { border:1px solid #7c69b5 !important; border-radius:16px !important; box-shadow:0 0 0 1px #a879ff22,0 0 42px #8152dc55,0 22px 70px #000b !important; }
+  .box h3 { color:#a5f2ff !important; text-shadow:0 0 14px #4ceaff66; }
+  .box button,button { border:1px solid #58a9c8 !important; border-radius:8px !important; background:linear-gradient(135deg,#12628a,#44306e) !important; color:#effcff !important; box-shadow:inset 0 1px #fff4,0 5px 16px #0007,0 0 13px #42dfff1e; }
+  .box button:hover,button:hover { border-color:#a2f9ff !important; box-shadow:0 0 0 1px #65eaff55,0 0 24px #42dfff66; }
+  input,select,textarea { background:#091427 !important; color:#e6f8ff !important; border:1px solid #42688c !important; border-radius:7px !important; }
+  input:focus,select:focus,textarea:focus { outline:1px solid #66edff !important; box-shadow:0 0 0 3px #55eaff24,0 0 18px #55eaff22 !important; }
 </style>
 </head>
 <body>
