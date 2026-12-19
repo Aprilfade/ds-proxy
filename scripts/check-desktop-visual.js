@@ -6,6 +6,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { chromium } = require('playwright');
 const { runDesktopInteractionChecks } = require('./check-desktop-interactions');
+const { runAndroidMobileChecks } = require('./check-android-mobile');
 
 const port = Number(process.env.PORT || 9980);
 const baseUrl = `http://127.0.0.1:${port}`;
@@ -54,6 +55,7 @@ async function waitForServer(child) {
   let browser;
   let failures = [];
   fs.mkdirSync(path.join(__dirname, '..', 'desktop-screenshots'), { recursive: true });
+  fs.mkdirSync(path.join(__dirname, '..', 'mobile-screenshots'), { recursive: true });
   try {
     await waitForServer(server);
     browser = await chromium.launch({ headless: true });
@@ -106,6 +108,7 @@ async function waitForServer(child) {
       await context.close();
     }
     await runDesktopInteractionChecks(browser, baseUrl, failures);
+    await runAndroidMobileChecks(browser, baseUrl, failures);
   } catch (error) {
     failures.push(error.stack || error.message);
   } finally {
