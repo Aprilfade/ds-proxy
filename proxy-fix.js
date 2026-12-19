@@ -4146,6 +4146,23 @@ app.get('/danmu', (req, res) => {
   .modal .quote { background:#0e1727; }
   .empty { color:#a0aec2; }
   button:focus-visible,a:focus-visible,input:focus-visible { outline:2px solid #7cb8ff; outline-offset:2px; }
+
+  /* UI 2.1 — live chat tactical console */
+  @keyframes live-glow { 0%,100% { box-shadow:0 0 12px #4beaff22; } 50% { box-shadow:0 0 26px #4beaff55; } }
+  body { background:radial-gradient(ellipse at 12% 0%,#1a4774,transparent 45%),radial-gradient(ellipse at 100% 30%,#54266f,transparent 38%),#050914 !important; background-attachment:fixed; }
+  body::before { content:""; position:fixed; inset:0; z-index:0; pointer-events:none; background-image:linear-gradient(#69eaff12 1px,transparent 1px),linear-gradient(90deg,#69eaff12 1px,transparent 1px); background-size:30px 30px; opacity:.3; }
+  header { position:relative; z-index:2; background:linear-gradient(110deg,#102640ee,#11172ced 55%,#28153bed) !important; border:1px solid #55dfffa0 !important; border-top:2px solid #7af5ff !important; box-shadow:0 12px 42px #0008,0 0 32px #3bdcff24,inset 0 1px #d8fbff24 !important; backdrop-filter:blur(18px); }
+  header h1 { color:#f2fbff !important; font-size:20px !important; letter-spacing:1.4px; text-shadow:0 0 8px #58eaff,0 0 24px #58eaff88; }
+  header a { color:#9cefff !important; border:1px solid #4c88a8; border-radius:7px; padding:5px 9px; background:linear-gradient(135deg,#173b58,#292044); }
+  .top,.feed,.panel,.box { border-color:#426b91 !important; background:linear-gradient(145deg,#142641ed,#0d172bed 65%,#1b1832ed) !important; box-shadow:inset 0 1px #e0f8ff17,0 10px 30px #0006,0 0 20px #36dfff16 !important; }
+  .row { border-bottom:1px solid #47709355 !important; transition:background .2s,box-shadow .2s; }
+  .row:hover { background:#3bdfff12 !important; box-shadow:inset 3px 0 #65edff,0 0 18px #36dfff18; }
+  .box { border:1px solid #7c69b5 !important; border-radius:16px !important; box-shadow:0 0 0 1px #a879ff22,0 0 42px #8152dc55,0 22px 70px #000b !important; }
+  .box h3 { color:#a5f2ff !important; text-shadow:0 0 14px #4ceaff66; }
+  .box button,button { border:1px solid #58a9c8 !important; border-radius:8px !important; background:linear-gradient(135deg,#12628a,#44306e) !important; color:#effcff !important; box-shadow:inset 0 1px #fff4,0 5px 16px #0007,0 0 13px #42dfff1e; }
+  .box button:hover,button:hover { border-color:#a2f9ff !important; box-shadow:0 0 0 1px #65eaff55,0 0 24px #42dfff66; }
+  input,select,textarea { background:#091427 !important; color:#e6f8ff !important; border:1px solid #42688c !important; border-radius:7px !important; }
+  input:focus,select:focus,textarea:focus { outline:1px solid #66edff !important; box-shadow:0 0 0 3px #55eaff24,0 0 18px #55eaff22 !important; }
 </style>
 </head>
 <body>
@@ -4509,6 +4526,140 @@ app.get('/dashboard', (req, res) => {
   .log-msg { word-break:break-word; }
   @media(max-width:700px) { body { padding:10px; } header { padding:14px; } .bar { padding:12px; } .testbox { margin-left:0; } }
   @media(prefers-reduced-motion:reduce) { .status::before { animation:none; } .slider,.slider:before { transition:none; } }
+
+  /* UI 2.0 — 霓虹指挥中心 */
+  :root { --surface:#10182b; --edge:#30466b; --accent:#58eaff; --muted:#a6b9d6; }
+  body { background:radial-gradient(ellipse at 12% 0%,#203066 0%,transparent 48%),radial-gradient(ellipse at 95% 20%,#321951 0%,transparent 42%),#070b17; }
+  body::before { content:""; position:fixed; inset:0; pointer-events:none; background-image:linear-gradient(#7ceaff0b 1px,transparent 1px),linear-gradient(90deg,#7ceaff0b 1px,transparent 1px); background-size:36px 36px; mask-image:linear-gradient(#000,transparent 85%); }
+  header,.bar,#logs { position:relative; background:linear-gradient(125deg,#17243de8,#0c1428e8); border-color:#45658a; box-shadow:0 8px 32px #0006,inset 0 1px #9aeaff22; backdrop-filter:blur(18px); }
+  header { border-top:2px solid #62eaff; box-shadow:0 0 30px #42dfff20,0 18px 50px #0005; }
+  header h1 { font-size:clamp(22px,2.2vw,34px); letter-spacing:1px; text-shadow:0 0 24px #55ddff88; }
+  header h1::after { content:"NEURAL COMMAND / 02"; display:block; font:600 10px Consolas,monospace; letter-spacing:3px; color:#72d9f3; margin-top:6px; }
+  header a { background:linear-gradient(135deg,#153c53,#25294e); border:1px solid #457c9a; transition:box-shadow .25s,transform .25s; }
+  header a:hover { box-shadow:0 0 18px #4deaff55; transform:translateY(-2px); }
+  .switch-label { background:linear-gradient(145deg,#17243c,#10182b); border-color:#344a70; transition:border-color .25s,box-shadow .25s; }
+  .switch-label:has(input:checked) { border-color:#3dbaad; box-shadow:inset 3px 0 #54f5cf,0 0 15px #45eac418; }
+  input:checked + .slider { background:linear-gradient(90deg,#087e9d,#34c9a6); box-shadow:0 0 12px #44ffcf66; }
+  .bar.metrics > span { background:linear-gradient(150deg,#182b48,#101a30); border-color:#38577e; }
+  .bar.metrics > span b { color:#8cf2ff; font-size:23px; text-shadow:0 0 12px #55dfff55; }
+  .section-title { letter-spacing:1.5px; color:#8cecff; }
+  .section-title::before { content:"// "; color:#bc8cff; }
+  #logs { border-top:2px solid #a58aff; background:linear-gradient(160deg,#0b1426,#11172d); }
+  .log-entry:hover { background:#5cbfff0c; }
+  .status { border:1px solid #45caa277; box-shadow:0 0 18px #37f5ad22; }
+  button { transition:filter .2s,box-shadow .2s; }
+  button:hover { filter:brightness(1.18); box-shadow:0 0 14px #72baff33; }
+  @media(prefers-reduced-motion:reduce) { header a,button,.switch-label { transition:none; } }
+
+  body { background-attachment:fixed; }
+  .command-grid { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr); gap:16px; align-items:start; }
+  .command-column { display:grid; gap:12px; min-width:0; }
+  .command-column .bar { min-width:0; }
+  .command-column .testbox { margin-left:0; }
+  .command-column .metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .command-column .metrics > span:first-child,.command-column .metrics > #roomChips,.command-column .metrics > .testbox { grid-column:1/-1; }
+  .command-column .metrics > span { min-width:0; overflow-wrap:anywhere; }
+  .command-column .metrics > span b { font-size:clamp(16px,1.5vw,25px); }
+  .command-column #logs { height:clamp(320px,55vh,850px); }
+  .command-column .bar.bans { min-height:64px; }
+  .command-column .bar.bans > span:first-child { color:#8cecff; font-weight:600; }
+  .command-column .bar.bans .testbox { width:100%; }
+  .command-heading { display:flex; align-items:center; gap:12px; }
+  .command-heading::after { content:""; flex:1; height:1px; background:linear-gradient(90deg,#58eaff88,transparent); }
+  .command-column .word-list { max-width:100%; }
+  @media(max-width:1050px) { .command-grid { grid-template-columns:minmax(0,1fr); } }
+  @media(max-width:600px) { .command-column .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+  /* UI 2.1 — cinematic cyber operations deck */
+  @keyframes neon-breathe { 0%,100% { opacity:.55; filter:brightness(.9); } 50% { opacity:1; filter:brightness(1.35); } }
+  @keyframes scan-drift { from { transform:translateY(-100%); } to { transform:translateY(100vh); } }
+  @keyframes orbit-spin { to { transform:rotate(360deg); } }
+  @keyframes status-pulse { 0%,100% { box-shadow:0 0 0 0 #4dffce66,0 0 12px #4dffce66; } 50% { box-shadow:0 0 0 7px #4dffce00,0 0 24px #4dffceaa; } }
+  body { background:
+    radial-gradient(ellipse at 50% -18%,#234f83 0%,transparent 48%),
+    radial-gradient(ellipse at 100% 35%,#642b83 0%,transparent 38%),
+    radial-gradient(ellipse at 0% 75%,#0c5268 0%,transparent 38%),
+    #050914; color:#dceeff; }
+  body::before { background-image:linear-gradient(#65eaff12 1px,transparent 1px),linear-gradient(90deg,#65eaff12 1px,transparent 1px); background-size:28px 28px; mask-image:radial-gradient(ellipse at 50% 20%,#000 5%,transparent 82%); opacity:.75; }
+  body::after { content:""; position:fixed; z-index:99; inset:0; pointer-events:none; opacity:.14; background:repeating-linear-gradient(0deg,transparent 0 3px,#8beaff12 4px,transparent 5px); mix-blend-mode:screen; }
+  header { overflow:hidden; isolation:isolate; border:1px solid #54eaff99; border-top:2px solid #7cf5ff; border-radius:18px; background:linear-gradient(112deg,#10243bea 0%,#10152deF 48%,#27153bea 100%); box-shadow:0 0 0 1px #a5f6ff18,inset 0 0 55px #38cfff12,0 18px 60px #0009,0 0 36px #20cfff25; }
+  header::before { content:""; position:absolute; z-index:-1; width:360px; height:360px; right:-95px; top:-230px; border:1px solid #62eaff66; border-radius:50%; box-shadow:0 0 0 18px #62eaff0a,0 0 0 42px #62eaff08,0 0 0 72px #62eaff06; animation:orbit-spin 36s linear infinite; }
+  header::after { content:"SYSTEM ONLINE  //  LIVE OPERATIONS"; position:absolute; right:22px; bottom:13px; font:700 9px Consolas,monospace; letter-spacing:2px; color:#75eaff88; pointer-events:none; }
+  header h1 { font-size:clamp(25px,2.6vw,42px); letter-spacing:2px; color:#f1fbff; text-shadow:0 0 8px #66eaff,0 0 26px #3acfff99,2px 3px 0 #6b48a6; }
+  header h1::after { content:"TACTICAL STREAM CONTROL  /  NEURAL CORE 02"; color:#9aeeff; letter-spacing:3.2px; font-size:10px; text-shadow:0 0 12px #38dfff; }
+  header a { border:1px solid #4e9fbe99; border-radius:9px; background:linear-gradient(135deg,#143b55dd,#342451dd); box-shadow:inset 0 1px #c2f8ff22,0 4px 18px #0006; text-transform:uppercase; letter-spacing:.5px; }
+  header a:hover { border-color:#8df6ff; box-shadow:0 0 0 1px #6ceaff55,0 0 24px #3ceaff66,inset 0 0 18px #4beaff22; }
+  .switch-label { position:relative; overflow:hidden; border:1px solid #3d648b; border-radius:9px; background:linear-gradient(145deg,#172c49ed,#10182ceF); box-shadow:inset 0 1px #c0eaff18,0 5px 16px #0005; transition:all .25s; }
+  .switch-label::after { content:""; position:absolute; inset:0; pointer-events:none; background:linear-gradient(110deg,transparent 20%,#b9faff18 48%,transparent 72%); transform:translateX(-120%); }
+  .switch-label:has(input:checked) { border-color:#52f4dc; box-shadow:inset 3px 0 #5bffe0,0 0 0 1px #37eac533,0 0 22px #34efd52c; }
+  .switch-label:has(input:checked)::after { animation:neon-breathe 2.8s ease-in-out infinite; }
+  .section-title { color:#9cf6ff; font:800 13px Consolas,monospace; letter-spacing:2.3px; text-shadow:0 0 14px #43dcff88; }
+  .section-title::before { color:#c18aff; text-shadow:0 0 12px #b56cff; }
+  .section-title::after { background:linear-gradient(90deg,#5deaff99,#9e66ff55,transparent); height:2px; }
+  .command-grid { gap:18px; }
+  .command-column { gap:14px; }
+  .command-column .bar { position:relative; overflow:hidden; border:1px solid #477ca0; border-radius:13px; background:linear-gradient(135deg,#142641f5 0%,#10182df5 58%,#201833f5 100%); box-shadow:inset 0 1px #d4f7ff19,inset 0 -18px 40px #0a0f201c,0 12px 28px #0007,0 0 18px #35d9ff0b; }
+  .command-column .bar::before { content:""; position:absolute; left:0; top:0; width:74px; height:2px; background:#6ff5ff; box-shadow:0 0 14px #52eaff; }
+  .command-column .bar::after { content:""; position:absolute; right:0; bottom:0; width:44px; height:2px; background:#b68aff; box-shadow:0 0 14px #b68aff; }
+  .command-column .metrics > span { border:1px solid #426d96; border-radius:9px; background:linear-gradient(145deg,#1b3556,#111b32); box-shadow:inset 0 1px #d5f6ff19,0 5px 14px #0004; }
+  .command-column .metrics > span b { color:#83f3ff; font:800 clamp(18px,1.7vw,27px) Consolas,monospace; text-shadow:0 0 7px #3ddcff,0 0 20px #3ddcff66; }
+  .command-column .metrics > span:has(#liveState) b { color:#5bffcf; text-shadow:0 0 14px #42ffc5; }
+  .command-column .metrics > span:has(#watchState) b { color:#ff7f9d; }
+  .command-column #logs { border:1px solid #916de0; border-radius:14px; background:radial-gradient(ellipse at 100% 0%,#38245b55,transparent 48%),linear-gradient(160deg,#0b1428,#0d1124); box-shadow:inset 0 1px #e4d4ff22,0 0 0 1px #966cff22,0 0 32px #8556ff22,0 16px 36px #0008; }
+  .command-column #logs::before { content:"LIVE FEED  /  ENCRYPTED EVENT STREAM"; display:block; position:sticky; top:0; z-index:2; padding:10px 14px; border-bottom:1px solid #8565b866; background:#16132bdc; color:#c5a9ff; font:700 9px Consolas,monospace; letter-spacing:2px; }
+  .log-entry { border-bottom:1px solid #8d9fc015; padding:9px 12px; }
+  .log-entry:hover { background:#50dcff12; box-shadow:inset 2px 0 #58eaff; }
+  .log-type { text-shadow:0 0 10px currentColor; }
+  .status { animation:status-pulse 2s ease-in-out infinite; }
+  input,select,textarea { border:1px solid #45678d !important; background:#0a1428 !important; color:#e3f8ff !important; box-shadow:inset 0 2px 8px #0006; }
+  input:focus,select:focus,textarea:focus { outline:1px solid #5deaff !important; border-color:#5deaff !important; box-shadow:0 0 0 3px #5deaff22,0 0 18px #5deaff22; }
+  button { border:1px solid #438db0 !important; border-radius:8px !important; background:linear-gradient(135deg,#17618a,#42316f) !important; color:#edfcff !important; box-shadow:inset 0 1px #e2fbff33,0 5px 14px #0006,0 0 12px #3cdcff18; font-weight:700; }
+  button:hover { border-color:#8df6ff !important; filter:brightness(1.2); box-shadow:inset 0 1px #fff6,0 0 0 1px #5deaff44,0 0 24px #3deaff55; transform:translateY(-1px); }
+  .command-column .bar.bans { border-left:2px solid #a57aff; }
+  .command-column .bar.bans > span:first-child { color:#bceeff; text-shadow:0 0 12px #55dfff66; }
+  .command-column .word-list .tag { border:1px solid #7356a6; background:linear-gradient(135deg,#34234d,#1b2741); box-shadow:0 0 12px #995cff20; }
+  @media(max-width:1050px) { header::after { display:none; } }
+  @media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none !important; transition:none !important; } }
+
+  /* Tactical HUD: animated decorative core, real telemetry mirrors */
+  .hud-deck { position:relative; display:grid; grid-template-columns:minmax(0,1fr) 220px minmax(0,1fr); align-items:center; gap:18px; margin:16px 0; padding:18px; border:1px solid #50dfff88; border-radius:16px; background:radial-gradient(ellipse at center,#14435a88,transparent 60%),linear-gradient(110deg,#101a30,#10182b,#281938); box-shadow:0 0 32px #42dfff22,inset 0 0 45px #3deaff11; }
+  .hud-core { position:relative; width:180px; height:180px; margin:auto; display:grid; place-items:center; }
+  .hud-ring { position:absolute; inset:0; border-radius:50%; border:2px dashed #65eaff88; box-shadow:0 0 18px #55eaff33; animation:orbit-spin 24s linear infinite; }
+  .hud-ring:nth-child(2) { inset:13px; border:5px solid transparent; border-top-color:#ad80ff; border-bottom-color:#58eaff; animation-direction:reverse; animation-duration:7s; }
+  .hud-ring:nth-child(3) { inset:27px; border:1px solid #6deaff99; background:conic-gradient(from 0deg,transparent 0%,#4deaff33 15%,transparent 28%); animation-duration:4s; }
+  .hud-core-label { z-index:1; text-align:center; color:#b8faff; font:700 12px Consolas,monospace; letter-spacing:2px; text-shadow:0 0 12px #5deaff; }
+  .hud-core-label strong { display:block; font-size:24px; letter-spacing:1px; margin:6px 0; }
+  .hud-wing { display:grid; gap:12px; min-width:0; }
+  .hud-stat { padding:12px 16px; border-left:3px solid #5deaff; background:linear-gradient(90deg,#3edfff18,transparent); min-width:0; }
+  .hud-wing:last-child .hud-stat { border-color:#b68aff; background:linear-gradient(90deg,#b68aff18,transparent); }
+  .hud-stat small { display:block; color:#9fbdd9; font-size:11px; letter-spacing:1px; }
+  .hud-stat strong { display:block; color:#a0f7ff; font:800 28px Consolas,monospace; overflow-wrap:anywhere; }
+  .hud-wing:last-child .hud-stat strong { color:#d5baff; }
+  @media(max-width:700px) { .hud-deck { grid-template-columns:1fr 1fr; } .hud-core { grid-column:1/-1; grid-row:1; width:130px; height:130px; } .hud-stat strong { font-size:20px; } }
+
+
+  /* Keep decorative orbital rings inside the header's scroll box. */
+  header { overflow:hidden; }
+  header::before { right:0; }
+  @media(max-width:1600px) { header::after { display:none; } }
+  /* Header composition: keep the complete control deck visible */
+  header { height:auto; min-height:0; flex:0 0 auto; overflow:visible; padding:18px 22px 16px; align-items:flex-start; }
+  header > div:first-child { display:flex; flex:1 1 100%; width:100%; min-width:0; flex-wrap:wrap; align-items:center; gap:12px 16px; }
+  header > div:first-child > h1 { flex:0 0 auto; margin:0 8px 0 0; }
+  header > div:first-child > a,header > div:first-child > button { flex:0 0 auto; }
+  header .controls { display:grid; flex:1 1 100%; width:100%; grid-template-columns:repeat(auto-fit,minmax(165px,1fr)); gap:9px; align-items:stretch; margin-top:8px; }
+  header .switch-label { min-width:0; justify-content:space-between; padding:9px 11px; background:linear-gradient(120deg,#132d49,#171a35); border:1px solid #3c6c8e; border-radius:8px; }
+  header .status { position:absolute; top:17px; right:22px; z-index:2; padding:7px 11px; border-radius:20px; background:#102b2b; }
+  header::after { bottom:10px; right:24px; }
+  .hud-deck { min-height:206px; background:radial-gradient(ellipse at 50% 50%,#1c587388 0%,#152340bb 35%,transparent 72%),linear-gradient(110deg,#0d1d35,#12152c 52%,#241537); border-color:#67eaff; box-shadow:0 0 0 1px #65eaff22,0 0 45px #37dfff28,inset 0 0 65px #4aeaff12,0 18px 42px #0008; }
+  .hud-stat { border:1px solid #4c91ae66; border-left:3px solid #5deaff; border-radius:8px; background:linear-gradient(110deg,#2bdbff18,#15243a88); box-shadow:inset 0 1px #c9faff19,0 8px 20px #0004; }
+  .hud-wing:last-child .hud-stat { border-color:#a67be866; border-left:3px solid #b68aff; background:linear-gradient(110deg,#bd8cff19,#20193688); }
+  .hud-core { filter:drop-shadow(0 0 16px #4deaff55); }
+  .hud-core::before { content:""; position:absolute; inset:38px; border-radius:50%; background:radial-gradient(circle,#45dfff25,transparent 70%); animation:neon-breathe 3s ease-in-out infinite; }
+  .command-column .metrics > span { min-height:72px; display:flex; flex-direction:column; justify-content:center; gap:5px; }
+  .command-column .metrics > span:first-child { min-height:54px; flex-direction:row; align-items:center; justify-content:flex-start; }
+  @media(max-width:900px) { header > div:first-child { padding-right:0; } header .status { position:static; margin-left:auto; } }
+  @media(max-width:600px) { header .controls { grid-template-columns:repeat(2,minmax(0,1fr)); } header .switch-label { font-size:11px; padding:8px; } }
 </style>
 </head>
 <body>
@@ -4624,14 +4775,10 @@ app.get('/dashboard', (req, res) => {
   </div>
   <div class="status" id="conn">实时连接中</div>
 </header>
-<div class="bar" style="gap:10px;flex-wrap:wrap">
-  <strong>处罚阶梯（分钟）</strong>
-  <label>场控 <input id="ladderMinutes" class="small" style="width:150px" placeholder="0,10,60,1440"></label>
-  <label>护主 <input id="attackLadderMinutes" class="small" style="width:150px" placeholder="0,10,60,1440"></label>
-  <button id="saveLadders" style="background:#1f6feb;border:0;color:#fff;border-radius:6px;padding:5px 10px;cursor:pointer">保存阶梯</button>
-  <span id="ladderHint" style="font-size:12px;color:#8b949e">0=警告，其余为禁言分钟；递增排列</span>
-</div>
-<div class="section-title">直播状态与房间管理</div>
+<section class="hud-deck" aria-label="实时遥测概览"><div class="hud-wing"><div class="hud-stat"><small>01 / 已收弹幕</small><strong id="hudDanmu">0</strong></div><div class="hud-stat"><small>02 / AI 回复</small><strong id="hudAi">0</strong></div></div><div class="hud-core"><i class="hud-ring" aria-hidden="true"></i><i class="hud-ring" aria-hidden="true"></i><i class="hud-ring" aria-hidden="true"></i><div class="hud-core-label">NEURAL<strong>CORE</strong>CONTROL</div></div><div class="hud-wing"><div class="hud-stat"><small>03 / 直播状态</small><strong id="hudLive">--</strong></div><div class="hud-stat"><small>04 / 待解禁</small><strong id="hudPending">0</strong></div></div></section>
+<main class="command-grid">
+<section class="command-column" aria-label="直播与场控">
+<div class="section-title command-heading">直播状态与房间管理</div>
 <div class="bar metrics">
   <span>房间号：<input id="roomInput" class="small" style="width:110px" placeholder="直播间号">
   <button id="roomBtn" style="background:#1f6feb;border:none;color:#fff;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer">切换房间</button></span>
@@ -4651,6 +4798,14 @@ app.get('/dashboard', (req, res) => {
     <input id="tText" placeholder="模拟弹幕（含违规词）">
     <button id="tBtn">演练拦截</button>
   </div>
+</div>
+<h2 class="section-title command-heading">场控与策略</h2>
+<div class="bar" style="gap:10px;flex-wrap:wrap">
+  <strong>处罚阶梯（分钟）</strong>
+  <label>场控 <input id="ladderMinutes" class="small" style="width:150px" placeholder="0,10,60,1440"></label>
+  <label>护主 <input id="attackLadderMinutes" class="small" style="width:150px" placeholder="0,10,60,1440"></label>
+  <button id="saveLadders" style="background:#1f6feb;border:0;color:#fff;border-radius:6px;padding:5px 10px;cursor:pointer">保存阶梯</button>
+  <span id="ladderHint" style="font-size:12px;color:#8b949e">0=警告，其余为禁言分钟；递增排列</span>
 </div>
 <div class="bar bans">
   <span>待解禁：<b id="pendingCount">0</b></span>
@@ -4684,9 +4839,19 @@ app.get('/dashboard', (req, res) => {
     <button id="addWordBtn">添加</button>
   </div>
 </div>
-<h2 class="section-title">实时运行日志</h2>
+</section>
+<section class="command-column" aria-label="实时运行日志">
+<h2 class="section-title command-heading">实时运行日志</h2>
 <div id="logs"><div class="empty">等待请求...</div></div>
+</section>
+</main>
 <script>
+  // Mirror existing telemetry without extra network calls.
+  for (const [source,target] of [['danmuCount','hudDanmu'],['aiSent','hudAi'],['liveState','hudLive'],['pendingCount','hudPending']]) {
+    const from=document.getElementById(source), to=document.getElementById(target);
+    const sync=()=>{ to.textContent=from.textContent; };
+    sync(); new MutationObserver(sync).observe(from,{childList:true,characterData:true,subtree:true});
+  }
   const logsEl = document.getElementById('logs');
   let hasLogs = false;
   function addLog(entry) {
