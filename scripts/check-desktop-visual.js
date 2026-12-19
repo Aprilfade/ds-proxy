@@ -3,6 +3,7 @@
 const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const path = require('node:path');
+const fs = require('node:fs');
 const { chromium } = require('playwright');
 
 const port = Number(process.env.PORT || 9980);
@@ -50,6 +51,7 @@ async function waitForServer(child) {
 
   let browser;
   let failures = [];
+  fs.mkdirSync(path.join(__dirname, '..', 'desktop-screenshots'), { recursive: true });
   try {
     await waitForServer(server);
     browser = await chromium.launch({ headless: true });
