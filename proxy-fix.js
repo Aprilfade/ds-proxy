@@ -4620,6 +4620,22 @@ app.get('/dashboard', (req, res) => {
   .command-column .word-list .tag { border:1px solid #7356a6; background:linear-gradient(135deg,#34234d,#1b2741); box-shadow:0 0 12px #995cff20; }
   @media(max-width:1050px) { header::after { display:none; } }
   @media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none !important; transition:none !important; } }
+
+  /* Tactical HUD: animated decorative core, real telemetry mirrors */
+  .hud-deck { position:relative; display:grid; grid-template-columns:minmax(0,1fr) 220px minmax(0,1fr); align-items:center; gap:18px; margin:16px 0; padding:18px; border:1px solid #50dfff88; border-radius:16px; background:radial-gradient(ellipse at center,#14435a88,transparent 60%),linear-gradient(110deg,#101a30,#10182b,#281938); box-shadow:0 0 32px #42dfff22,inset 0 0 45px #3deaff11; }
+  .hud-core { position:relative; width:180px; height:180px; margin:auto; display:grid; place-items:center; }
+  .hud-ring { position:absolute; inset:0; border-radius:50%; border:2px dashed #65eaff88; box-shadow:0 0 18px #55eaff33; animation:orbit-spin 24s linear infinite; }
+  .hud-ring:nth-child(2) { inset:13px; border:5px solid transparent; border-top-color:#ad80ff; border-bottom-color:#58eaff; animation-direction:reverse; animation-duration:7s; }
+  .hud-ring:nth-child(3) { inset:27px; border:1px solid #6deaff99; background:conic-gradient(from 0deg,transparent 0%,#4deaff33 15%,transparent 28%); animation-duration:4s; }
+  .hud-core-label { z-index:1; text-align:center; color:#b8faff; font:700 12px Consolas,monospace; letter-spacing:2px; text-shadow:0 0 12px #5deaff; }
+  .hud-core-label strong { display:block; font-size:24px; letter-spacing:1px; margin:6px 0; }
+  .hud-wing { display:grid; gap:12px; min-width:0; }
+  .hud-stat { padding:12px 16px; border-left:3px solid #5deaff; background:linear-gradient(90deg,#3edfff18,transparent); min-width:0; }
+  .hud-wing:last-child .hud-stat { border-color:#b68aff; background:linear-gradient(90deg,#b68aff18,transparent); }
+  .hud-stat small { display:block; color:#9fbdd9; font-size:11px; letter-spacing:1px; }
+  .hud-stat strong { display:block; color:#a0f7ff; font:800 28px Consolas,monospace; overflow-wrap:anywhere; }
+  .hud-wing:last-child .hud-stat strong { color:#d5baff; }
+  @media(max-width:700px) { .hud-deck { grid-template-columns:1fr 1fr; } .hud-core { grid-column:1/-1; grid-row:1; width:130px; height:130px; } .hud-stat strong { font-size:20px; } }
 </style>
 </head>
 <body>
@@ -4735,6 +4751,7 @@ app.get('/dashboard', (req, res) => {
   </div>
   <div class="status" id="conn">实时连接中</div>
 </header>
+<section class="hud-deck" aria-label="实时遥测概览"><div class="hud-wing"><div class="hud-stat"><small>01 / 已收弹幕</small><strong id="hudDanmu">0</strong></div><div class="hud-stat"><small>02 / AI 回复</small><strong id="hudAi">0</strong></div></div><div class="hud-core"><i class="hud-ring" aria-hidden="true"></i><i class="hud-ring" aria-hidden="true"></i><i class="hud-ring" aria-hidden="true"></i><div class="hud-core-label">NEURAL<strong>CORE</strong>CONTROL</div></div><div class="hud-wing"><div class="hud-stat"><small>03 / 直播状态</small><strong id="hudLive">--</strong></div><div class="hud-stat"><small>04 / 待解禁</small><strong id="hudPending">0</strong></div></div></section>
 <main class="command-grid">
 <section class="command-column" aria-label="直播与场控">
 <div class="section-title command-heading">直播状态与房间管理</div>
@@ -4805,6 +4822,12 @@ app.get('/dashboard', (req, res) => {
 </section>
 </main>
 <script>
+  // Mirror existing telemetry without extra network calls.
+  for (const [source,target] of [['danmuCount','hudDanmu'],['aiSent','hudAi'],['liveState','hudLive'],['pendingCount','hudPending']]) {
+    const from=document.getElementById(source), to=document.getElementById(target);
+    const sync=()=>{ to.textContent=from.textContent; };
+    sync(); new MutationObserver(sync).observe(from,{childList:true,characterData:true,subtree:true});
+  }
   const logsEl = document.getElementById('logs');
   let hasLogs = false;
   function addLog(entry) {
