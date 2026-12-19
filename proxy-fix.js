@@ -4641,6 +4641,7 @@ app.get('/dashboard', (req, res) => {
   /* Keep decorative orbital rings inside the header's scroll box. */
   header { overflow:hidden; }
   header::before { right:0; }
+  @media(max-width:1600px) { header::after { display:none; } }
   /* Header composition: keep the complete control deck visible */
   header { height:auto; min-height:0; flex:0 0 auto; overflow:visible; padding:18px 22px 16px; align-items:flex-start; }
   header > div:first-child { display:flex; flex:1 1 100%; width:100%; min-width:0; flex-wrap:wrap; align-items:center; gap:12px 16px; }
