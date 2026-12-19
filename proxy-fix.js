@@ -3924,6 +3924,41 @@ app.get('/mobile', (req, res) => {
   .box button.d{background:#da3633;border-color:#da3633;color:#fff}
   .box button:disabled{opacity:.45;cursor:not-allowed}
   .box .tip{margin-top:8px;font-size:12px;color:#6e7681}
+
+  /* Android Chrome：触控尺寸、动态视口与底部安全区 */
+  body { min-height:100vh; min-height:100dvh; overflow:hidden; overscroll-behavior:none; }
+  #feed { min-height:0; overscroll-behavior:contain; touch-action:pan-y; padding-bottom:calc(10px + env(safe-area-inset-bottom)); }
+  .top { padding-top:calc(8px + env(safe-area-inset-top)); scrollbar-width:none; -webkit-overflow-scrolling:touch; }
+  .top::-webkit-scrollbar { display:none; }
+  .row { -webkit-tap-highlight-color:transparent; touch-action:pan-y; }
+  .box button { min-height:44px; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+  @media (max-width:600px) {
+    .top { min-height:48px; gap:14px; padding-left:12px; padding-right:12px; font-size:13px; }
+    #feed { padding:8px 10px calc(12px + env(safe-area-inset-bottom)); }
+    .row { min-height:44px; align-items:flex-start; gap:7px; padding:8px 2px; font-size:14px; line-height:1.55; }
+    .t { width:48px; font-size:12px; padding-top:1px; }
+    .n { max-width:28%; font-size:14px; }
+    .m,.r { font-size:12px; }
+    .x { min-width:0; overflow-wrap:anywhere; word-break:break-word; }
+    .mask { align-items:flex-end; padding:12px 10px calc(12px + env(safe-area-inset-bottom)); }
+    .box { width:100%; max-width:none; max-height:min(72dvh,560px); overflow-y:auto; overscroll-behavior:contain; border-radius:18px; padding:16px; }
+    .box h3 { font-size:16px; margin-bottom:8px; }
+    .box .who { font-size:13px; line-height:1.5; }
+    .box .q { font-size:14px; line-height:1.5; max-height:96px; padding:9px 10px; }
+    .box .btns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+    .box button { width:100%; min-height:48px; padding:10px 8px; font-size:14px; }
+    #mCancel { grid-column:1 / -1; }
+    .box .tip { font-size:13px; line-height:1.5; }
+  }
+  @media (max-width:360px) {
+    .row { gap:5px; }
+    .t { width:44px; font-size:11px; }
+    .n { max-width:25%; font-size:13px; }
+    .m,.r { font-size:11px; }
+    .box { padding:14px; }
+    .box .btns { gap:7px; }
+    .box button { font-size:13px; }
+  }
 </style>
 </head>
 <body>
