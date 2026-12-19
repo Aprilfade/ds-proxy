@@ -4552,6 +4552,57 @@ app.get('/dashboard', (req, res) => {
   .command-column .word-list { max-width:100%; }
   @media(max-width:1050px) { .command-grid { grid-template-columns:minmax(0,1fr); } }
   @media(max-width:600px) { .command-column .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+  /* UI 2.1 — cinematic cyber operations deck */
+  @keyframes neon-breathe { 0%,100% { opacity:.55; filter:brightness(.9); } 50% { opacity:1; filter:brightness(1.35); } }
+  @keyframes scan-drift { from { transform:translateY(-100%); } to { transform:translateY(100vh); } }
+  @keyframes orbit-spin { to { transform:rotate(360deg); } }
+  @keyframes status-pulse { 0%,100% { box-shadow:0 0 0 0 #4dffce66,0 0 12px #4dffce66; } 50% { box-shadow:0 0 0 7px #4dffce00,0 0 24px #4dffceaa; } }
+  body { background:
+    radial-gradient(ellipse at 50% -18%,#234f83 0%,transparent 48%),
+    radial-gradient(ellipse at 100% 35%,#642b83 0%,transparent 38%),
+    radial-gradient(ellipse at 0% 75%,#0c5268 0%,transparent 38%),
+    #050914; color:#dceeff; }
+  body::before { background-image:linear-gradient(#65eaff12 1px,transparent 1px),linear-gradient(90deg,#65eaff12 1px,transparent 1px); background-size:28px 28px; mask-image:radial-gradient(ellipse at 50% 20%,#000 5%,transparent 82%); opacity:.75; }
+  body::after { content:""; position:fixed; z-index:99; inset:0; pointer-events:none; opacity:.14; background:repeating-linear-gradient(0deg,transparent 0 3px,#8beaff12 4px,transparent 5px); mix-blend-mode:screen; }
+  header { overflow:hidden; isolation:isolate; border:1px solid #54eaff99; border-top:2px solid #7cf5ff; border-radius:18px; background:linear-gradient(112deg,#10243bea 0%,#10152deF 48%,#27153bea 100%); box-shadow:0 0 0 1px #a5f6ff18,inset 0 0 55px #38cfff12,0 18px 60px #0009,0 0 36px #20cfff25; }
+  header::before { content:""; position:absolute; z-index:-1; width:360px; height:360px; right:-95px; top:-230px; border:1px solid #62eaff66; border-radius:50%; box-shadow:0 0 0 18px #62eaff0a,0 0 0 42px #62eaff08,0 0 0 72px #62eaff06; animation:orbit-spin 36s linear infinite; }
+  header::after { content:"SYSTEM ONLINE  //  LIVE OPERATIONS"; position:absolute; right:22px; bottom:13px; font:700 9px Consolas,monospace; letter-spacing:2px; color:#75eaff88; pointer-events:none; }
+  header h1 { font-size:clamp(25px,2.6vw,42px); letter-spacing:2px; color:#f1fbff; text-shadow:0 0 8px #66eaff,0 0 26px #3acfff99,2px 3px 0 #6b48a6; }
+  header h1::after { content:"TACTICAL STREAM CONTROL  /  NEURAL CORE 02"; color:#9aeeff; letter-spacing:3.2px; font-size:10px; text-shadow:0 0 12px #38dfff; }
+  header a { border:1px solid #4e9fbe99; border-radius:9px; background:linear-gradient(135deg,#143b55dd,#342451dd); box-shadow:inset 0 1px #c2f8ff22,0 4px 18px #0006; text-transform:uppercase; letter-spacing:.5px; }
+  header a:hover { border-color:#8df6ff; box-shadow:0 0 0 1px #6ceaff55,0 0 24px #3ceaff66,inset 0 0 18px #4beaff22; }
+  .switch-label { position:relative; overflow:hidden; border:1px solid #3d648b; border-radius:9px; background:linear-gradient(145deg,#172c49ed,#10182ceF); box-shadow:inset 0 1px #c0eaff18,0 5px 16px #0005; transition:all .25s; }
+  .switch-label::after { content:""; position:absolute; inset:0; pointer-events:none; background:linear-gradient(110deg,transparent 20%,#b9faff18 48%,transparent 72%); transform:translateX(-120%); }
+  .switch-label:has(input:checked) { border-color:#52f4dc; box-shadow:inset 3px 0 #5bffe0,0 0 0 1px #37eac533,0 0 22px #34efd52c; }
+  .switch-label:has(input:checked)::after { animation:neon-breathe 2.8s ease-in-out infinite; }
+  .section-title { color:#9cf6ff; font:800 13px Consolas,monospace; letter-spacing:2.3px; text-shadow:0 0 14px #43dcff88; }
+  .section-title::before { color:#c18aff; text-shadow:0 0 12px #b56cff; }
+  .section-title::after { background:linear-gradient(90deg,#5deaff99,#9e66ff55,transparent); height:2px; }
+  .command-grid { gap:18px; }
+  .command-column { gap:14px; }
+  .command-column .bar { position:relative; overflow:hidden; border:1px solid #477ca0; border-radius:13px; background:linear-gradient(135deg,#142641f5 0%,#10182df5 58%,#201833f5 100%); box-shadow:inset 0 1px #d4f7ff19,inset 0 -18px 40px #0a0f201c,0 12px 28px #0007,0 0 18px #35d9ff0b; }
+  .command-column .bar::before { content:""; position:absolute; left:0; top:0; width:74px; height:2px; background:#6ff5ff; box-shadow:0 0 14px #52eaff; }
+  .command-column .bar::after { content:""; position:absolute; right:0; bottom:0; width:44px; height:2px; background:#b68aff; box-shadow:0 0 14px #b68aff; }
+  .command-column .metrics > span { border:1px solid #426d96; border-radius:9px; background:linear-gradient(145deg,#1b3556,#111b32); box-shadow:inset 0 1px #d5f6ff19,0 5px 14px #0004; }
+  .command-column .metrics > span b { color:#83f3ff; font:800 clamp(18px,1.7vw,27px) Consolas,monospace; text-shadow:0 0 7px #3ddcff,0 0 20px #3ddcff66; }
+  .command-column .metrics > span:has(#liveState) b { color:#5bffcf; text-shadow:0 0 14px #42ffc5; }
+  .command-column .metrics > span:has(#watchState) b { color:#ff7f9d; }
+  .command-column #logs { border:1px solid #916de0; border-radius:14px; background:radial-gradient(ellipse at 100% 0%,#38245b55,transparent 48%),linear-gradient(160deg,#0b1428,#0d1124); box-shadow:inset 0 1px #e4d4ff22,0 0 0 1px #966cff22,0 0 32px #8556ff22,0 16px 36px #0008; }
+  .command-column #logs::before { content:"LIVE FEED  /  ENCRYPTED EVENT STREAM"; display:block; position:sticky; top:0; z-index:2; padding:10px 14px; border-bottom:1px solid #8565b866; background:#16132bdc; color:#c5a9ff; font:700 9px Consolas,monospace; letter-spacing:2px; }
+  .log-entry { border-bottom:1px solid #8d9fc015; padding:9px 12px; }
+  .log-entry:hover { background:#50dcff12; box-shadow:inset 2px 0 #58eaff; }
+  .log-type { text-shadow:0 0 10px currentColor; }
+  .status { animation:status-pulse 2s ease-in-out infinite; }
+  input,select,textarea { border:1px solid #45678d !important; background:#0a1428 !important; color:#e3f8ff !important; box-shadow:inset 0 2px 8px #0006; }
+  input:focus,select:focus,textarea:focus { outline:1px solid #5deaff !important; border-color:#5deaff !important; box-shadow:0 0 0 3px #5deaff22,0 0 18px #5deaff22; }
+  button { border:1px solid #438db0 !important; border-radius:8px !important; background:linear-gradient(135deg,#17618a,#42316f) !important; color:#edfcff !important; box-shadow:inset 0 1px #e2fbff33,0 5px 14px #0006,0 0 12px #3cdcff18; font-weight:700; }
+  button:hover { border-color:#8df6ff !important; filter:brightness(1.2); box-shadow:inset 0 1px #fff6,0 0 0 1px #5deaff44,0 0 24px #3deaff55; transform:translateY(-1px); }
+  .command-column .bar.bans { border-left:2px solid #a57aff; }
+  .command-column .bar.bans > span:first-child { color:#bceeff; text-shadow:0 0 12px #55dfff66; }
+  .command-column .word-list .tag { border:1px solid #7356a6; background:linear-gradient(135deg,#34234d,#1b2741); box-shadow:0 0 12px #995cff20; }
+  @media(max-width:1050px) { header::after { display:none; } }
+  @media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none !important; transition:none !important; } }
 </style>
 </head>
 <body>
