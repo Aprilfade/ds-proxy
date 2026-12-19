@@ -41,6 +41,7 @@ async function waitForServer(child) {
       PORT: String(port),
       HTTPS_PORT: '0',
       PROXY_DRY_RUN: '1',
+      UI_SMOKE_TEST: '1',
       DEBUG_DANMU: '1'
     },
     stdio: ['ignore', 'pipe', 'pipe']
