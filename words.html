@@ -1754,5 +1754,164 @@
   loadMineDates();
   load();
 </script>
+
+<script>
+(function () {
+  if (window.__wordToolsInstalled) return;
+  window.__wordToolsInstalled = true;
+
+  const hintEl = document.getElementById("hint");
+  const configs = {
+    ads: { list: "wordList", search: "wordSearch", input: "wordInput", add: "addWord", batch: "wordBatch", import: "importWords", count: "wordCount", api: "/api/words", bad: true, valid: value => !!value },
+    attacks: { list: "atkList", search: "atkSearch", input: "atkInput", add: "addAtk", batch: "atkBatch", import: "importAtk", count: "atkCount", api: "/api/attack-words", bad: true, valid: value => !!value },
+    bosses: { list: "bossList", search: "bossSearch", input: "bossInput", add: "addBoss", batch: "bossBatch", import: "importBoss", api: "/api/boss-list", bad: false, valid: value => /^\d+$/.test(value) }
+  };
+
+  function setHint(message, isError) {
+    hintEl.textContent = message;
+    hintEl.style.color = isError ? "#f85149" : "#8b949e";
+  }
+
+  async function post(api, payload) {
+    const response = await fetch(api, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const data = await response.json();
+    if (!response.ok || data.error) throw new Error(data.error || ("HTTP " + response.status));
+    return data;
+  }
+
+  function filterList(config) {
+    const query = document.getElementById(config.search).value.trim().toLocaleLowerCase();
+    const list = document.getElementById(config.list);
+    Array.from(list.children).forEach(item => {
+      const value = item.dataset.value || item.textContent.replace(/×$/, "").trim();
+      item.style.display = !query || value.toLocaleLowerCase().includes(query) ? "" : "none";
+    });
+  }
+
+  function renderList(config, values) {
+    const list = document.getElementById(config.list);
+    list.replaceChildren();
+    if (config.count) {
+      const count = document.getElementById(config.count);
+      count.textContent = config === configs.attacks
+        ? "共 " + values.length + " 个（攻击主播，独立于广告词库）"
+        : "共 " + values.length + " 个";
+    }
+    if (!values.length) {
+      const empty = document.createElement("span");
+      empty.className = "muted";
+      empty.textContent = config === configs.bosses ? "还没有指定的老板" : "还没有词";
+      list.appendChild(empty);
+    } else {
+      values.forEach(value => {
+        const tag = document.createElement("span");
+        tag.className = "tag" + (config.bad ? " bad" : "");
+        tag.dataset.value = String(value);
+        tag.appendChild(document.createTextNode(String(value)));
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "x";
+        remove.textContent = "×";
+        remove.setAttribute("aria-label", "删除 " + value);
+        remove.addEventListener("click", async () => {
+          remove.disabled = true;
+          try {
+            await post(config.api, { remove: String(value) });
+            await refresh(config);
+            setHint("已删除：" + value);
+          } catch (error) {
+            remove.disabled = false;
+            setHint("删除失败：" + error.message, true);
+          }
+        });
+        tag.appendChild(remove);
+        list.appendChild(tag);
+      });
+    }
+    filterList(config);
+  }
+
+  async function refresh(config) {
+    const data = await (await fetch(config.api, { cache: "no-store" })).json();
+    const values = config === configs.bosses ? (data.uids || []) : (data.words || []);
+    renderList(config, values);
+  }
+
+  async function addOne(config) {
+    const input = document.getElementById(config.input);
+    const value = input.value.trim();
+    if (!value) return;
+    if (!config.valid(value)) {
+      setHint("老板 UID 只能填写数字。", true);
+      return;
+    }
+    try {
+      await post(config.api, { add: value });
+      input.value = "";
+      await refresh(config);
+      setHint("已添加：" + value);
+    } catch (error) {
+      setHint("添加失败：" + error.message, true);
+    }
+  }
+
+  async function importBatch(config) {
+    const textarea = document.getElementById(config.batch);
+    const lines = Array.from(new Set(textarea.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean)));
+    if (!lines.length) {
+      setHint("请先输入要导入的内容，每行一条。", true);
+      return;
+    }
+    if (lines.length > 200) {
+      setHint("单次最多导入 200 条，请分批操作。", true);
+      return;
+    }
+
+    const valid = lines.filter(config.valid);
+    const invalidCount = lines.length - valid.length;
+    const button = document.getElementById(config.import);
+    button.disabled = true;
+    button.textContent = "导入中...";
+    let added = 0;
+    const failures = [];
+    for (const value of valid) {
+      try {
+        await post(config.api, { add: value });
+        added++;
+      } catch (error) {
+        failures.push(value + "：" + error.message);
+      }
+    }
+    try {
+      await refresh(config);
+      if (!failures.length && !invalidCount) textarea.value = "";
+      const summary = "导入完成：成功处理 " + added + " 条" +
+        (invalidCount ? "，格式无效 " + invalidCount + " 条" : "") +
+        (failures.length ? "，失败 " + failures.length + " 条" : "");
+      setHint(summary + (failures.length ? "（" + failures.slice(0, 3).join("；") + "）" : ""), !!(invalidCount || failures.length));
+    } catch (error) {
+      setHint("导入已提交，但刷新列表失败：" + error.message, true);
+    }
+    button.disabled = false;
+    button.textContent = "批量导入";
+  }
+
+  Object.values(configs).forEach(config => {
+    document.getElementById(config.search).addEventListener("input", () => filterList(config));
+    document.getElementById(config.add).onclick = () => addOne(config);
+    document.getElementById(config.input).addEventListener("keydown", event => {
+      if (event.key === "Enter") addOne(config);
+    });
+    document.getElementById(config.import).onclick = () => importBatch(config);
+  });
+
+  Promise.all(Object.values(configs).map(config => refresh(config)))
+    .catch(error => setHint("词库加载失败：" + error.message, true));
+})();
+</script>
 </body>
 </html>
