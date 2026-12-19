@@ -4765,6 +4765,16 @@ app.get('/dashboard', (req, res) => {
   .command-column .metrics > span b { font-size:clamp(14px,1vw,18px) !important; line-height:1.2; white-space:nowrap; }
   .command-column .metrics > span:first-child,.command-column .metrics > #roomChips,.command-column .metrics > .testbox { grid-column:1/-1; }
   .command-column[aria-label="实时运行日志"] #logs { height:clamp(420px,65vh,900px); }
+  .log-toolbar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0; padding:10px 12px; border:1px solid #45678d; border-radius:12px; background:linear-gradient(135deg,#142641f5,#10182df5 65%,#201833f5); box-shadow:inset 0 1px #d4f7ff19,0 8px 20px #0005; }
+  .log-toolbar label { color:#9cf6ff; font-size:12px; font-weight:600; }
+  .log-toolbar select { min-width:92px; }
+  .log-toolbar input[type="search"] { flex:1 1 150px; min-width:120px; }
+  .log-toolbar button { padding:6px 10px; font-size:12px; }
+  .log-toolbar #logFollow[aria-pressed="false"] { border-color:#a58aff !important; background:linear-gradient(135deg,#392b64,#241d43) !important; }
+  #logCount { margin-left:auto; color:#9fb6d2; font-size:12px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  #logs .log-entry[hidden] { display:none !important; }
+  @media(max-width:600px) { .log-toolbar input[type="search"] { flex-basis:100%; } #logCount { margin-left:0; } }
+
   @media(max-width:1350px) and (min-width:1051px) {
     .command-grid { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
     .command-column[aria-label="实时运行日志"] { grid-column:1/-1; }
@@ -4983,6 +4993,16 @@ app.get('/dashboard', (req, res) => {
 </section>
 <section class="command-column" aria-label="实时运行日志">
 <h2 class="section-title command-heading">实时运行日志</h2>
+<div class="log-toolbar" aria-label="日志筛选与显示">
+  <label for="logTypeFilter">类型</label>
+  <select id="logTypeFilter" aria-label="筛选日志类型">
+    <option value="all">全部</option><option value="req">请求</option><option value="search">搜索</option><option value="reply">回复</option><option value="error">错误</option>
+  </select>
+  <input id="logSearch" type="search" placeholder="搜索日志内容..." aria-label="搜索日志内容">
+  <button id="logFollow" type="button" aria-pressed="true">跟随最新</button>
+  <button id="logClear" type="button">清空当前</button>
+  <span id="logCount" aria-live="polite">0 / 0 条</span>
+</div>
 <div id="logs"><div class="empty">等待请求...</div></div>
 </section>
 </main>
@@ -5023,16 +5043,69 @@ app.get('/dashboard', (req, res) => {
   }
   setInterval(sampleTelemetry,5000);
   const logsEl = document.getElementById('logs');
+  const logTypeFilter = document.getElementById('logTypeFilter');
+  const logSearch = document.getElementById('logSearch');
+  const logFollow = document.getElementById('logFollow');
+  const logClear = document.getElementById('logClear');
+  const logCount = document.getElementById('logCount');
+  const MAX_LOG_ENTRIES = 500;
   let hasLogs = false;
+  let followLogs = true;
+  function updateLogView() {
+    const type = logTypeFilter.value;
+    const query = logSearch.value.trim().toLocaleLowerCase();
+    const rows = logsEl.querySelectorAll('.log-entry');
+    let visible = 0;
+    rows.forEach(row => {
+      const matchesType = type === 'all' || row.dataset.logType === type;
+      const matchesQuery = !query || row.dataset.logMessage.includes(query);
+      row.hidden = !(matchesType && matchesQuery);
+      if (!row.hidden) visible++;
+    });
+    logCount.textContent = visible + ' / ' + rows.length + ' 条';
+  }
+  logTypeFilter.addEventListener('change', updateLogView);
+  logSearch.addEventListener('input', updateLogView);
+  logFollow.addEventListener('click', () => {
+    followLogs = !followLogs;
+    logFollow.setAttribute('aria-pressed', String(followLogs));
+    logFollow.textContent = followLogs ? '跟随最新' : '恢复跟随';
+    if (followLogs) logsEl.scrollTop = logsEl.scrollHeight;
+  });
+  logClear.addEventListener('click', () => {
+    logsEl.replaceChildren();
+    hasLogs = true;
+    updateLogView();
+  });
   function addLog(entry) {
-    if (!hasLogs) { logsEl.innerHTML = ''; hasLogs = true; }
+    if (!hasLogs) { logsEl.replaceChildren(); hasLogs = true; }
+    const rawType = String(entry.type || 'info').toLowerCase();
+    const type = /^[a-z][a-z0-9_-]*$/.test(rawType) ? rawType : 'info';
+    const time = String(entry.time || '');
+    const message = String(entry.message || '');
     const div = document.createElement('div');
     div.className = 'log-entry';
-    div.innerHTML = \`<span class="log-time">\${entry.time}</span><span class="log-type type-\${entry.type}">\${entry.type.toUpperCase()}</span><span class="log-msg">\${escapeHtml(entry.message)}</span>\`;
+    div.dataset.logType = type;
+    div.dataset.logMessage = message.toLocaleLowerCase();
+    const timeNode = document.createElement('span');
+    timeNode.className = 'log-time';
+    timeNode.textContent = time;
+    const typeNode = document.createElement('span');
+    typeNode.className = 'log-type type-' + type;
+    typeNode.textContent = type.toUpperCase();
+    const messageNode = document.createElement('span');
+    messageNode.className = 'log-msg';
+    messageNode.textContent = message;
+    div.append(timeNode, typeNode, messageNode);
     logsEl.appendChild(div);
-    logsEl.scrollTop = logsEl.scrollHeight;
+    while (logsEl.querySelectorAll('.log-entry').length > MAX_LOG_ENTRIES) {
+      const first = logsEl.querySelector('.log-entry');
+      if (first) first.remove();
+    }
+    updateLogView();
+    if (followLogs && !div.hidden) logsEl.scrollTop = logsEl.scrollHeight;
   }
-  function escapeHtml(text) { const div = document.createElement('div'); div.textContent = text; return div.innerHTML; }
+  updateLogView();
   const es = new EventSource('/events');
   es.onmessage = (event) => { try { addLog(JSON.parse(event.data)); } catch (e) {} };
   es.onerror = () => { document.getElementById('conn').textContent = '连接断开，重连中...'; };
