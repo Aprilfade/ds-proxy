@@ -53,3 +53,12 @@ PROXY_DRY_RUN=1 DEBUG_DANMU=1 PORT=9980 node proxy-fix.js
 - 老板命令：弹幕含「禁言/封了/小黑屋」且非问句 → `handleBossBan`。
 - 下播/开播：WS 收到 `PREPARING` → `pauseAllFeatures()`；`LIVE` → `resumeFeatures()`。
 - 手机页 `/mobile`：SSE `/events/danmu` + 兜底轮询 `/api/danmu-recent`；不要给它加新的 B 站连接。
+
+## 持续迭代流程（重要）
+
+- 待办清单在仓库根目录 `TODO.md`。每个新任务开始前先读它。
+- 一次任务只做**最上面一个未完成条目**（或用户指定的条目）；做完把该条 `[ ]` 改成 `[x]`，PR 说明里引用条目编号、改了什么、怎么验证。
+- 不要一个 PR 塞多个条目；不要顺手改无关代码。
+- 如果用户只说了「继续优化」，就按 `TODO.md` 顺序拿第一条未完成的来做，并先简短说明你选了哪条。
+- 发现新的优化点，可以追加到 `TODO.md` 末尾（不要打乱已有编号）。
+- 做完后本地验证不了的部分（真实 B 站连接、房管禁言、手机 HTTPS），在 PR 里明确写「未在真实环境验证」。
