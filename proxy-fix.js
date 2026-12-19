@@ -4400,6 +4400,39 @@ app.get('/dashboard', (req, res) => {
   .type-error { background: #da363333; color: #f85149; }
   .log-msg { flex: 1; word-break: break-all; white-space: pre-wrap; }
   .empty { color: #484f58; text-align: center; padding: 40px; }
+
+  /* 桌面控制台：独立于手机镜像页 */
+  :root { color-scheme: dark; --surface:#151e2e; --edge:#29364b; --muted:#a0aec2; --accent:#7cb8ff; }
+  body { background:#0b1220; color:#e2e8f0; height:auto; min-height:100vh; padding:24px clamp(16px,3vw,48px); gap:14px; font-family:"Segoe UI","Microsoft YaHei",sans-serif; }
+  header { background:var(--surface); border:1px solid var(--edge); border-radius:16px; padding:22px; align-items:flex-start; }
+  header > div:first-child { flex:1; min-width:0; flex-wrap:wrap; }
+  header h1 { font-size:23px; color:#f1f5ff; letter-spacing:.3px; }
+  header a { color:var(--accent)!important; padding:8px 12px; border-radius:8px; background:#20314a; white-space:nowrap; }
+  header a:hover { background:#30486a; }
+  .controls { width:100%; display:grid; grid-template-columns:repeat(auto-fit,minmax(155px,1fr)); gap:10px; padding-top:16px; border-top:1px solid var(--edge); }
+  .switch-label { justify-content:space-between; min-height:48px; padding:10px 12px; background:#101929; border:1px solid var(--edge); border-radius:10px; color:#dce6f5; }
+  .switch-label:hover { border-color:#5279a5; }
+  .switch input:focus-visible + .slider { outline:2px solid var(--accent); outline-offset:3px; }
+  input:checked + .slider { background:#26846d; }
+  .status { padding:8px 12px; background:#16332e; border-radius:20px; white-space:nowrap; }
+  .bar { padding:16px 20px; background:var(--surface); border:1px solid var(--edge); border-radius:12px; gap:12px; color:var(--muted); font-size:13px; }
+  .bar b { color:#f1f5ff; font-variant-numeric:tabular-nums; }
+  .bar.metrics > span { padding:10px 12px; background:#101929; border:1px solid var(--edge); border-radius:8px; }
+  .bar.metrics > span b { display:block; margin-top:5px; font-size:18px; }
+  .bar.metrics > span:first-child,.bar.metrics > #roomChips { background:transparent; border:0; padding:0; }
+  .bar.metrics > .testbox { width:100%; margin:0; }
+  input:not([type=checkbox]),select { background:#0e1727; color:#e2e8f0; border:1px solid #35465f; border-radius:8px; padding:8px 10px; min-height:34px; }
+  button { min-height:32px; }
+  button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .testbox { flex-wrap:wrap; }
+  .word-list { max-width:100%; max-height:150px; overflow:auto; }
+  .pending-list { overflow-wrap:anywhere; }
+  .section-title { color:#dce6f5; font-size:15px; font-weight:600; padding:2px 4px; }
+  #logs { flex:none; height:clamp(320px,45vh,720px); background:#0e1727; border:1px solid var(--edge); border-radius:12px; padding:12px 18px; }
+  .log-entry { border-color:#233149; padding:9px 0; }
+  .log-msg { word-break:break-word; }
+  @media(max-width:700px) { body { padding:10px; } header { padding:14px; } .bar { padding:12px; } .testbox { margin-left:0; } }
+  @media(prefers-reduced-motion:reduce) { .status::before { animation:none; } .slider,.slider:before { transition:none; } }
 </style>
 </head>
 <body>
@@ -4522,7 +4555,8 @@ app.get('/dashboard', (req, res) => {
   <button id="saveLadders" style="background:#1f6feb;border:0;color:#fff;border-radius:6px;padding:5px 10px;cursor:pointer">保存阶梯</button>
   <span id="ladderHint" style="font-size:12px;color:#8b949e">0=警告，其余为禁言分钟；递增排列</span>
 </div>
-<div class="bar">
+<div class="section-title">直播状态与房间管理</div>
+<div class="bar metrics">
   <span>房间号：<input id="roomInput" class="small" style="width:110px" placeholder="直播间号">
   <button id="roomBtn" style="background:#1f6feb;border:none;color:#fff;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer">切换房间</button></span>
   <span id="roomChips" class="room-chips"></span>
@@ -4574,6 +4608,7 @@ app.get('/dashboard', (req, res) => {
     <button id="addWordBtn">添加</button>
   </div>
 </div>
+<h2 class="section-title">实时运行日志</h2>
 <div id="logs"><div class="empty">等待请求...</div></div>
 <script>
   const logsEl = document.getElementById('logs');
