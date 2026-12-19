@@ -408,6 +408,7 @@ const clients = new Set();
 const PROXY_LOG_FILE = path.join(__dirname, 'proxy-run.log');
 
 function rotateProxyLogIfNeeded() {
+  if (UI_INTEGRATION_TEST || UI_SMOKE_TEST) return;
   try {
     if (truncateLogIfNeeded(PROXY_LOG_FILE)) console.warn('[日志] proxy-run.log 超过 5MB，已截断');
   } catch (e) {
