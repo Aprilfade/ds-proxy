@@ -1226,14 +1226,24 @@ const VIOLATION_WINDOW_MS = 7 * 24 * 3600 * 1000;   // 7 天内累计
 const OBSERVE_MS = 24 * 3600 * 1000;                // 解禁后 24h 观察期
 let enableLadder = STARTUP_CFG.enableLadder !== false;
 
-// 阶梯：0=警告，之后按分钟/小时递增
-// 广告/违规词库的阶梯：警告 → 10 分钟 → 1 小时 → 24 小时
-const LADDER = [
-  { label: '警告', hours: 0 },
-  { label: '禁言10分钟', minutes: 10 },
-  { label: '禁言1小时', hours: 1 },
-  { label: '禁言24小时', hours: 24 }
-];
+// 阶梯配置统一以分钟保存；0 表示警告，旧配置缺少字段时沿用原默认值。
+const DEFAULT_LADDER_MINUTES = [0, 10, 60, 1440];
+function validateLadderMinutes(value) {
+  if (!Array.isArray(value) || value.length < 2 || value.length > 8) return null;
+  const minutes = value.map(Number);
+  if (minutes.some((n, i) => !Number.isInteger(n) || n < 0 || n > 43200 || (i === 0 ? n !== 0 : n <= minutes[i - 1]))) return null;
+  return minutes;
+}
+function ladderLabel(minutes) {
+  if (minutes === 0) return '警告';
+  if (minutes % 60 === 0) return '禁言' + (minutes / 60) + '小时';
+  return '禁言' + minutes + '分钟';
+}
+function buildLadder(minutes) {
+  return minutes.map(value => ({ label: ladderLabel(value), minutes: value }));
+}
+let ladderMinutes = validateLadderMinutes(STARTUP_CFG.ladderMinutes) || DEFAULT_LADDER_MINUTES.slice();
+let LADDER = buildLadder(ladderMinutes);
 
 let violationDB = {};
 function loadViolations() {
@@ -1527,13 +1537,9 @@ function attackHit(text) {
   return targeted ? word : '';
 }
 
-// 攻击主播：第 1 次禁言 10 分钟，第 2 次 1 小时，第 3 次 24 小时
-const ATK_LADDER = [
-  { label: '警告', hours: 0 },
-  { label: '禁言10分钟', minutes: 10 },
-  { label: '禁言1小时', hours: 1 },
-  { label: '禁言24小时', hours: 24 }
-];
+// 护主阶梯默认与场控阶梯相同，但可单独配置。
+let attackLadderMinutes = validateLadderMinutes(STARTUP_CFG.attackLadderMinutes) || DEFAULT_LADDER_MINUTES.slice();
+let ATK_LADDER = buildLadder(attackLadderMinutes);
 
 function registerAttack(uid, uname, text, word) {
   const key = 'atk:' + (uid || uname);
@@ -2819,7 +2825,7 @@ function handleChat(req, res) {
 
 // ====== 网页 API 与 Dashboard ======
 app.get('/api/settings', (req, res) => {
-  res.json({ enableAutoBan, enableWarning, enableLadder, enableUnbanNotice, enableAiReview, enableIdleChat, enableReplyVeteran, enableReplyBoss, enableAttackGuard, enableBanAnnounce, enableLiveLearn, enableDanmuWatch, enableAiReplyAll, enableKeywordReply, enableDanmuLog, danmuKeepDays: DANMU_KEEP_DAYS, roomId: ROOM_ID, roomHistory: (loadConfig().roomHistory || []), keywords: KEYWORD_TRIGGERS, dryRun: DRY_RUN });
+  res.json({ enableAutoBan, enableWarning, enableLadder, enableUnbanNotice, enableAiReview, enableIdleChat, enableReplyVeteran, enableReplyBoss, enableAttackGuard, enableBanAnnounce, enableLiveLearn, enableDanmuWatch, enableAiReplyAll, enableKeywordReply, enableDanmuLog, ladderMinutes, attackLadderMinutes, danmuKeepDays: DANMU_KEEP_DAYS, roomId: ROOM_ID, roomHistory: (loadConfig().roomHistory || []), keywords: KEYWORD_TRIGGERS, dryRun: DRY_RUN });
 });
 
 // ====== 违规词库（面板可随时增删） ======
@@ -2946,6 +2952,12 @@ app.post('/api/words', (req, res) => {
 });
 
 app.post('/api/settings', async (req, res) => {
+  const nextLadderMinutes = req.body.ladderMinutes !== undefined ? validateLadderMinutes(req.body.ladderMinutes) : null;
+  const nextAttackLadderMinutes = req.body.attackLadderMinutes !== undefined ? validateLadderMinutes(req.body.attackLadderMinutes) : null;
+  if (req.body.ladderMinutes !== undefined && !nextLadderMinutes) return res.status(400).json({ success: false, error: '场控阶梯格式无效：需要 2-8 个递增分钟数，第一项必须为 0，范围 0-43200' });
+  if (req.body.attackLadderMinutes !== undefined && !nextAttackLadderMinutes) return res.status(400).json({ success: false, error: '护主阶梯格式无效：需要 2-8 个递增分钟数，第一项必须为 0，范围 0-43200' });
+  if (nextLadderMinutes) { ladderMinutes = nextLadderMinutes; LADDER = buildLadder(ladderMinutes); }
+  if (nextAttackLadderMinutes) { attackLadderMinutes = nextAttackLadderMinutes; ATK_LADDER = buildLadder(attackLadderMinutes); }
   if (typeof req.body.enableAutoBan === 'boolean') enableAutoBan = req.body.enableAutoBan;
   if (typeof req.body.enableWarning === 'boolean') enableWarning = req.body.enableWarning;
   if (typeof req.body.enableUnbanNotice === 'boolean') enableUnbanNotice = req.body.enableUnbanNotice;
@@ -3016,7 +3028,7 @@ app.post('/api/settings', async (req, res) => {
   }
   saveConfig({
     enableAutoBan, enableWarning, enableLadder, enableUnbanNotice, enableIdleChat, enableReplyVeteran, enableReplyBoss, enableAttackGuard, enableBanAnnounce, enableLiveLearn, enableDanmuWatch,
-    enableAiReplyAll, enableKeywordReply, enableDanmuLog
+    enableAiReplyAll, enableKeywordReply, enableDanmuLog, ladderMinutes, attackLadderMinutes
   });
   // 暂停期间用户手动改的开关，也记进快照，开播时按最新的来
   if (featuresPaused) {
@@ -3028,7 +3040,7 @@ app.post('/api/settings', async (req, res) => {
     if (changed) { liveFlagsSnapshot = snap; saveConfig({ liveFlagsSnapshot: snap }); }
   }
   pushLog('req', `[系统] 配置更新: 场控=${enableAutoBan ? '开' : '关'}, 首次警告=${enableWarning ? '开' : '关'}, 全量监听=${enableDanmuWatch ? '开' : '关'}, 粉丝牌回复=${enableAiReplyAll ? '开' : '关'}, 关键词回复=${enableKeywordReply ? '开' : '关'}`);
-  res.json({ success: true, roomId: ROOM_ID, realRoomId: wsState.realRoomId, roomHistory: (loadConfig().roomHistory || []), enableAutoBan, enableWarning, enableUnbanNotice, enableDanmuWatch, enableAiReplyAll, enableKeywordReply, enableDanmuLog, aiReplyMinMedal: AI_REPLY_MIN_MEDAL });
+  res.json({ success: true, roomId: ROOM_ID, realRoomId: wsState.realRoomId, roomHistory: (loadConfig().roomHistory || []), enableAutoBan, enableWarning, enableUnbanNotice, enableDanmuWatch, enableAiReplyAll, enableKeywordReply, enableDanmuLog, ladderMinutes, attackLadderMinutes, aiReplyMinMedal: AI_REPLY_MIN_MEDAL });
 });
 
 // 模拟开播/下播（测试用）：state=0 下播暂停，state=1 开播恢复
@@ -4474,6 +4486,13 @@ app.get('/dashboard', (req, res) => {
   </div>
   <div class="status" id="conn">实时连接中</div>
 </header>
+<div class="bar" style="gap:10px;flex-wrap:wrap">
+  <strong>处罚阶梯（分钟）</strong>
+  <label>场控 <input id="ladderMinutes" class="small" style="width:150px" placeholder="0,10,60,1440"></label>
+  <label>护主 <input id="attackLadderMinutes" class="small" style="width:150px" placeholder="0,10,60,1440"></label>
+  <button id="saveLadders" style="background:#1f6feb;border:0;color:#fff;border-radius:6px;padding:5px 10px;cursor:pointer">保存阶梯</button>
+  <span id="ladderHint" style="font-size:12px;color:#8b949e">0=警告，其余为禁言分钟；递增排列</span>
+</div>
 <div class="bar">
   <span>房间号：<input id="roomInput" class="small" style="width:110px" placeholder="直播间号">
   <button id="roomBtn" style="background:#1f6feb;border:none;color:#fff;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer">切换房间</button></span>
@@ -4576,6 +4595,8 @@ app.get('/dashboard', (req, res) => {
       { const el = document.getElementById('banAnnounce'); if (el) el.checked = data.enableBanAnnounce !== false; }
       toggleUnbanNotice.checked = data.enableUnbanNotice;
       toggleDanmuLog.checked = data.enableDanmuLog;
+      document.getElementById('ladderMinutes').value = (data.ladderMinutes || [0, 10, 60, 1440]).join(', ');
+      document.getElementById('attackLadderMinutes').value = (data.attackLadderMinutes || [0, 10, 60, 1440]).join(', ');
       if (data.roomId) document.getElementById('roomInput').value = data.roomId;
       renderRoomChips(data.roomHistory, data.roomId);
     } catch(e) {}
@@ -4588,6 +4609,20 @@ app.get('/dashboard', (req, res) => {
       body: JSON.stringify({ [key]: val })
     }).catch(() => {});
   }
+  document.getElementById('saveLadders').addEventListener('click', async () => {
+    const parseMinutes = id => document.getElementById(id).value.split(/[，,\s]+/).filter(Boolean).map(Number);
+    const hint = document.getElementById('ladderHint');
+    const payload = { ladderMinutes: parseMinutes('ladderMinutes'), attackLadderMinutes: parseMinutes('attackLadderMinutes') };
+    hint.textContent = '保存中...';
+    try {
+      const r = await fetch('/api/settings', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
+      const d = await r.json();
+      if (!r.ok || !d.success) { hint.textContent = d.error || '保存失败'; hint.style.color = '#f85149'; return; }
+      document.getElementById('ladderMinutes').value = d.ladderMinutes.join(', ');
+      document.getElementById('attackLadderMinutes').value = d.attackLadderMinutes.join(', ');
+      hint.textContent = '已保存到 config.json；重启后仍生效'; hint.style.color = '#3fb950';
+    } catch (e) { hint.textContent = '保存失败：' + e.message; hint.style.color = '#f85149'; }
+  });
   toggleAutoBan.addEventListener('change', () => updateSettings('enableAutoBan', toggleAutoBan.checked));
   toggleWarning.addEventListener('change', () => updateSettings('enableWarning', toggleWarning.checked));
   toggleWatch.addEventListener('change', () => updateSettings('enableDanmuWatch', toggleWatch.checked));
