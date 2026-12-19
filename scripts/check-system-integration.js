@@ -101,7 +101,8 @@ async function waitUntil(check, message, timeoutMs = 6000) {
     const paused = await requestJson('/api/test/live', { state: 0 });
     assert(paused.ok && paused.paused, '下播没有进入暂停状态');
     assert.equal(paused.flags.enableAutoBan, false, '下播后场控开关未关闭');
-    assert.equal(paused.flags.enableDanmuWatch, true, '下播时弹幕监听不应关闭');
+    const pausedSettings = await requestJson('/api/settings');
+    assert.equal(pausedSettings.enableDanmuWatch, true, '下播时弹幕监听不应关闭');
     const resumed = await requestJson('/api/test/live', { state: 1 });
     assert(resumed.ok && !resumed.paused, '开播没有恢复功能');
     const after = await requestJson('/api/settings');
