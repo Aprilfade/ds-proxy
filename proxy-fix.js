@@ -4778,7 +4778,7 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label">
         <span title="只对广告/违规词库生效">首次警告</span>
-        <span class="switch-state" aria-hidden="true"></span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleWarning">
           <span class="slider"></span>
@@ -4786,7 +4786,7 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label" title="违规次数自动升级：警告 → 10分钟 → 1小时 → 24小时">
         <span>阶梯处罚</span>
-        <span class="switch-state" aria-hidden="true"></span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleLadder">
           <span class="slider"></span>
@@ -4794,7 +4794,7 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label" title="攻击主播：第 1 次禁言 10 分钟 → 第 2 次 1 小时 → 第 3 次 24 小时">
         <span>护主模式</span>
-        <span class="switch-state" aria-hidden="true"></span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleAttack">
           <span class="slider"></span>
@@ -4805,7 +4805,7 @@ app.get('/dashboard', (req, res) => {
         <h2 class="control-group-title">AI 互动</h2>
       <label class="switch-label">
         <span>本场粉丝牌25+</span>
-        <span class="switch-state" aria-hidden="true"></span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleAi">
           <span class="slider"></span>
@@ -4813,7 +4813,7 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label">
         <span>关键词回复</span>
-        <span class="switch-state" aria-hidden="true"></span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleKeyword">
           <span class="slider"></span>
@@ -4821,7 +4821,7 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label" title="3 分钟没人说话时，主动发一条暖场弹幕">
         <span>冷场救场</span>
-        <span class="switch-state" aria-hidden="true"></span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleIdle">
           <span class="slider"></span>
@@ -4829,7 +4829,7 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label" title="30~39 级本场牌子单独开关">
         <span>老粉30+</span>
-        <span class="switch-state" aria-hidden="true"></span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleVeteran">
           <span class="slider"></span>
@@ -4837,7 +4837,7 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label" title="40+ 牌子或大航海单独开关">
         <span>老板</span>
-        <span class="switch-state" aria-hidden="true"></span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleBoss">
           <span class="slider"></span>
@@ -4845,7 +4845,7 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label" title="每 5 分钟总结一次本场语境 + 给建议词（约 ￥0.003/次）">
         <span>实时学习</span>
-        <span class="switch-state" aria-hidden="true"></span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleLearn">
           <span class="slider"></span>
@@ -4853,7 +4853,7 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label" title="命中违禁词后再让 AI 判一次，减少误杀">
         <span>AI复核</span>
-        <span class="switch-state" aria-hidden="true"></span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleAiReview">
           <span class="slider"></span>
@@ -4861,7 +4861,7 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label">
         <span>解禁播报</span>
-        <span class="switch-state" aria-hidden="true"></span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleUnbanNotice">
           <span class="slider"></span>
@@ -4872,7 +4872,7 @@ app.get('/dashboard', (req, res) => {
         <h2 class="control-group-title">监听与记录</h2>
       <label class="switch-label">
         <span>全量弹幕</span>
-        <span class="switch-state" aria-hidden="true"></span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleWatch">
           <span class="slider"></span>
@@ -4880,7 +4880,7 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label">
         <span title="按天存档到 logs/danmu-日期.jsonl，超过保留天数会自动清理">弹幕存档</span>
-        <span class="switch-state" aria-hidden="true"></span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleDanmuLog">
           <span class="slider"></span>
