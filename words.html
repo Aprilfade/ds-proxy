@@ -108,6 +108,24 @@ header::after { content:"KNOWLEDGE MATRIX  /  RULE ENGINE"; }
 .row { align-items:stretch; }
 .result { border-left:3px solid #63eaff !important; }
 .switch-line { padding:10px 12px; border:1px solid #426b9166; border-radius:9px; background:linear-gradient(100deg,#162c47,#15182d); }
+
+/* UI 3.0 — interaction choreography */
+@keyframes ui3-page-enter { from { opacity:0; filter:blur(5px); transform:translateY(8px); } to { opacity:1; filter:blur(0); transform:translateY(0); } }
+@keyframes ui3-live-ping { 0%,100% { box-shadow:0 0 0 0 #5dffdc00,0 0 10px #5dffdc66; } 50% { box-shadow:0 0 0 5px #5dffdc10,0 0 20px #5dffdcaa; } }
+@keyframes ui3-signal { 0%,100% { opacity:.65; } 50% { opacity:1; } }
+body > header,body > .wrap,body > .main,body > .filters,body > .meta,body > .cards,body > .charts,body > .list { animation:ui3-page-enter .48s cubic-bezier(.2,.75,.25,1) both; }
+button,.fbtn,.tag,a,.report-item,.card,.chart,.panel { transition:transform .22s cubic-bezier(.2,.75,.25,1),border-color .22s ease,box-shadow .22s ease,filter .22s ease,background-color .22s ease; }
+button:active,.fbtn:active { transform:translateY(1px) scale(.97) !important; filter:brightness(1.25); }
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible { outline:2px solid #a3f7ff !important; outline-offset:3px; box-shadow:0 0 0 5px #58eaff22,0 0 22px #58eaff55 !important; }
+header h1::before { animation:ui3-live-ping 2.4s ease-in-out infinite; }
+@media(prefers-reduced-motion:reduce) { body > *,body > *::before,body > *::after { animation:none !important; } button,.fbtn,.tag,a,.report-item,.card,.chart,.panel { transition:none !important; } }
+
+/* Interactive rule chips and editor surfaces */
+.panel:hover { border-color:#79eaff !important; box-shadow:inset 0 1px #e0faff22,0 18px 42px #0009,0 0 30px #3edfff24 !important; }
+.tag { transform-origin:center; }
+.tag:hover { transform:translateY(-2px) scale(1.025); filter:brightness(1.18); }
+.result { transition:border-color .2s ease,box-shadow .2s ease; }
+.result:hover { border-color:#80efff !important; box-shadow:0 0 22px #42dfff22 !important; }
 </style>
 </head>
 <body>
