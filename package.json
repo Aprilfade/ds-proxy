@@ -4,7 +4,7 @@
     "description": "",
     "main": "index.js",
     "scripts": {
-        "test": "node --check proxy-fix.js && node scripts/check-pages.js && node scripts/check-ladders.js && node scripts/check-log-rotation.js",
+        "test": "node --check proxy-fix.js && node scripts/check-pages.js && node scripts/check-ladders.js && node scripts/check-log-rotation.js && node scripts/check-reply-samples.js",
         "start": "node proxy-fix.js"
     },
     "keywords": [],
