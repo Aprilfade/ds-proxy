@@ -69,6 +69,8 @@ let scriptCount = 0;
 const pages = findPageTemplates(source);
 const mobileSnippet = extractMobileSnippet(source);
 if (mobileSnippet) pages.push({ content: mobileSnippet, label: "proxy-fix.js:MOBILE_SNIPPET" });
+const wordsPath = path.resolve(__dirname, "..", "words.html");
+pages.push({ content: fs.readFileSync(wordsPath, "utf8"), label: "words.html" });
 
 for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
   const scripts = extractScripts(pages[pageIndex].content);
