@@ -25,6 +25,10 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { truncateLogIfNeeded } = require('./scripts/log-rotation');
 
+// 集成测试模式：只在独立测试进程启用，禁止读取/写入运行时文件或访问外部服务。
+const UI_INTEGRATION_TEST = process.env.UI_INTEGRATION_TEST === '1';
+const UI_SMOKE_TEST = process.env.UI_SMOKE_TEST === '1';
+
 const app = express();
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
@@ -185,6 +189,7 @@ app.use((req, res, next) => {
 // ================= 大模型与基础配置区 =================
 // 敏感信息统一放 secrets.json（已 gitignore）或环境变量，不入库
 const LOCAL_SECRETS = (() => {
+  if (UI_INTEGRATION_TEST || UI_SMOKE_TEST) return {};
   try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'secrets.json'), 'utf8').replace(/^\uFEFF/, '')); } catch (e) { return {}; }
 })();
 const DEEPSEEK_API_KEY = process.env.DEEPSEEK_API_KEY || LOCAL_SECRETS.deepseekApiKey || '';
@@ -205,6 +210,7 @@ const COOLDOWN_MAX = 3000;
 // ================= 配置文件（房间号 + 面板开关，重启不丢） =================
 const CONFIG_FILE = path.join(__dirname, 'config.json');
 function loadConfig() {
+  if (UI_INTEGRATION_TEST || UI_SMOKE_TEST) return {};
   try {
     if (fs.existsSync(CONFIG_FILE)) {
       return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8').replace(/^\uFEFF/, '')) || {};
@@ -213,6 +219,7 @@ function loadConfig() {
   return {};
 }
 function saveConfig(patch) {
+  if (UI_INTEGRATION_TEST || UI_SMOKE_TEST) return;
   try {
     const cfg = { ...loadConfig(), ...patch };
     fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2), 'utf8');
@@ -248,6 +255,7 @@ const WORDS_FILE = path.join(__dirname, 'words.json');
 let badWords = loadWords();
 
 function loadWords() {
+  if (UI_INTEGRATION_TEST || UI_SMOKE_TEST) return DEFAULT_BAD_WORDS.slice();
   try {
     if (fs.existsSync(WORDS_FILE)) {
       const arr = JSON.parse(fs.readFileSync(WORDS_FILE, 'utf8').replace(/^\uFEFF/, ''));
@@ -258,6 +266,7 @@ function loadWords() {
 }
 
 function saveWords() {
+  if (UI_INTEGRATION_TEST || UI_SMOKE_TEST) return;
   try { fs.writeFileSync(WORDS_FILE, JSON.stringify(badWords, null, 2), 'utf8'); }
   catch (e) { console.error('[场控] 保存词库失败:', e.message); }
 }
@@ -399,6 +408,7 @@ const clients = new Set();
 const PROXY_LOG_FILE = path.join(__dirname, 'proxy-run.log');
 
 function rotateProxyLogIfNeeded() {
+  if (UI_INTEGRATION_TEST || UI_SMOKE_TEST) return;
   try {
     if (truncateLogIfNeeded(PROXY_LOG_FILE)) console.warn('[日志] proxy-run.log 超过 5MB，已截断');
   } catch (e) {
@@ -1263,6 +1273,7 @@ let LADDER = buildLadder(ladderMinutes);
 
 let violationDB = {};
 function loadViolations() {
+  if (UI_INTEGRATION_TEST || UI_SMOKE_TEST) return;
   try {
     if (fs.existsSync(VIOLATION_FILE)) {
       const raw = fs.readFileSync(VIOLATION_FILE, 'utf8').replace(/^\uFEFF/, '');
@@ -1272,6 +1283,7 @@ function loadViolations() {
   } catch (e) { console.error('[场控] 读取违规档案失败:', e.message); }
 }
 function saveViolations() {
+  if (UI_INTEGRATION_TEST || UI_SMOKE_TEST) return;
   try { fs.writeFileSync(VIOLATION_FILE, JSON.stringify(violationDB, null, 2), 'utf8'); }
   catch (e) { console.error('[场控] 保存违规档案失败:', e.message); }
 }
@@ -1299,8 +1311,8 @@ function planViolation(identifier) {
   const observing = !!(rec.unbanAt && now < rec.unbanAt + OBSERVE_MS);
   if (observing) count += 1;
 
-  // 如果开了「首次警告」，就在阶梯前面插一档警告
-  const ladder = enableWarning ? [{ label: '警告', hours: 0 }].concat(LADDER) : LADDER;
+  // LADDER 配置首项本身就是 0 分钟警告；关闭首次警告时跳过该档，避免重复插入警告。
+  const ladder = enableWarning ? LADDER : LADDER.filter(item => Number(item.minutes) > 0);
   const idx = Math.min(count - 1, ladder.length - 1);
 
   const step = enableLadder ? ladder[idx] : LADDER[LADDER.length - 1];
@@ -1429,6 +1441,10 @@ function buildEnvPrompt() {
 
 // 调 DeepSeek，拿一段纯文本（非流式）
 async function callDeepSeekText(userText, persona = AI_PERSONA, forceSearch = false) {
+  if (UI_INTEGRATION_TEST) {
+    pushLog('req', '[测试] AI 调用已使用确定性模拟回复');
+    return { text: '集成测试 AI 回复：收到，继续聊！', searched: !!forceSearch };
+  }
   const messages = [
     { role: 'system', content: fillPersonaPlaceholders(persona) + buildEnvPrompt() },
     { role: 'user', content: userText }
@@ -5098,9 +5114,9 @@ app.listen(PORT, () => {
   console.log('⏱  禁言时长: ' + BAN_HOURS + ' 小时（到点自动解禁）');
   console.log(DRY_RUN ? '🧪 演练模式：不会真的发弹幕/禁言' : '⚡ 实战模式：违规会真的警告/禁言');
   console.log('=================================');
-  if (process.env.UI_SMOKE_TEST === '1') {
+  if (UI_SMOKE_TEST || UI_INTEGRATION_TEST) {
     // 浏览器布局测试只启动 HTTP 页面；禁止访问 B 站、恢复禁言或运行任何后台任务。
-    pushLog('req', '[测试] UI_SMOKE_TEST 已启用：外部连接和后台任务全部跳过');
+    pushLog('req', '[测试] 隔离模式已启用：外部连接和后台任务全部跳过');
   } else {
     restoreUnbans();
     cleanupDanmuLogs();
