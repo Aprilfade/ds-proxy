@@ -3932,6 +3932,7 @@ app.get('/mobile', (req, res) => {
   .top::-webkit-scrollbar { display:none; }
   .row { -webkit-tap-highlight-color:transparent; touch-action:pan-y; }
   .box button { min-height:44px; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+  @media (pointer:coarse) { .row { min-height:44px; padding:8px 2px; } .box button { min-height:44px; } }
   @media (max-width:600px) {
     .top { min-height:48px; gap:14px; padding-left:12px; padding-right:12px; font-size:13px; }
     #feed { padding:8px 10px calc(12px + env(safe-area-inset-bottom)); }
