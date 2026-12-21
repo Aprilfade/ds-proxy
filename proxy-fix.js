@@ -1585,6 +1585,29 @@ function finishUnban(recordId, succeeded) {
   if (unbanCompleted.size > UNBAN_COMPLETED_LIMIT) unbanCompleted.delete(unbanCompleted.values().next().value);
 }
 
+function cancelScheduledUnbansOnShutdown() {
+  let cancelled = 0;
+  for (const timer of unbanTimers.values()) {
+    clearTimeout(timer);
+    cancelled++;
+  }
+  unbanTimers.clear();
+  if (cancelled) pushLog('req', `[系统] 退出时暂停了 ${cancelled} 个自动解禁定时器，待处理记录保留到下次启动`);
+  return cancelled;
+}
+
+async function waitForUnbansInFlightOnShutdown(timeoutMs = BILI_REQUEST_TIMEOUT_MS + 2000) {
+  const deadline = Date.now() + timeoutMs;
+  while (unbanInFlight.size > 0) {
+    if (Date.now() >= deadline) {
+      pushLog('error', `[系统] 等待正在执行的解禁请求超时，仍有 ${unbanInFlight.size} 条记录未确认`);
+      return false;
+    }
+    await sleep(25);
+  }
+  return true;
+}
+
 function persistUnbanOutcome(item, succeeded, now = Date.now()) {
   const key = String(item.recordId);
   const index = pendingUnbans.findIndex(x => String(x.recordId) === key);
@@ -1602,8 +1625,11 @@ function persistUnbanOutcome(item, succeeded, now = Date.now()) {
   const retryDelay = Math.min(15 * 60 * 1000, 30 * 1000 * (2 ** Math.min(retryCount - 1, 5)));
   pending.unbanAt = now + retryDelay;
   savePendingUnbans();
-  armUnban(pending);
-  pushLog('error', `[场控] ${item.uname} 解禁结果未确认，保留记录并将在 ${Math.round(retryDelay / 1000)} 秒后重试（第 ${retryCount} 次）`);
+  // 退出期间只持久化待处理状态，不再挂载会在关闭流程中触发的后台定时器。
+  if (!shutdownRequested) armUnban(pending);
+  pushLog('error', shutdownRequested
+    ? `[场控] ${item.uname} 解禁结果未确认，已保留记录供下次启动恢复（第 ${retryCount} 次）`
+    : `[场控] ${item.uname} 解禁结果未确认，保留记录并将在 ${Math.round(retryDelay / 1000)} 秒后重试（第 ${retryCount} 次）`);
   return false;
 }
 
@@ -1710,7 +1736,9 @@ async function scheduleUnban(tuid, uname, durationMs = BAN_DURATION_MS) {
   if (DRY_RUN) return;
   try {
     await sleep(4000); // 等禁言记录落库
+    if (shutdownRequested) return;
     const rec = await findSilentRecord(tuid);
+    if (shutdownRequested) return;
     if (!rec) { pushLog('error', `[场控] 禁言已生效但列表里查不到记录，无法安排自动解禁: ${uname}`); return; }
     const item = upsertPendingUnban(pendingUnbans, {
       tuid: String(tuid), uname, recordId: String(rec.id),
@@ -6840,6 +6868,7 @@ if (HTTPS_PORT > 0 && fs.existsSync(CERT_PATH)) {
 function shutdown(signal) {
   if (shutdownPromise) return shutdownPromise;
   shutdownRequested = true;
+  cancelScheduledUnbansOnShutdown();
   shutdownPromise = (async () => {
     console.log(`[系统] 收到 ${signal}，正在安全退出...`);
     wsState.enabled = false;
@@ -6877,6 +6906,9 @@ function shutdown(signal) {
 
     // 先处理已经入队的关键场控，再关闭 HTTP 服务；退出期间拒绝新入队任务。
     await drainCriticalAdminQueueOnShutdown();
+    // 解禁 POST 可能正在等待 B 站响应；先等它完成并持久化结果，再关闭服务。
+    // 超时则继续安全退出，未确认记录仍保留在本地队列供重启恢复。
+    await waitForUnbansInFlightOnShutdown();
 
     if (usageDirty) saveUsage();
 
