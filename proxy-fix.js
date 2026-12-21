@@ -3253,12 +3253,7 @@ function parsePackets(buf, depth = 0, onAuthResult = null, onHeartbeatPong = nul
     else if (json.cmd === 'SEND_GIFT') onGift(json, 'gift');
     else if (json.cmd === 'GUARD_BUY') onGift(json, 'guard');
     else if (json.cmd === 'PREPARING') {
-      wsState.liveStatus = 0;
-      finalizeSessionStats('下播');
-      clearLiveContext(liveCtx);
-      clearScExempt('本场直播结束');
-      pushLog('req', '[弹幕] 本场直播已结束（开播状态 → 未开播）');
-      pauseAllFeatures();
+      handlePreparingEvent();
     }
     else if (json.cmd === 'ROOM_BLOCK_MSG') onRoomBlock(json);
     else if (json.cmd === 'LIVE') {
@@ -3269,6 +3264,20 @@ function parsePackets(buf, depth = 0, onAuthResult = null, onHeartbeatPong = nul
       resumeFeatures();
     }
   }
+}
+
+function handlePreparingEvent() {
+  wsState.liveStatus = 0;
+  try {
+    finalizeSessionStats('下播');
+  } catch (error) {
+    // 报告失败已由 finalizeSessionStats 安排重试；下播暂停不能因此被跳过。
+    pushLog('error', `[复盘] 下播时报告发布失败，场次数据已保留并安排自动重试：${error.message}`);
+  }
+  clearLiveContext(liveCtx);
+  clearScExempt('本场直播结束');
+  pushLog('req', '[弹幕] 本场直播已结束（开播状态 → 未开播）');
+  pauseAllFeatures();
 }
 
 // ====== SC（醒目留言）：本场豁免场控 + 先回答后感谢 ======
