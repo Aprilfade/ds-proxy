@@ -829,35 +829,65 @@ function finalizeSessionStats(reason) {
   return report;
 }
 
+let reportTempCounter = 0;
+
 function saveReport(report) {
-  let filePath = '';
+  let tempPath = '';
   let fd = null;
   try {
     if (!fs.existsSync(REPORTS_DIR)) fs.mkdirSync(REPORTS_DIR, { recursive: true });
     const baseId = String(report.id);
     for (let suffix = 1; ; suffix++) {
       const candidateId = suffix === 1 ? baseId : baseId + '-' + suffix;
-      filePath = path.join(REPORTS_DIR, 'report-' + candidateId + '.json');
+      const finalPath = path.join(REPORTS_DIR, 'report-' + candidateId + '.json');
+      tempPath = path.join(REPORTS_DIR,
+        '.report-' + candidateId + '.tmp-' + process.pid + '-' + (++reportTempCounter));
       try {
-        fd = fs.openSync(filePath, 'wx');
-        report.id = candidateId;
-        break;
+        fd = fs.openSync(tempPath, 'wx');
       } catch (e) {
         if (e.code === 'EEXIST') continue;
         throw e;
       }
+
+      try {
+        const candidateReport = { ...report, id: candidateId };
+        fs.writeFileSync(fd, JSON.stringify(candidateReport, null, 2), 'utf8');
+        fs.fsyncSync(fd);
+        fs.closeSync(fd);
+        fd = null;
+        try {
+          // 同目录硬链接是独占发布：目标已存在时不会覆盖，也不会暴露半写入 JSON。
+          fs.linkSync(tempPath, finalPath);
+        } catch (e) {
+          if (e.code === 'EEXIST') {
+            fs.unlinkSync(tempPath);
+            tempPath = '';
+            continue;
+          }
+          throw e;
+        }
+        report.id = candidateId;
+        try { fs.unlinkSync(tempPath); } catch (e) {
+          pushLog('error', `[复盘] 临时文件清理失败: ${e.message}`);
+        }
+        tempPath = '';
+        return true;
+      } catch (e) {
+        if (fd !== null) {
+          try { fs.closeSync(fd); } catch (_) {}
+          fd = null;
+        }
+        try { fs.unlinkSync(tempPath); } catch (_) {}
+        tempPath = '';
+        throw e;
+      }
     }
-    fs.writeFileSync(fd, JSON.stringify(report, null, 2), 'utf8');
-    fs.fsyncSync(fd);
-    fs.closeSync(fd);
-    fd = null;
-    return true;
   } catch (e) {
     if (fd !== null) {
       try { fs.closeSync(fd); } catch (_) {}
     }
-    if (filePath) {
-      try { fs.unlinkSync(filePath); } catch (_) {}
+    if (tempPath) {
+      try { fs.unlinkSync(tempPath); } catch (_) {}
     }
     pushLog('error', `[复盘] 保存失败: ${e.message}`);
     return false;
