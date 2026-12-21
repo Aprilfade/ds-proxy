@@ -141,9 +141,7 @@ function getLoginRateState(key, now = Date.now()) {
     loginAttempts.delete(key);
     loginAttempts.set(key, state);
   }
-  while (loginAttempts.size > LOGIN_RATE_MAX_CLIENTS) {
-    loginAttempts.delete(loginAttempts.keys().next().value);
-  }
+  while (loginAttempts.size > LOGIN_RATE_MAX_CLIENTS) loginAttempts.delete(loginAttempts.keys().next().value);
   return state;
 }
 function securePasswordEquals(candidate, expected) {
