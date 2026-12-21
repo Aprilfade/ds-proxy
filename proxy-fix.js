@@ -1500,8 +1500,32 @@ async function findSilentRecordBy(matchFn) {
   return null;
 }
 
+function selectLatestSilentRecord(records, tuid) {
+  const matches = (Array.isArray(records) ? records : [])
+    .filter(record => String(record?.tuid) === String(tuid));
+  matches.sort((a, b) => {
+    const timeA = Date.parse(String(a.ctime || '').replace(' ', 'T'));
+    const timeB = Date.parse(String(b.ctime || '').replace(' ', 'T'));
+    if (Number.isFinite(timeA) && Number.isFinite(timeB) && timeA !== timeB) return timeB - timeA;
+    const idA = Number(a.id);
+    const idB = Number(b.id);
+    if (Number.isFinite(idA) && Number.isFinite(idB) && idA !== idB) return idB - idA;
+    return 0;
+  });
+  return matches[0] || null;
+}
+
 async function findSilentRecord(tuid) {
-  return findSilentRecordBy(r => String(r.tuid) === String(tuid));
+  const first = await fetchSilentPage(1);
+  if (first.code !== 0) throw new Error(`查询禁言列表失败: ${first.message || first.code}`);
+  const totalPage = Math.min(first.data?.total_page || 1, 6);
+  const records = [...(first.data?.data || [])];
+  for (let ps = 2; ps <= totalPage; ps++) {
+    const page = await fetchSilentPage(ps);
+    if (page.code !== 0) throw new Error(`查询禁言列表失败: ${page.message || page.code}`);
+    records.push(...(page.data?.data || []));
+  }
+  return selectLatestSilentRecord(records, tuid);
 }
 
 async function findSilentRecordById(recordId) {
@@ -1624,18 +1648,30 @@ function armUnban(item) {
   if (t.unref) t.unref();
 }
 
+function upsertPendingUnban(items, item) {
+  const recordId = String(item.recordId ?? '').trim();
+  if (!recordId) throw new Error('待解禁记录缺少 recordId');
+  const normalized = { ...item, recordId, tuid: String(item.tuid ?? '').trim() };
+  const index = items.findIndex(existing => String(existing.recordId) === recordId);
+  if (index >= 0) {
+    // 同一 B 站记录只维护一个任务；不同 recordId 即使属于同一 uid 也必须独立保留。
+    items[index] = { ...items[index], ...normalized };
+    return items[index];
+  }
+  items.push(normalized);
+  return normalized;
+}
+
 async function scheduleUnban(tuid, uname, durationMs = BAN_DURATION_MS) {
   if (DRY_RUN) return;
   try {
     await sleep(4000); // 等禁言记录落库
     const rec = await findSilentRecord(tuid);
     if (!rec) { pushLog('error', `[场控] 禁言已生效但列表里查不到记录，无法安排自动解禁: ${uname}`); return; }
-    pendingUnbans = pendingUnbans.filter(x => String(x.tuid) !== String(tuid));
-    const item = {
+    const item = upsertPendingUnban(pendingUnbans, {
       tuid: String(tuid), uname, recordId: String(rec.id),
       roomId: String(ROOM_ID), bannedAt: Date.now(), unbanAt: Date.now() + durationMs
-    };
-    pendingUnbans.push(item);
+    });
     savePendingUnbans();
     armUnban(item);
     pushLog('req', `[场控] ${uname} 将于 ${new Date(item.unbanAt).toLocaleTimeString('zh-CN', { hour12: false })} 自动解禁`);
