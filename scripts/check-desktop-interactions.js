@@ -453,6 +453,58 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
     }
   }
 
+  // 复盘生成：隔离验证成功、防重复、HTTP 失败、网络中断和请求锁恢复。
+  {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    let postCount = 0;
+    let releaseFirst;
+    await page.route('**/api/reports/generate', async route => {
+      postCount++;
+      if (postCount === 1) {
+        await new Promise(resolve => { releaseFirst = resolve; });
+        return route.fulfill({ json: { ok: true, report: { id: '20261218-120000' } } });
+      }
+      if (postCount === 2) return route.fulfill({ json: { ok: true, existing: true, report: { id: '20261218-120000' } } });
+      if (postCount === 3) return route.fulfill({ status: 400, json: { ok: false, error: '存档为空' } });
+      return route.abort('failed');
+    });
+    await page.route('**/api/reports', route => route.fulfill({ json: { list: [
+      { id: '20261218-120000', startAt: 1797552000000, durationMin: 30, danmu: 10, users: 3, income: 0, violations: 0, roomTitle: '测试场', reason: '存档 2026-12-18' }
+    ] } }));
+    await page.route('**/api/reports/*', route => route.fulfill({ json: {
+      id: '20261218-120000', startAt: 1797552000000, endAt: 1797553800000, roomId: 'test',
+      durationMin: 30, danmu: 10, users: 3, avgPerUser: 3, sc: {count:0,sum:0},
+      gift:{count:0,sum:0},guard:{count:0,sum:0},income:0,
+      violations:{total:0,warns:0,bans:0},hourly:new Array(24).fill(0),topUsers:[],topWords:[]
+    } }));
+    await page.route('**/api/archive/list', route => route.fulfill({ json: { list: [{ date: '2026-12-18', count: 10 }] } }));
+    try {
+      await page.goto(baseUrl + '/reports', { waitUntil: 'domcontentloaded' });
+      await page.locator('#dateSel').waitFor();
+      const button = page.locator('#genBtn');
+      const first = button.click();
+      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === true);
+      assert.equal(await button.innerText(), '生成中...');
+      releaseFirst();
+      await first;
+      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === false);
+      assert.match(await page.locator('#hint').innerText(), /生成成功/);
+      await button.click();
+      await page.waitForFunction(() => document.getElementById('hint').textContent.includes('原报告'));
+      await button.click();
+      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === false && document.getElementById('hint').textContent.includes('存档为空'));
+      await button.click();
+      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === false && document.getElementById('hint').textContent.includes('网络'));
+      assert.equal(postCount, 4);
+      console.log('通过 交互 /reports 生成：请求锁、防重复报告、HTTP 错误与网络失败恢复（API 已拦截）');
+    } catch (error) {
+      failures.push('交互 /reports 生成：' + error.message);
+    } finally {
+      await context.close();
+    }
+  }
+
   // 弹幕操作：假弹幕打开弹窗，禁言/解禁 POST 都由浏览器路由拦截。
   {
     const context = await browser.newContext();
