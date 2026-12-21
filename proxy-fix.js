@@ -5479,7 +5479,7 @@ app.get('/dashboard', (req, res) => {
   .controls .switch-label > span:first-child {
     line-height:1.25;
   }
-  @media(min-width:1100px) {
+  @media(min-width:1350px) {
     header .controls .control-group > .switch-label { flex-basis:calc(50% - 4px); width:calc(50% - 4px); }
   }
 </style>
