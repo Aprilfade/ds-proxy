@@ -1274,11 +1274,8 @@ async function banUser1Hour(uid, uname, msgContent, durationMs = BAN_DURATION_MS
     return false;
   }
   if (DRY_RUN) {
-    if (!durationMs || durationMs <= 0) {
-      pushLog('req', `[演练] 本应永久禁言 ${uname} (uid=${uid})`);
-    } else {
-      pushLog('req', `[演练] 本应禁言 ${uname} (uid=${uid})，${unbanClock(durationMs)} 解禁（${formatDuration(durationMs)}）`);
-    }
+    if (!durationMs || durationMs <= 0) pushLog('req', `[演练] 本应永久禁言 ${uname} (uid=${uid})`);
+    else pushLog('req', `[演练] 本应禁言 ${uname} (uid=${uid})，${unbanClock(durationMs)} 解禁（${formatDuration(durationMs)}）`);
     if (announce && enableBanAnnounce) {
       const t = (!durationMs || durationMs <= 0) ? `已永久禁言 ${uname}` : `已禁言 ${uname}，${unbanClock(durationMs)} 解禁（${formatDuration(durationMs)}）`;
       pushLog('req', `[演练] 本应播报: ${t}`);
@@ -1300,14 +1297,14 @@ async function banUser1Hour(uid, uname, msgContent, durationMs = BAN_DURATION_MS
     body: params.toString()
   }, BILI_REQUEST_TIMEOUT_MS);
   const data = parseBiliJson(buffer);
-
+  if (data.code === 0) {
     const permanent = !durationMs || durationMs <= 0;
     pushLog('req', permanent ? `[场控] 成功永久禁言 ${uname} (${uid})` : `[场控] 成功禁言 ${uname} (${uid})，${formatDuration(durationMs)}后自动解禁`);
     if (announce && enableBanAnnounce) {
       const txt = permanent ? `已永久禁言 ${uname}` : `已禁言 ${uname}，${unbanClock(durationMs)} 解禁（${formatDuration(durationMs)}）`;
       enqueueAdminTask('禁言播报', () => sendDanmaku(txt, ''), true);
     }
-    if (!permanent) scheduleUnban(uid, uname, durationMs); // 非永久才挂定时解禁
+    if (!permanent) scheduleUnban(uid, uname, durationMs);
     return true;
   }
   pushLog('error', `[场控] 禁言失败: ${data.message || data.msg || data.code}`);
@@ -1369,12 +1366,6 @@ async function fetchSilentPage(ps) {
     body: params.toString()
   }, BILI_REQUEST_TIMEOUT_MS);
   return parseBiliJson(buffer);
-`,
-      'Cookie': `SESSDATA=${ADMIN_SESSDATA}; bili_jct=${ADMIN_BILI_JCT};`
-    },
-    body: params.toString()
-  });
-  return res.json();
 }
 
 async function findSilentRecordBy(matchFn) {
