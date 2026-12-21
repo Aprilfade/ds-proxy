@@ -8,6 +8,8 @@
 
 ## 待办（按优先级从上到下）
 
+- [x] 34. **P0** 密钥、配置与日志泄露审计：日志/SSE/控制台及代理错误响应统一脱敏运行时 API Key、B 站 Cookie、面板会话令牌和 URL 凭据；新增不使用真实密钥的单元测试；不得读取或修改 secrets.json、config.json、cert.pfx 和运行时日志。
+
 - [x] 33. **P0** 调试接口生产隔离：`/debug/danmu`、`/debug/sc`、`/debug/send` 仅允许在 `DEBUG_DANMU=1` 且 `PROXY_DRY_RUN=1` 时注册；补充隔离测试，确保非演练模式下即使误设 DEBUG_DANMU 也返回 404，不触发真实弹幕/场控副作用。
 
 - [x] 32. **P0** 面板状态变更接口 CSRF 防护：对已登录 Cookie 请求校验 Fetch Metadata 与 Origin/Referer，阻止跨站及同站跨源请求；保留无浏览器来源头的本地/程序化客户端兼容；隔离集成测试覆盖拒绝与放行。
