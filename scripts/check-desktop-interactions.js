@@ -465,6 +465,30 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
     }
   }
 
+  // 复盘空状态：无报告时说明生成条件，并提供监控面板/存档的明确入口。
+  {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await page.route('**/api/reports', route => route.fulfill({ json: { list: [] } }));
+    await page.route('**/api/archive/list', route => route.fulfill({ json: { list: [] } }));
+    try {
+      await page.goto(baseUrl + '/reports', { waitUntil: 'domcontentloaded' });
+      await page.locator('#detail .report-empty').waitFor();
+      assert.match(await page.locator('#list .report-empty').innerText(), /暂无复盘/);
+      assert.match(await page.locator('#detail .report-empty h2').innerText(), /可回看的复盘/);
+      assert.equal(await page.locator('#detail .report-empty .steps li').count(), 3);
+      assert.deepEqual(await page.locator('#detail .report-empty .empty-link').evaluateAll(nodes => nodes.map(node => node.getAttribute('href'))), ['/dashboard', '/archive']);
+      assert.equal(await page.locator('#dateSel').inputValue(), '');
+      assert.match(await page.locator('#dateSel').innerText(), /没有存档/);
+      assert.match(await page.locator('#hint').innerText(), /暂无报告/);
+      console.log('通过 交互 /reports 空状态：生成步骤、工作区入口与无存档反馈');
+    } catch (error) {
+      failures.push('交互 /reports 空状态：' + error.message);
+    } finally {
+      await context.close();
+    }
+  }
+
   // 复盘：模拟两场报告，切换列表项并验证详情跟随更新。
   {
     const context = await browser.newContext();
