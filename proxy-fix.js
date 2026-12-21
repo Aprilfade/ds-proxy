@@ -2048,6 +2048,7 @@ function extractExplicitSearchEntities(value) {
     let match;
     while ((match = pattern.exec(text))) {
       const name = String(match[1] || '').trim();
+      if (/^(?:哪|什么|谁|怎么|几|多少|为何|何时|何地)/.test(name)) continue;
       if (name && !entities.includes(name)) entities.push(name);
     }
   }
