@@ -69,4 +69,52 @@ const unbanBody = source.slice(source.indexOf('async function unbanByRecord'), s
 assert.match(unbanBody, /persistUnbanOutcome\(item, succeeded\)/, '解禁流程必须按请求结果持久化或重试');
 assert.doesNotMatch(unbanBody, /pendingUnbans = pendingUnbans\.filter/, '解禁失败时不得无条件删除待处理记录');
 
+const atomicStart = source.indexOf('function writeFileAtomically');
+const atomicEnd = source.indexOf('function savePendingUnbans', atomicStart);
+assert.ok(atomicStart >= 0 && atomicEnd > atomicStart, '找不到解禁状态原子写入函数');
+const os = require('node:os');
+const atomicDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-proxy-unban-atomic-'));
+const atomicTarget = path.join(atomicDir, 'bans.json');
+const atomicCode = source.slice(atomicStart, atomicEnd);
+const atomicWrite = new vm.Script(atomicCode + '\n;({ writeFileAtomically })')
+  .runInNewContext({ fs, path, crypto: require('node:crypto'), process });
+try {
+  fs.writeFileSync(atomicTarget, 'old-state', 'utf8');
+  atomicWrite.writeFileAtomically(atomicTarget, 'new-state');
+  assert.equal(fs.readFileSync(atomicTarget, 'utf8'), 'new-state', '成功时应原子替换旧状态');
+  assert.deepEqual(fs.readdirSync(atomicDir), ['bans.json'], '成功后不应遗留临时文件');
+
+  const renameFailureFs = {
+    writeFileSync: fs.writeFileSync.bind(fs),
+    renameSync: () => { throw new Error('simulated rename failure'); },
+    unlinkSync: fs.unlinkSync.bind(fs)
+  };
+  const renameFailureWrite = new vm.Script(atomicCode + '\n;({ writeFileAtomically })')
+    .runInNewContext({ fs: renameFailureFs, path, crypto: require('node:crypto'), process });
+  assert.throws(() => renameFailureWrite.writeFileAtomically(atomicTarget, 'must-not-replace'),
+    /simulated rename failure/, '替换失败应向调用方报告错误');
+  assert.equal(fs.readFileSync(atomicTarget, 'utf8'), 'new-state', '替换失败必须保留原状态文件');
+  assert.deepEqual(fs.readdirSync(atomicDir), ['bans.json'], '替换失败后必须清理临时文件');
+
+  const writeFailureFs = {
+    writeFileSync: () => { throw new Error('simulated write failure'); },
+    renameSync: fs.renameSync.bind(fs),
+    unlinkSync: fs.unlinkSync.bind(fs)
+  };
+  const writeFailure = new vm.Script(atomicCode + '\n;({ writeFileAtomically })')
+    .runInNewContext({ fs: writeFailureFs, path, crypto: require('node:crypto'), process });
+  assert.throws(() => writeFailure.writeFileAtomically(atomicTarget, 'must-not-write'),
+    /simulated write failure/, '临时文件写入失败应向调用方报告错误');
+  assert.equal(fs.readFileSync(atomicTarget, 'utf8'), 'new-state', '临时写入失败必须保留原状态文件');
+  assert.deepEqual(fs.readdirSync(atomicDir), ['bans.json'], '写入失败后不应遗留临时文件');
+
+  const saveStart = source.indexOf('function savePendingUnbans');
+  const saveEnd = source.indexOf('async function fetchSilentPage', saveStart);
+  assert.match(source.slice(saveStart, saveEnd), /writeFileAtomically\(BAN_STATE_FILE/,
+    '待解禁状态保存必须使用原子写入');
+} finally {
+  fs.rmSync(atomicDir, { recursive: true, force: true });
+}
+
+console.log('✓ 解禁状态持久化：原子替换、写入/替换失败保留旧文件并清理临时文件通过');
 console.log('✓ 解禁幂等：手动触发取消计时器、并发互斥、成功去重、失败可重试通过');

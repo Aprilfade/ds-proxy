@@ -1409,8 +1409,25 @@ function loadPendingUnbans() {
   } catch (e) { pushLog('error', `[场控] 读取解禁队列失败: ${e.message}`); }
 }
 
+function writeFileAtomically(filePath, content) {
+  const tempPath = path.join(
+    path.dirname(filePath),
+    `.${path.basename(filePath)}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`
+  );
+  try {
+    // 临时文件与目标文件位于同一目录，rename 才能提供同文件系统原子替换。
+    fs.writeFileSync(tempPath, content, { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tempPath, filePath);
+  } catch (error) {
+    try { fs.unlinkSync(tempPath); } catch (cleanupError) {
+      if (cleanupError.code !== 'ENOENT') pushLog('error', `[场控] 清理解禁队列临时文件失败: ${cleanupError.message}`);
+    }
+    throw error;
+  }
+}
+
 function savePendingUnbans() {
-  try { fs.writeFileSync(BAN_STATE_FILE, JSON.stringify(pendingUnbans, null, 2), 'utf8'); }
+  try { writeFileAtomically(BAN_STATE_FILE, JSON.stringify(pendingUnbans, null, 2)); }
   catch (e) { pushLog('error', `[场控] 保存解禁队列失败: ${e.message}`); }
 }
 
