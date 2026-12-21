@@ -39,6 +39,21 @@ const code = source.slice(start, end);
     '关键场控任务应 FIFO 排队');
   assert.equal(queue.adminQueue[0].critical, true);
 
+  // 非关键但显式标记 priority 的任务也必须 FIFO。
+  const prioritySandbox = {
+    Set, Array, Error,
+    pushLog: (type, message) => logs.push(message),
+    sleep: async () => {},
+    ADMIN_SEND_GAP_MS: 0
+  };
+  const priorityQueue = new vm.Script(code + '\nadminBusy = true;\n;({ adminQueue, enqueueAdminTask })')
+    .runInNewContext(prioritySandbox);
+  priorityQueue.enqueueAdminTask('老板提示', async () => {}, true);
+  priorityQueue.enqueueAdminTask('老板播报', async () => {}, true);
+  priorityQueue.enqueueAdminTask('AI回复', async () => {}, false);
+  assert.equal(priorityQueue.adminQueue.map(item => item.label).join(','), '老板提示,老板播报,AI回复',
+    '显式优先任务应保持 FIFO，并整体排在普通互动之前');
+
   // 单独创建空队列，验证任务异常不会卡死后续任务。
   const sandbox2 = {
     Set, Array, Error,

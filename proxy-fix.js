@@ -1160,10 +1160,11 @@ function enqueueAdminTask(label, task, priority = false) {
       return false;
     }
   }
-  const item = { label, task, critical };
-  if (critical || priority) {
-    // 关键场控任务按 FIFO 排在互动任务之前，避免连续 unshift 导致后来的处罚插队。
-    const firstInteraction = adminQueue.findIndex(entry => !entry.critical);
+  const priorityTask = critical || priority;
+  const item = { label, task, critical, priority: priorityTask };
+  if (priorityTask) {
+    // 所有优先任务（包括关键场控）按 FIFO 排在普通互动之前。
+    const firstInteraction = adminQueue.findIndex(entry => !entry.priority);
     if (firstInteraction < 0) adminQueue.push(item);
     else adminQueue.splice(firstInteraction, 0, item);
   } else {
