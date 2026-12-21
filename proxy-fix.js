@@ -4758,6 +4758,13 @@ app.get('/dashboard', (req, res) => {
   .runtime-status [data-state="warn"] b { color:#eac55f; }
   .runtime-status [data-state="bad"] b { color:#ff8b85; }
   @media(max-width:760px) { .runtime-status { padding:8px 12px; gap:7px; } .runtime-status .status-pill { min-height:32px; padding:5px 8px; font-size:11px; } }
+
+  .settings-feedback { display:none; margin:10px 20px 0; padding:9px 12px; border:1px solid #344b68; border-radius:9px; background:#132238; color:#c9d1d9; font-size:12px; line-height:1.5; }
+  .settings-feedback[data-state="success"] { display:block; border-color:#238636; background:#10271d; color:#7ee787; }
+  .settings-feedback[data-state="error"] { display:block; border-color:#da3633; background:#32191b; color:#ffb4ae; }
+  .settings-feedback[data-state="pending"] { display:block; border-color:#9e6a03; background:#2b2415; color:#eac55f; }
+  .settings-feedback:empty { display:none; }
+  @media(max-width:760px) { .settings-feedback { margin:8px 12px 0; } }
 </style>
 
 </head>
@@ -4923,7 +4930,8 @@ a-hidden="true">已关闭</span>
       <section class="control-group" aria-label="监听与记录">
         <h2 class="control-group-title">监听与记录</h2>
       <label class="switch-label">
-        <span>全量弹幕</span>
+   
+<div id="settingsFeedback" class="settings-feedback" role="status" aria-live="polite" aria-atomic="true"></div>     <span>全量弹幕</span>
         <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleWatch">
@@ -5189,13 +5197,37 @@ a-hidden="true">已关闭</span>
       syncFeatureControlStates();
     } catch(e) {}
   }
-  function updateSettings(key, val) {
-    // 只提交"这一个开关"，避免整页状态把别的开关覆盖掉
-    fetch('/api/settings', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ [key]: val })
-    }).catch(() => {});
+  function showSettingsFeedback(message, state) {
+    const el = document.getElementById('settingsFeedback');
+    if (!el) return;
+    el.textContent = message;
+    el.dataset.state = state;
+  }
+  async function updateSettings(key, val, control) {
+    // 只提交当前开关，等待服务端确认后再允许下一次操作。
+    if (control) control.disabled = true;
+    showSettingsFeedback('正在保存设置…', 'pending');
+    try {
+      const response = await fetch('/api/settings', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ [key]: val })
+      });
+      let data = {};
+      try { data = await response.json(); } catch (e) {}
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || ('HTTP ' + response.status));
+      }
+      showSettingsFeedback('设置已保存：' + (control ? control.closest('.switch-label').querySelector('span').textContent : key), 'success');
+    } catch (error) {
+      if (control) {
+        control.checked = !val;
+        syncFeatureControlStates();
+      }
+      showSettingsFeedback('设置保存失败，已恢复原状态：' + (error.message || '网络错误'), 'error');
+    } finally {
+      if (control) control.disabled = false;
+    }
   }
   document.getElementById('saveLadders').addEventListener('click', async () => {
     const parseMinutes = id => document.getElementById(id).value.split(/[，,\s]+/).filter(Boolean).map(Number);
@@ -5211,18 +5243,18 @@ a-hidden="true">已关闭</span>
       hint.textContent = '已保存到 config.json；重启后仍生效'; hint.style.color = '#3fb950';
     } catch (e) { hint.textContent = '保存失败：' + e.message; hint.style.color = '#f85149'; }
   });
-  toggleAutoBan.addEventListener('change', () => updateSettings('enableAutoBan', toggleAutoBan.checked));
-  toggleWarning.addEventListener('change', () => updateSettings('enableWarning', toggleWarning.checked));
-  toggleWatch.addEventListener('change', () => updateSettings('enableDanmuWatch', toggleWatch.checked));
-  toggleAi.addEventListener('change', () => updateSettings('enableAiReplyAll', toggleAi.checked));
-  toggleKeyword.addEventListener('change', () => updateSettings('enableKeywordReply', toggleKeyword.checked));
-  toggleAiReview.addEventListener('change', () => updateSettings('enableAiReview', toggleAiReview.checked));
-  toggleLadder.addEventListener('change', () => updateSettings('enableLadder', toggleLadder.checked));
-  toggleIdle.addEventListener('change', () => updateSettings('enableIdleChat', toggleIdle.checked));
-  toggleVeteran.addEventListener('change', () => updateSettings('enableReplyVeteran', toggleVeteran.checked));
-  toggleBoss.addEventListener('change', () => updateSettings('enableReplyBoss', toggleBoss.checked));
-  toggleAttack.addEventListener('change', () => updateSettings('enableAttackGuard', toggleAttack.checked));
-  toggleLearn.addEventListener('change', () => updateSettings('enableLiveLearn', toggleLearn.checked));
+  toggleAutoBan.addEventListener('change', () => updateSettings('enableAutoBan', toggleAutoBan.checked, toggleAutoBan));
+  toggleWarning.addEventListener('change', () => updateSettings('enableWarning', toggleWarning.checked, toggleWarning));
+  toggleWatch.addEventListener('change', () => updateSettings('enableDanmuWatch', toggleWatch.checked, toggleWatch));
+  toggleAi.addEventListener('change', () => updateSettings('enableAiReplyAll', toggleAi.checked, toggleAi));
+  toggleKeyword.addEventListener('change', () => updateSettings('enableKeywordReply', toggleKeyword.checked, toggleKeyword));
+  toggleAiReview.addEventListener('change', () => updateSettings('enableAiReview', toggleAiReview.checked, toggleAiReview));
+  toggleLadder.addEventListener('change', () => updateSettings('enableLadder', toggleLadder.checked, toggleLadder));
+  toggleIdle.addEventListener('change', () => updateSettings('enableIdleChat', toggleIdle.checked, toggleIdle));
+  toggleVeteran.addEventListener('change', () => updateSettings('enableReplyVeteran', toggleVeteran.checked, toggleVeteran));
+  toggleBoss.addEventListener('change', () => updateSettings('enableReplyBoss', toggleBoss.checked, toggleBoss));
+  toggleAttack.addEventListener('change', () => updateSettings('enableAttackGuard', toggleAttack.checked, toggleAttack));
+  toggleLearn.addEventListener('change', () => updateSettings('enableLiveLearn', toggleLearn.checked, toggleLearn));
   const btnPanelPwd = document.getElementById('btnPanelPwd');
   if (btnPanelPwd) btnPanelPwd.onclick = async () => {
     const pwd = window.prompt('设置面板访问密码（留空=取消密码保护）');
@@ -5283,8 +5315,8 @@ a-hidden="true">已关闭</span>
       setTimeout(() => { btnFinalize.textContent = '生成复盘'; btnFinalize.disabled = false; }, 2000);
     } catch (e) { btnFinalize.disabled = false; }
   };
-  toggleUnbanNotice.addEventListener('change', () => updateSettings('enableUnbanNotice', toggleUnbanNotice.checked));
-  toggleDanmuLog.addEventListener('change', () => updateSettings('enableDanmuLog', toggleDanmuLog.checked));
+  toggleUnbanNotice.addEventListener('change', () => updateSettings('enableUnbanNotice', toggleUnbanNotice.checked, toggleUnbanNotice));
+  toggleDanmuLog.addEventListener('change', () => updateSettings('enableDanmuLog', toggleDanmuLog.checked, toggleDanmuLog));
 
   // 切换监听房间
   async function doSwitchRoom(v) {
