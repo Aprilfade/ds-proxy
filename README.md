@@ -55,6 +55,8 @@ node proxy-fix.js
 | `PROXY_DRY_RUN=1` | 演练模式（不发弹幕/不禁言） |
 | `CERT_PASS` | cert.pfx 口令，默认 `yuyumao` |
 
+面板状态变更 API 会校验 Fetch Metadata 与 Origin/Referer；缺少浏览器来源头时仅接受 JSON 请求，以兼容本地/程序化客户端并阻止简单表单跨站提交。
+
 ## 在 GitHub 上开发（Codespaces / Copilot）
 
 - 代码是纯 Node，无构建步骤；Codespaces 里 `npm install` 后可直接 `npm start`

@@ -246,6 +246,41 @@ app.use((req, res, next) => {
   res.redirect('/login');
 });
 
+// 面板 Cookie 只证明用户已登录，不应被跨站请求借用来执行状态变更。
+// 浏览器请求优先校验 Fetch Metadata；Origin/Referer 作为兼容性与纵深防御。
+const CSRF_PROTECTED_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+function isSameRequestOrigin(req, value) {
+  try {
+    const supplied = new URL(String(value));
+    const expected = new URL(`${req.protocol}://${req.get('host')}`);
+    return supplied.origin !== 'null' && supplied.origin === expected.origin;
+  } catch (e) {
+    return false;
+  }
+}
+app.use((req, res, next) => {
+  if (!req.path.startsWith('/api/') || req.path === '/api/login' || !CSRF_PROTECTED_METHODS.has(req.method)) return next();
+
+  const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (fetchSite && fetchSite !== 'same-origin') {
+    return res.status(403).json({ error: '跨来源请求已拒绝' });
+  }
+
+  const origin = req.headers.origin;
+  const referer = req.headers.referer;
+  if (origin && !isSameRequestOrigin(req, origin)) {
+    return res.status(403).json({ error: '请求来源校验失败' });
+  }
+  if (!origin && referer && !isSameRequestOrigin(req, referer)) {
+    return res.status(403).json({ error: '请求来源校验失败' });
+  }
+  if (!origin && !referer) {
+    const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    if (contentType !== 'application/json') return res.status(403).json({ error: '缺少可信来源头时仅允许 JSON API 请求' });
+  }
+  next();
+});
+
 // ================= 大模型与基础配置区 =================
 // 敏感信息统一放 secrets.json（已 gitignore）或环境变量，不入库
 const LOCAL_SECRETS = (() => {
