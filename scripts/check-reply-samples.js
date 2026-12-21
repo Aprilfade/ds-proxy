@@ -36,12 +36,12 @@ const code = source.slice(tierStart, tierEnd) + '\n' +
 const rules = new vm.Script(code, { filename: 'proxy-fix.js:reply-routing' })
   .runInNewContext({ STARTUP_CFG: { bossUids: ['boss-sample'] } });
 
-const sentHistory = [];
 const sentHistoryRules = new vm.Script(
   source.slice(repeatStart, repeatEnd) + String.fromCharCode(10) +
-    '({ rememberReplyIfSent, isRepeatReply })',
+    '({ rememberReplyIfSent, isRepeatReply, recentReplies })',
   { filename: 'proxy-fix.js:successful-send-memory' }
-).runInNewContext({ recentReplies: sentHistory, REPLY_MEMORY: 20, REPLY_FUZZY_MIN_LENGTH: 12, REPLY_SIMILARITY_THRESHOLD: 0.82 });
+).runInNewContext();
+const sentHistory = sentHistoryRules.recentReplies;
 assert.equal(sentHistoryRules.rememberReplyIfSent('这条发送失败', false), false);
 assert.equal(sentHistory.length, 0, '发送失败不得污染防复读历史');
 assert.equal(sentHistoryRules.rememberReplyIfSent('这条发送成功', true), true);
