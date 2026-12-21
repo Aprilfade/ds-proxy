@@ -75,7 +75,7 @@ try {
   assert.equal(second.sessionKey, sessionKey, '重启后必须再次命中同一份已发布报告');
   assert.equal(removeAttempts, 2, '重启后应重试清理残留检查点');
   assert.equal(fs.existsSync(checkpointPath), false, '第二次清理成功后检查点应删除');
-  assert.equal(fs.readdirSync(dir).filter(name => /^report-[\\d-]+\\.json$/.test(name)).length, 1,
+  assert.equal(fs.readdirSync(dir).filter(name => /^report-[\d-]+\.json$/.test(name)).length, 1,
     '重复恢复不得生成第二份报告');
   assert.equal(reportWrites, 0, '已存在报告的恢复路径不得再次发布报告');
   assert.deepEqual({ ...sandbox.sessionUsage }, { calls: 0, in: 0, out: 0, cost: 0 },
