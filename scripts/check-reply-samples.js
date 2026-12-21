@@ -59,10 +59,10 @@ assert.equal(assistantHistory.rememberAssistantReply(history, 'uid-a', '第三�
 assert.deepEqual(JSON.parse(JSON.stringify(assistantHistory.getRecentAssistantReplies(history, 'uid-a', 3000).map(entry => entry.text))), [
   '第二条回复', '第三条回复'
 ], '只保留同一用户最近两条成功回复');
-assert.deepEqual(assistantHistory.getRecentAssistantReplies(history, 'uid-b', 3000), [], '不同 uid 之间必须隔离');
+assert.equal(assistantHistory.getRecentAssistantReplies(history, 'uid-b', 3000).length, 0, '不同 uid 之间必须隔离');
 assert.equal(assistantHistory.rememberAssistantReply(history, '', '无 uid 回复', 3000), false, '无 uid 不记录，避免身份串线');
 assert.equal(assistantHistory.rememberAssistantReply(history, '0', '游客 uid 回复', 3000), false, '零 uid 不记录');
-assert.deepEqual(assistantHistory.getRecentAssistantReplies(history, 'uid-a', 183001), [], '超过三分钟的回复必须过期');
+assert.equal(assistantHistory.getRecentAssistantReplies(history, 'uid-a', 183001).length, 0, '超过三分钟的回复必须过期');
 assert.equal(history.has('uid-a'), false, '读取过期历史后应清理该用户缓存');
 const boundedHistory = new Map();
 for (let i = 0; i <= 500; i++) {
