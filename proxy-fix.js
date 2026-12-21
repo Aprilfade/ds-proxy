@@ -1528,6 +1528,26 @@ async function findSilentRecord(tuid) {
   return selectLatestSilentRecord(records, tuid);
 }
 
+async function findSilentRecordById(recordId) {
+  return findSilentRecordBy(r => String(r.id) === String(recordId));
+}
+
+const MAX_UNBAN_TIMER_DELAY_MS = 2_147_483_647;
+const unbanTimers = new Map();
+const unbanInFlight = new Set();
+const unbanCompleted = new Set();
+const UNBAN_COMPLETED_LIMIT = 500;
+
+function beginUnban(recordId) {
+  const key = String(recordId);
+  if (!key || key === 'undefined' || unbanInFlight.has(key) || unbanCompleted.has(key)) return false;
+  unbanInFlight.add(key);
+  const timer = unbanTimers.get(key);
+  if (timer) clearTimeout(timer);
+  unbanTimers.delete(key);
+  return true;
+}
+
 function finishUnban(recordId, succeeded) {
   const key = String(recordId);
   unbanInFlight.delete(key);
