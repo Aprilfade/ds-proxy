@@ -137,6 +137,8 @@ const autoReplySource = source.slice(autoReplyStart, autoReplyEnd);
 assert.match(autoReplySource, /const forceSearch = needSearch && !!searchEntity/, '只有存在唯一搜索对象时才允许强制联网');
 assert.match(autoReplySource, /const requestTask = needSearch[\\s\\S]*forceSearch \\? searchTask : clarificationTask/, '搜索对象不唯一时应改走澄清提示词');
 assert.ok(autoReplySource.includes('callDeepSeekText(requestTask, AI_PERSONA, forceSearch'), '首轮调用必须使用统一任务及安全搜索开关');
+assert.match(autoReplySource, /callDeepSeekText\\(requestTask, AI_PERSONA, forceSearch, replyPolicy, needSearch && !searchEntity\\)/, '无唯一对象时必须在 API 参数层禁用搜索工具');
+assert.match(autoReplySource, /callDeepSeekText\\(requestTask \\+ '[^']*'[^;]*forceSearch, replyPolicy, needSearch && !searchEntity\\)/, '澄清场景的防复读重试也必须禁用搜索工具');
 assert.match(autoReplySource, /if \\(forceSearch && !callRes\\.searched/, '无唯一对象或非事实问句不得触发兜底联网');
 const fallbackStart = autoReplySource.indexOf('const searched = await callDeepSeekText(');
 const fallbackEnd = autoReplySource.indexOf('AI_PERSONA, true', fallbackStart);
