@@ -105,6 +105,7 @@ assert.match(rules.tierStyle('boss', 0, 3), /舰长/);
 
 assert.deepEqual(rules.extractExplicitSearchEntities('我最近在玩《原神》'), ['原神']);
 assert.deepEqual(rules.extractExplicitSearchEntities('这个游戏叫鸣潮'), ['鸣潮']);
+assert.deepEqual(rules.extractExplicitSearchEntities('这个游戏是哪家公司开发的？'), [], '事实问句中的疑问短语不能误判为作品实体');
 assert.equal(rules.resolveSearchEntity('《绝区零》多少钱？', { lines: [] }), '绝区零');
 assert.equal(rules.resolveSearchEntity('那多少钱呢', { lines: [{ relation: 'sameUser', text: '我最近在玩《原神》' }] }), '原神');
 assert.equal(rules.resolveSearchEntity('那多少钱呢', { lines: [{ relation: 'otherViewer', text: '我最近在玩《原神》' }] }), '');
