@@ -6,6 +6,7 @@ const { sanitizeSensitiveText } = require('./sanitize-log');
 const secrets = ['fake-deepseek-secret-123', 'fake-proxy-secret-456', 'fake-sessdata-789', 'fake-bili-jct-abc', 'fake-panel-token-def'];
 const input = [
   'Authorization: Bearer fake-deepseek-secret-123',
+  'Authorization: Bearer fake-proxy-secret-456',
   'Cookie: SESSDATA=fake-sessdata-789; bili_jct=fake-bili-jct-abc; panel_token=fake-panel-token-def',
   '{"deepseekApiKey":"fake-deepseek-secret-123","password":"plain-password-value","token":"opaque-token-value"}',
   'https://example.test/socket?token=opaque-token-value&csrf_token=fake-bili-jct-abc'
