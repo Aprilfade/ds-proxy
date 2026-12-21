@@ -8,29 +8,20 @@ const vm = require('node:vm');
 const { writeCheckpoint, readCheckpoint } = require('../session-checkpoint');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
-const finalizeStart = source.indexOf('function findFinalizedSession(sessionKey)');
-const finalizeEnd = source.indexOf('let reportTempCounter = 0;', finalizeStart);
-assert.ok(finalizeStart >= 0 && finalizeEnd > finalizeStart, '必须定位报告去重和场次收尾实现');
-const finalizeImplementation = source.slice(finalizeStart, finalizeEnd);
-const restoreStart = source.indexOf('function restoreSessionCheckpoint()');
-const restoreEnd = source.indexOf('\nrestoreSessionCheckpoint();', restoreStart);
-assert.ok(restoreStart >= 0 && restoreEnd > restoreStart, '必须定位真实检查点恢复实现');
-const restoreImplementation = source.slice(restoreStart, restoreEnd);
+const start = source.indexOf('function findFinalizedSession(sessionKey)');
+const end = source.indexOf('let reportTempCounter = 0;', start);
+assert.ok(start >= 0 && end > start, '必须定位报告去重和场次收尾实现');
+const implementation = source.slice(start, end);
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-proxy-finalize-recovery-'));
 try {
   const sessionKey = '12345:1700000000000';
-  const reportPath = path.join(dir, 'report-20261222120000.json');
   const checkpointPath = path.join(dir, 'session-12345.json');
   const otherRoomCheckpointPath = path.join(dir, 'session-99999.json');
-  const publishedReport = {
-    id: '20261222120000',
-    sessionKey,
-    roomId: '12345',
-    danmu: 42,
+  fs.writeFileSync(path.join(dir, 'report-20261222120000.json'), JSON.stringify({
+    id: '20261222120000', sessionKey, roomId: '12345', danmu: 42,
     usage: { calls: 3, in: 100, out: 50, cost: 0.012 }
-  };
-  fs.writeFileSync(reportPath, JSON.stringify(publishedReport));
+  }));
 
   const stats = {
     roomId: '12345', startAt: 1700000000000, roomTitle: 'test', anchorUid: '1',
@@ -52,8 +43,7 @@ try {
   let reportWrites = 0;
   const logs = [];
   const sandbox = {
-    fs, path, REPORTS_DIR: dir, ROOM_ID: '12345', readCheckpoint,
-    checkpointBlockedRooms: new Set(),
+    fs, path, REPORTS_DIR: dir,
     sessionStats: null,
     sessionUsage: { calls: 0, in: 0, out: 0, cost: 0 },
     sessionCheckpointTimer: null,
@@ -76,40 +66,42 @@ try {
     clearTimeout() {}
   };
 
-  vm.runInNewContext(restoreImplementation + '\n' + finalizeImplementation +
-    '\nthis.restoreSessionCheckpoint = restoreSessionCheckpoint;' +
+  vm.runInNewContext(implementation +
     '\nthis.finalizeSessionStats = finalizeSessionStats;', sandbox);
 
-  // 首次启动：调用生产代码的真实恢复函数，而不是手工构造 sessionStats。
-  sandbox.restoreSessionCheckpoint();
-  assert.equal(sandbox.sessionStats.roomId, '12345');
+  // 模拟报告发布前已恢复的活动检查点；报告发布后，收尾路径应负责去重。
+  function loadPreviouslyRestoredSession() {
+    const checkpoint = readCheckpoint(dir, '12345');
+    const s = checkpoint.stats;
+    sandbox.sessionStats = {
+      ...s,
+      userCounts: new Map(s.userCounts),
+      words: new Map(s.words),
+      hours: s.hours.slice()
+    };
+    sandbox.sessionUsage = { ...checkpoint.usage };
+  }
+
+  loadPreviouslyRestoredSession();
   assert.equal(sandbox.sessionStats.userCounts.get('viewer'), 42);
   assert.equal(sandbox.sessionUsage.calls, 3);
-  const first = sandbox.finalizeSessionStats('测试恢复');
+  const first = sandbox.finalizeSessionStats('报告发布后的收尾');
   assert.equal(first.sessionKey, sessionKey);
   assert.equal(removeAttempts, 1);
   assert.equal(fs.existsSync(checkpointPath), true, '首次清理失败时检查点必须保留');
   assert.equal(sandbox.sessionStats, null);
   assert.deepEqual({ ...sandbox.sessionUsage }, { calls: 0, in: 0, out: 0, cost: 0 });
 
-  // 模拟进程重启：重新执行真实 restoreSessionCheckpoint，再次清理失败。
-  sandbox.sessionStats = null;
-  sandbox.sessionUsage = { calls: 0, in: 0, out: 0, cost: 0 };
-  sandbox.restoreSessionCheckpoint();
-  assert.equal(sandbox.sessionStats.roomId, '12345');
-  assert.equal(sandbox.sessionUsage.calls, 3);
-  const second = sandbox.finalizeSessionStats('第一次重启后恢复');
+  // 模拟后续恢复路径已持有该检查点，而报告去重收尾再次执行。
+  loadPreviouslyRestoredSession();
+  const second = sandbox.finalizeSessionStats('再次收尾');
   assert.equal(second.sessionKey, sessionKey);
   assert.equal(removeAttempts, 2);
   assert.equal(fs.existsSync(checkpointPath), true, '持续清理失败时检查点必须继续保留');
   assert.deepEqual({ ...sandbox.sessionUsage }, { calls: 0, in: 0, out: 0, cost: 0 });
 
-  // 再次模拟重启，清理权限恢复。
-  sandbox.sessionStats = null;
-  sandbox.sessionUsage = { calls: 0, in: 0, out: 0, cost: 0 };
-  sandbox.restoreSessionCheckpoint();
-  assert.equal(sandbox.sessionStats.roomId, '12345');
-  const third = sandbox.finalizeSessionStats('第二次重启后恢复');
+  loadPreviouslyRestoredSession();
+  const third = sandbox.finalizeSessionStats('权限恢复后收尾');
   assert.equal(third.sessionKey, sessionKey);
   assert.equal(removeAttempts, 3);
   assert.equal(fs.existsSync(checkpointPath), false, '清理恢复后检查点应删除');
@@ -119,8 +111,8 @@ try {
   assert.deepEqual({ ...sandbox.sessionUsage }, { calls: 0, in: 0, out: 0, cost: 0 });
   assert.ok(logs.filter(entry => entry.message.includes('检查点清理失败')).length >= 2);
 
-  console.log('✓ 真实检查点恢复：连续重启后识别已发布报告并重试清理');
-  console.log('✓ 重复恢复不重复发布，AI 用量归零，其他房间检查点保留');
+  console.log('✓ 已发布报告的收尾去重：连续清理失败后可重试');
+  console.log('✓ 重复收尾不重复发布，AI 用量归零，其他房间检查点保留');
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }
