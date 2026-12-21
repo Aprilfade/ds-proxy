@@ -32,7 +32,7 @@ assert.notEqual(intentEnd, -1, '找不到回复意图规则结束位置');
 
 const code = source.slice(tierStart, tierEnd) + '\n' +
   source.slice(intentStart, intentEnd) +
-  '\n;({ fanTier, classifyDanmuRoute, shouldSearchReply, isContextDependentFollowUp, buildReplyContinuityHint, tierStyle, buildReplyPolicyPrompt, quotePromptData, serializeReplyContextEntry })';
+  '\n;({ fanTier, classifyDanmuRoute, shouldSearchReply, isContextDependentFollowUp, buildReplyContinuityHint, extractExplicitSearchEntities, resolveSearchEntity, tierStyle, buildReplyPolicyPrompt, quotePromptData, serializeReplyContextEntry })';
 const rules = new vm.Script(code, { filename: 'proxy-fix.js:reply-routing' })
   .runInNewContext({ STARTUP_CFG: { bossUids: ['boss-sample'] } });
 
@@ -102,6 +102,18 @@ assert.match(testAiRoute, /buildReplyPolicyPrompt/, '测试接口必须复用统
 assert.match(testAiRoute, /\.join\('\\n'\)/, '测试接口提示词必须使用真实换行分隔');
 
 assert.match(rules.tierStyle('boss', 0, 3), /舰长/);
+
+assert.deepEqual(JSON.parse(JSON.stringify(rules.extractExplicitSearchEntities('我最近在玩《原神》'))), ['原神']);
+assert.deepEqual(JSON.parse(JSON.stringify(rules.extractExplicitSearchEntities('这个游戏叫鸣潮'))), ['鸣潮']);
+assert.deepEqual(JSON.parse(JSON.stringify(rules.extractExplicitSearchEntities('这个游戏是《原神》'))), ['原神'], '带书名号的自然表达不能重复提取实体');
+assert.equal(rules.resolveSearchEntity('《原神》和《鸣潮》哪个贵？', { lines: [] }), '', '当前问题包含多个作品名时应保持歧义');
+assert.deepEqual(JSON.parse(JSON.stringify(rules.extractExplicitSearchEntities('这个游戏是哪家公司开发的？'))), [], '事实问句中的疑问短语不能误判为作品实体');
+assert.equal(rules.resolveSearchEntity('《绝区零》多少钱？', { lines: [] }), '绝区零');
+assert.equal(rules.resolveSearchEntity('那多少钱呢', { lines: [{ relation: 'sameUser', text: '我最近在玩《原神》' }] }), '原神');
+assert.equal(rules.resolveSearchEntity('那多少钱呢', { lines: [{ relation: 'otherViewer', text: '我最近在玩《原神》' }] }), '');
+assert.equal(rules.resolveSearchEntity('那多少钱呢', { lines: [{ relation: 'sameUser', text: '我最近在玩《原神》' }, { relation: 'sameUser', text: '另外还在看《鸣潮》' }] }), '');
+assert.equal(rules.resolveSearchEntity('那多少钱呢', { lines: [{ relation: 'sameUser', text: '今天好开心' }, { relation: 'otherViewer', text: '《原神》真好玩' }] }), '');
+assert.equal(rules.resolveSearchEntity('你觉得哪个好玩？', { lines: [{ relation: 'sameUser', text: '我最近在玩《原神》' }] }), '');
 
 assert.equal(rules.isContextDependentFollowUp('那多少钱呢'), true);
 assert.equal(rules.isContextDependentFollowUp('它呢？'), true);
