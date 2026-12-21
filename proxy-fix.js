@@ -5522,19 +5522,33 @@ a-hidden="true">已关闭</span>
     fetch('/api/settings', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ enableBanAnnounce: banAnnounceEl.checked }) });
   });
 
-  document.getElementById('tbBtn').addEventListener('click', async () => {
+  const testBanButton = document.getElementById('tbBtn');
+  testBanButton.addEventListener('click', async () => {
     const uid = document.getElementById('tbUid').value.trim();
     const min = Number(document.getElementById('tbMin').value) || 1;
+    const hint = document.getElementById('banHint');
     if (!uid) return alert('先填要测试禁言的 uid');
-    const r = await fetch('/api/test-ban', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ uid, uname: '测试号' + uid, minutes: min })
-    });
-    const d = await r.json();
-    document.getElementById('banHint').textContent = d.ok ? ('已禁言 ' + uid + '，' + d.minutes + ' 分钟后自动解禁') : ('禁言失败：' + (d.error || ''));
-    refreshBans();
-  refreshViolations();
-  refreshHealth();
+    testBanButton.disabled = true;
+    hint.textContent = '正在提交测试禁言…';
+    try {
+      const response = await fetch('/api/test-ban', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ uid, uname: '测试号' + uid, minutes: min })
+      });
+      let data = {};
+      try { data = await response.json(); } catch (e) {}
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || ('HTTP ' + response.status));
+      }
+      hint.textContent = '已禁言 ' + uid + '，' + data.minutes + ' 分钟后自动解禁';
+      refreshBans();
+      refreshViolations();
+      refreshHealth();
+    } catch (error) {
+      hint.textContent = '测试禁言失败：' + (error.message || '网络错误');
+    } finally {
+      testBanButton.disabled = false;
+    }
   });
 
   // ====== 违规词库 ======
