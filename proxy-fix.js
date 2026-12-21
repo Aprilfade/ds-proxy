@@ -3096,6 +3096,16 @@ function isCurrentWsAttempt(attemptSeq, currentAttemptSeq, generation, currentGe
     && generation === currentGeneration;
 }
 
+async function awaitCurrentWsAttempt(promise, isCurrentAttempt) {
+  try {
+    const value = await promise;
+    return isCurrentAttempt() ? value : null;
+  } catch (error) {
+    if (!isCurrentAttempt()) return null;
+    throw error;
+  }
+}
+
 function isCurrentWsSocket(socketId, currentSocketId, generation, currentGeneration, isShuttingDown) {
   return !isShuttingDown
     && socketId === currentSocketId
@@ -3680,12 +3690,13 @@ async function connectDanmuWs() {
   );
   clearTimeout(reconnectTimer); reconnectTimer = null;
 
-  const realRoomId = wsState.realRoomId || await resolveRoom();
-  if (!isCurrentAttempt()) return;
+  const realRoomId = wsState.realRoomId || await awaitCurrentWsAttempt(resolveRoom(), isCurrentAttempt);
+  if (!isCurrentAttempt() || !realRoomId) return;
   // 有登录 cookie 就用房管身份连：B 站才会给「隐私保护用户」的真 uid/昵称（否则 uid=0，禁言必失败）
   const useLogin = LISTEN_AS === 'admin' && !!selfUid && wsLoginMode === 'login';
-  const { token, hosts } = await fetchDanmuInfo(realRoomId, useLogin);
-  if (!isCurrentAttempt()) return;
+  const danmuInfo = await awaitCurrentWsAttempt(fetchDanmuInfo(realRoomId, useLogin), isCurrentAttempt);
+  if (!isCurrentAttempt() || !danmuInfo) return;
+  const { token, hosts } = danmuInfo;
   if (!hosts.length) throw new Error('没有可用的弹幕服务器');
 
   const host = hosts[Math.floor(Math.random() * Math.min(hosts.length, 3))];
