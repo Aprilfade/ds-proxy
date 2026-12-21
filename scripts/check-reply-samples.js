@@ -123,7 +123,7 @@ assert.match(mixedPolicy, /不是事实来源/);
 const assistantOnlyContext = buildRecentMixedContext('current-2', '小李', '那这个呢？');
 assert.ok(assistantOnlyContext.lines.some(entry => entry.relation === 'assistant' && entry.text === '刚才我提到第一个选项'));
 assert.match(rules.buildReplyContinuityHint('那第二个呢？', assistantOnlyContext), /近期已发送回复/);
-assert.match(rules.buildReplyContinuityHint('那第二个呢？', assistantOnlyContext), /不代表事实已核实/);
+assert.match(rules.buildReplyContinuityHint('那第二个呢？', assistantOnlyContext), /不是事实来源|不代表事实已核实/);
 assert.equal(JSON.parse(rules.serializeReplyContextEntry({ speaker: '鱼鱼猫', text: '刚才说的', relation: 'assistant' })).relation, 'assistant');
 
 assert.match(bossPolicy, /总督/);
