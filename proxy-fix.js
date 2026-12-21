@@ -804,7 +804,7 @@ function sessionTick(e) {
     s.danmu++;
     s.userCounts.set(e.uname, (s.userCounts.get(e.uname) || 0) + 1);
     s.hours[new Date(t).getHours()]++;
-    const cn = String(e.text || '').replace(/\[[^\]]*\]/g, ' ').match(/[\\u4e00-\\u9fa5]{2,}/g) || [];
+    const cn = String(e.text || '').replace(/\[[^\]]*\]/g, ' ').match(/[\u4e00-\u9fa5]{2,}/g) || [];
     for (const seg of cn) {
       for (let i = 0; i + 2 <= seg.length; i++) {
         const w = seg.slice(i, i + 2);
