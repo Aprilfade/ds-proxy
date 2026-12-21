@@ -193,7 +193,19 @@ async function assertSseHeartbeat(route) {
     if (output) console.error('测试服务日志：\n' + output.slice(-8000));
     process.exitCode = 1;
   } finally {
-    child.kill('SIGTERM');
-    await Promise.race([new Promise(resolve => child.once('exit', resolve)), delay(3000)]);
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    if (child.exitCode === null && child.signalCode === null) {
+      await Promise.race([new Promise(resolve => child.once('exit', resolve)), delay(7000)]);
+    }
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGKILL');
+      throw new Error('SIGTERM 后服务未在 7 秒内完成优雅退出');
+    }
+    assert.equal(child.signalCode, null, '服务不应被信号直接杀死');
+    assert.equal(child.exitCode, 0, '服务收到 SIGTERM 后应以 exitCode=0 退出');
+    let portReleased = false;
+    try { await fetch(baseUrl + '/api/settings'); } catch { portReleased = true; }
+    assert.equal(portReleased, true, '优雅退出后 HTTP 端口仍可访问');
+    console.log('✓ 优雅退出：SIGTERM 幂等收尾、正常退出码与 HTTP 端口释放通过');
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
