@@ -3344,6 +3344,11 @@ function onDanmu(json) {
 }
 
 const dropTimes = [];   // 最近断线时间戳，用来判断是网络不稳还是偶发
+let lastHandledSocketDropSeq = 0; // 同一 socket 的 error/close 事件只计一次
+
+function isDuplicateSocketDropEvent(socketSeq, lastHandledSeq) {
+  return Number.isSafeInteger(socketSeq) && socketSeq > 0 && socketSeq === lastHandledSeq;
+}
 
 function noteDrop() {
   const now = Date.now();
@@ -3352,8 +3357,14 @@ function noteDrop() {
   return dropTimes.length;
 }
 
-function scheduleReconnect(reason) {
+function scheduleReconnect(reason, sourceSocketSeq = null) {
   if (shutdownRequested) return;
+  // WebSocket 的 error 后通常还会触发 close；同一 socket 只能计一次掉线，
+  // 否则会重复增加 reconnects/loginFailures，甚至提前降级房管身份。
+  if (sourceSocketSeq !== null) {
+    if (isDuplicateSocketDropEvent(sourceSocketSeq, lastHandledSocketDropSeq)) return;
+    lastHandledSocketDropSeq = sourceSocketSeq;
+  }
   wsState.connected = false;
   wsState.reconnects++;
   wsState.lastError = reason || '';
@@ -3455,12 +3466,12 @@ async function connectDanmuWs() {
     const err = ev && ev.error;
     const detail = (err && (err.stack || err.message || String(err))) || (ev && ev.message) || (ev && ev.type) || 'unknown';
     if (process.env.DEBUG_WS === '1') console.error('[WSDEBUG]', safeLogText(url), safeLogText(detail));
-    if (mySeq === socketSeq) scheduleReconnect(`ws error: ${detail}`);
+    if (mySeq === socketSeq) scheduleReconnect(`ws error: ${detail}`, mySeq);
   };
   socket.addEventListener && socket.addEventListener('close', ev2 => {
     if (process.env.DEBUG_WS === '1') console.error('[WSDEBUG close]', safeLogText(url), ev2.code, safeLogText(ev2.reason), ev2.wasClean);
   });
-  socket.onclose = ev => { if (mySeq === socketSeq) { pushLog('error', `[弹幕] 连接关闭 code=${ev.code} reason=${ev.reason || '-'} clean=${ev.wasClean}`); scheduleReconnect(`closed ${ev.code || ''}`); } };
+  socket.onclose = ev => { if (mySeq === socketSeq) { pushLog('error', `[弹幕] 连接关闭 code=${ev.code} reason=${ev.reason || '-'} clean=${ev.wasClean}`); scheduleReconnect(`closed ${ev.code || ''}`, mySeq); } };
 }
 
 async function startDanmuWatch() {
