@@ -28,6 +28,7 @@ const { sanitizeSensitiveText } = require('./scripts/sanitize-log');
 const { resolveMineDir } = require('./scripts/mine-dir');
 const { fetchBufferWithTimeout } = require('./scripts/fetch-buffer-timeout');
 const { writeCheckpoint, readCheckpoint, removeCheckpoint, recordViolationStats, recordSessionUsage, createEmptySessionUsage } = require('./session-checkpoint');
+const { createReportRetryController } = require('./report-retry');
 
 // 集成测试模式：只在独立测试进程启用，禁止读取/写入运行时文件或访问外部服务。
 const UI_INTEGRATION_TEST = process.env.UI_INTEGRATION_TEST === '1';
@@ -740,6 +741,7 @@ function pushFeed(entry) {
 const REPORTS_DIR = path.join(__dirname, 'reports');
 let sessionStats = null;
 let sessionCheckpointTimer = null;
+const reportRetryController = createReportRetryController();
 const checkpointBlockedRooms = new Set();
 function sessionCheckpointSnapshot(stats) {
   return { version: 1, roomId: String(stats.roomId), savedAt: Date.now(), usage: { calls: sessionUsage.calls, in: sessionUsage.in, out: sessionUsage.out, cost: sessionUsage.cost || 0 }, stats: {
@@ -760,6 +762,21 @@ function scheduleSessionCheckpoint() {
   }, 2000);
   if (sessionCheckpointTimer.unref) sessionCheckpointTimer.unref();
 }
+function scheduleFailedReportRetry(target, reason) {
+  reportRetryController.schedule(target, (retryTarget) => {
+    if (sessionStats !== retryTarget) {
+      reportRetryController.cancel();
+      return;
+    }
+    try {
+      finalizeSessionStats(reason || '自动重试');
+    } catch (error) {
+      pushLog('error', `[复盘] 自动重试仍未成功，将按退避间隔继续尝试：${error.message}`);
+      scheduleFailedReportRetry(retryTarget, reason);
+    }
+  });
+}
+
 function restoreSessionCheckpoint() {
   const roomId = String(ROOM_ID);
   try {
@@ -835,13 +852,16 @@ function finalizeSessionStats(reason) {
   const s = sessionStats;
   if (!s) return null;
   if (s.danmu === 0 && s.sc === 0 && s.gift === 0 && s.guard === 0) {
+    reportRetryController.cancel();
     sessionStats = newSessionStats();
+    sessionUsage = createEmptySessionUsage();
     return null;
   }
   const end = Date.now();
   const sessionKey = String(s.roomId) + ':' + String(s.startAt);
   const existingReport = findFinalizedSession(sessionKey);
   if (existingReport) {
+    reportRetryController.cancel();
     try { removeCheckpoint(REPORTS_DIR, s.roomId); } catch (error) {
       pushLog('error', `[复盘] 已存在报告，但检查点清理失败：${error.message}`);
     }
@@ -883,8 +903,10 @@ function finalizeSessionStats(reason) {
   };
 
   if (!saveReport(report)) {
-    throw new Error('报告计算完成，但写入磁盘失败；请检查 reports 目录权限和磁盘空间');
+    scheduleFailedReportRetry(s, reason);
+    throw new Error('报告计算完成，但写入磁盘失败；已保留场次数据并安排自动重试，请检查 reports 目录权限和磁盘空间');
   }
+  reportRetryController.cancel();
   try { removeCheckpoint(REPORTS_DIR, s.roomId); } catch (error) {
     pushLog('error', `[复盘] 报告已发布，但检查点清理失败（下次启动会按 sessionKey 去重）：${error.message}`);
   }
