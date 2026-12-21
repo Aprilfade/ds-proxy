@@ -1618,6 +1618,7 @@ async function unbanByRecord(item, reason = 'auto') {
     finishUnban(item.recordId, succeeded);
     persistUnbanOutcome(item, succeeded);
   }
+  return succeeded;
 }
 
 function armUnban(item) {
@@ -4658,7 +4659,10 @@ app.post('/api/unban', async (req, res) => {
 
     if (!id) return res.status(404).json({ ok: false, error: '找不到这个人的禁言记录（可能已经解禁了）' });
 
-    await unbanByRecord({ recordId: String(id), tuid: String(uid), uname: uname || '这位水友' }, 'manual');
+    const succeeded = await unbanByRecord({ recordId: String(id), tuid: String(uid), uname: uname || '这位水友' }, 'manual');
+    if (!succeeded) {
+      return res.status(502).json({ ok: false, error: '解禁未能确认成功，请检查场控日志和待处理队列' });
+    }
     res.json({ ok: true, recordId: id, uname: uname || '' });
   } catch (e) {
     res.status(500).json({ ok: false, error: e.message });

@@ -280,3 +280,89 @@ assert.equal(
   '提供了不存在的 recordId 时不得静默回退到同 uid 的其他记录'
 );
 console.log('✓ 手动解禁：recordId 精确匹配优先、仅 uid 回退及错误 ID 不串记录通过');
+
+(async () => {
+const unbanFunctionStart = source.indexOf('async function unbanByRecord');
+const unbanFunctionEnd = source.indexOf('function armUnban', unbanFunctionStart);
+assert.ok(unbanFunctionStart >= 0 && unbanFunctionEnd > unbanFunctionStart,
+  '找不到完整的 unbanByRecord 实现');
+const unbanFunctionSource = source.slice(unbanFunctionStart, unbanFunctionEnd);
+async function runUnbanOutcomeScenario({ begin = true, responseCode = 0, throwFetch = false } = {}) {
+  const finished = [];
+  const persisted = [];
+  const requests = [];
+  const sandbox = {
+    beginUnban: () => begin,
+    finishUnban: (recordId, succeeded) => finished.push({ recordId, succeeded }),
+    persistUnbanOutcome: (item, succeeded) => persisted.push({ recordId: item.recordId, succeeded }),
+    fetchBufferWithTimeout: async (url, options) => {
+      requests.push({ url, options });
+      if (throwFetch) throw new Error('simulated request timeout');
+      return { buffer: { code: responseCode, message: 'simulated response' } };
+    },
+    parseBiliJson: buffer => buffer,
+    pushLog: () => {},
+    enableUnbanNotice: false,
+    ROOM_ID: 'test-room',
+    ADMIN_BILI_JCT: 'test-csrf',
+    ADMIN_SESSDATA: 'test-session',
+    BILI_UA: 'test-agent',
+    BILI_REQUEST_TIMEOUT_MS: 1000,
+    URLSearchParams
+  };
+  const unbanByRecord = new vm.Script(unbanFunctionSource + '\n;({ unbanByRecord })')
+    .runInNewContext(sandbox).unbanByRecord;
+  const result = await unbanByRecord({
+    recordId: 'record-manual-1',
+    tuid: 'uid-1',
+    uname: '本地测试用户'
+  }, 'manual');
+  return { result, finished, persisted, requests };
+}
+const successfulManualUnban = await runUnbanOutcomeScenario({ responseCode: 0 });
+assert.equal(successfulManualUnban.result, true,
+  'B站明确返回 code=0 时 unbanByRecord 必须返回 true');
+assert.deepEqual(successfulManualUnban.finished, [
+  { recordId: 'record-manual-1', succeeded: true }
+]);
+assert.deepEqual(successfulManualUnban.persisted, [
+  { recordId: 'record-manual-1', succeeded: true }
+]);
+assert.equal(successfulManualUnban.requests.length, 1);
+const failedManualUnban = await runUnbanOutcomeScenario({ responseCode: -1 });
+assert.equal(failedManualUnban.result, false,
+  'B站明确返回失败码时 unbanByRecord 必须返回 false');
+assert.deepEqual(failedManualUnban.finished, [
+  { recordId: 'record-manual-1', succeeded: false }
+]);
+assert.deepEqual(failedManualUnban.persisted, [
+  { recordId: 'record-manual-1', succeeded: false }
+]);
+const timedOutManualUnban = await runUnbanOutcomeScenario({ throwFetch: true });
+assert.equal(timedOutManualUnban.result, false,
+  '请求超时/异常时 unbanByRecord 必须返回 false');
+assert.deepEqual(timedOutManualUnban.persisted, [
+  { recordId: 'record-manual-1', succeeded: false }
+]);
+const duplicateManualUnban = await runUnbanOutcomeScenario({ begin: false });
+assert.equal(duplicateManualUnban.result, false,
+  '已在执行或已完成的重复请求不得被报告为本次解禁成功');
+assert.equal(duplicateManualUnban.requests.length, 0,
+  '重复请求不得再次调用 B站解禁接口');
+assert.equal(duplicateManualUnban.persisted.length, 0,
+  '未取得执行权时不得重复写入解禁结果');
+
+const manualRouteStart = source.indexOf("app.post('/api/unban'");
+const manualRouteEnd = source.indexOf("// 测试禁言：", manualRouteStart);
+assert.ok(manualRouteStart >= 0 && manualRouteEnd > manualRouteStart,
+  '找不到手动解禁 API 路由');
+const manualRouteSource = source.slice(manualRouteStart, manualRouteEnd);
+assert.match(manualRouteSource,
+  /const succeeded = await unbanByRecord\([\s\S]*?if \(!succeeded\) \{\s*return res\.status\(502\)\.json\(\{ ok: false/,
+  '手动解禁 API 必须把失败/未确认结果作为非 2xx 返回');
+assert.match(manualRouteSource,
+  /if \(!succeeded\)[\s\S]*?res\.json\(\{ ok: true, recordId: id/,
+  '手动解禁 API 只有确认成功后才能返回 ok=true');
+console.log('✓ 手动解禁结果：成功返回 true，失败/超时/重复请求返回 false，API 不再误报成功');
+
+})().catch(error => { console.error(error); process.exitCode = 1; });
