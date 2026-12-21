@@ -3758,7 +3758,7 @@ async function connectDanmuWs() {
         clearTimeout(heartbeatTimeoutTimer);
         heartbeatTimeoutTimer = null;
       });
-    } catch (e) { pushLog('error', `[弹幕] 拆包异常: ${e.message}`); }
+    } catch (e) { if (isCurrentSocket()) pushLog('error', `[弹幕] 拆包异常: ${e.message}`); }
   };
 
   socket.onerror = ev => {
