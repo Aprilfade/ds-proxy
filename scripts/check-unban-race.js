@@ -76,7 +76,7 @@ const os = require('node:os');
 const atomicDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-proxy-unban-atomic-'));
 const atomicTarget = path.join(atomicDir, 'bans.json');
 const atomicCode = source.slice(atomicStart, atomicEnd);
-const atomicWrite = new vm.Script(atomicCode + '\\n;({ writeFileAtomically })')
+const atomicWrite = new vm.Script(atomicCode + '\n;({ writeFileAtomically })')
   .runInNewContext({ fs, path, crypto: require('node:crypto'), process });
 try {
   fs.writeFileSync(atomicTarget, 'old-state', 'utf8');
@@ -89,7 +89,7 @@ try {
     renameSync: () => { throw new Error('simulated rename failure'); },
     unlinkSync: fs.unlinkSync.bind(fs)
   };
-  const renameFailureWrite = new vm.Script(atomicCode + '\\n;({ writeFileAtomically })')
+  const renameFailureWrite = new vm.Script(atomicCode + '\n;({ writeFileAtomically })')
     .runInNewContext({ fs: renameFailureFs, path, crypto: require('node:crypto'), process });
   assert.throws(() => renameFailureWrite.writeFileAtomically(atomicTarget, 'must-not-replace'),
     /simulated rename failure/, '替换失败应向调用方报告错误');
@@ -101,7 +101,7 @@ try {
     renameSync: fs.renameSync.bind(fs),
     unlinkSync: fs.unlinkSync.bind(fs)
   };
-  const writeFailure = new vm.Script(atomicCode + '\\n;({ writeFileAtomically })')
+  const writeFailure = new vm.Script(atomicCode + '\n;({ writeFileAtomically })')
     .runInNewContext({ fs: writeFailureFs, path, crypto: require('node:crypto'), process });
   assert.throws(() => writeFailure.writeFileAtomically(atomicTarget, 'must-not-write'),
     /simulated write failure/, '临时文件写入失败应向调用方报告错误');
@@ -110,7 +110,7 @@ try {
 
   const saveStart = source.indexOf('function savePendingUnbans');
   const saveEnd = source.indexOf('async function fetchSilentPage', saveStart);
-  assert.match(source.slice(saveStart, saveEnd), /writeFileAtomically\\(BAN_STATE_FILE/,
+  assert.match(source.slice(saveStart, saveEnd), /writeFileAtomically\(BAN_STATE_FILE/,
     '待解禁状态保存必须使用原子写入');
 } finally {
   fs.rmSync(atomicDir, { recursive: true, force: true });
