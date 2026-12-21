@@ -853,8 +853,8 @@ function newSessionStats() {
 // 首次有弹幕时再初始化（此时 wsState 已就绪）
 
 function sessionTick(e) {
-  const s = getSessionStatsForEvent();
-  if (!s) return;
+  if (wsState.liveStatus === 0) return;
+  const s = sessionStats || (sessionStats = newSessionStats());
   const t = e.t || Date.now();
   if (e.type === 'sc') { s.sc++; s.scSum += Number(e.price) || 0; }
   else if (e.type === 'gift') { s.gift++; s.giftSum += Number(e.price) || 0; }
