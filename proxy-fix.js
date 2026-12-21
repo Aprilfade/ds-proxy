@@ -3723,6 +3723,7 @@ async function switchRoom(newRoomId) {
   sessionStats = null;
   if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
   sessionCheckpointTimer = null;
+  restoreSessionCheckpoint();
   saveConfig({ roomId: id });
 
   // 断开旧连接
