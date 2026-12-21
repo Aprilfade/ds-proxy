@@ -51,6 +51,7 @@ node proxy-fix.js
 | `HTTPS_PORT` | HTTPS 端口，默认 9443 |
 | `DEEPSEEK_API_KEY` | 不设则读 `secrets.json` 的 `deepseekApiKey` |
 | `PROXY_API_KEY` | OpenAI 兼容接口（`/v1/chat/completions`、`/chat/completions`）必需的独立 Bearer 密钥；未配置时接口返回 503 |
+| 面板 CSRF 防护 | 已登录面板的状态变更 API 校验 Fetch Metadata 与 Origin/Referer；不带浏览器来源头的本地/程序化客户端保持兼容 |
 | `BILI_SESSDATA` / `BILI_JCT` | 不设则读 `secrets.json` 的 `sessdata` / `biliJct` |
 | `PROXY_DRY_RUN=1` | 演练模式（不发弹幕/不禁言） |
 | `CERT_PASS` | cert.pfx 口令，默认 `yuyumao` |
