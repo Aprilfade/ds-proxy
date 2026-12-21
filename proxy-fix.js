@@ -775,6 +775,8 @@ function restoreSessionCheckpoint() {
   }
 }
 
+restoreSessionCheckpoint();
+
 function newSessionStats() {
   return {
     startAt: Date.now(),
@@ -792,7 +794,6 @@ function newSessionStats() {
   };
 }
 // 首次有弹幕时再初始化（此时 wsState 已就绪）
-restoreSessionCheckpoint();
 
 function sessionTick(e) {
   const s = sessionStats || (sessionStats = newSessionStats());
