@@ -3719,6 +3719,9 @@ app.post('/api/reports/generate', (req, res) => {
     }
     const report = buildReportFromEntries(entries, { reason: '存档 ' + date, idPrefix });
     if (!report) return res.status(400).json({ ok: false, error: '没有可用于生成报告的有效数据' });
+    if (!saveReport(report)) {
+      return res.status(500).json({ ok: false, error: '报告已计算，但保存到磁盘失败；请检查 reports 目录权限和磁盘空间' });
+    }
     return res.json({ ok: true, report, skippedInvalidLines: invalidLines });
   } catch (e) {
     pushLog('error', '[复盘] 从存档生成报告失败：' + e.message);
