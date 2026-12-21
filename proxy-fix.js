@@ -2048,7 +2048,7 @@ function buildReplyPolicyPrompt(tier, medalLevel, guardLevel, sameUserContext) {
     '6. 玩笑强度跟随对方语气：对方在认真提问、难过、生气或表达不适时，认真回应，不阴阳、不抬杠；只有对方明显开玩笑时才轻轻接梗。',
     '7. 避免空话、机械感谢、强行捧主播、连续套用同一口头禅；不重复近期已发过的表达，不虚构熟人关系、共同经历或记忆。',
     '8. 只输出一条可直接发送的中文弹幕，最多40字（含标点）；优先8—25字，信息足够时不要凑字。不加前缀、引号、解释或备选方案。'
-  ].join('\\n');
+  ].join('\n');
 }
 
 async function autoReply(uid, uname, text, medalLevel = 0, medalName = '', isKeyword = false, guardLevel = 0, viaAt = false, intent = '') {
