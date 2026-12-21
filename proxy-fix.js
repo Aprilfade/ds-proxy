@@ -27,7 +27,7 @@ const { truncateLogIfNeeded } = require('./scripts/log-rotation');
 const { sanitizeSensitiveText } = require('./scripts/sanitize-log');
 const { resolveMineDir } = require('./scripts/mine-dir');
 const { fetchBufferWithTimeout } = require('./scripts/fetch-buffer-timeout');
-const { writeCheckpoint, readCheckpoint, removeCheckpoint, recordViolationStats } = require('./session-checkpoint');
+const { writeCheckpoint, readCheckpoint, removeCheckpoint, recordViolationStats, recordSessionUsage } = require('./session-checkpoint');
 
 // 集成测试模式：只在独立测试进程启用，禁止读取/写入运行时文件或访问外部服务。
 const UI_INTEGRATION_TEST = process.env.UI_INTEGRATION_TEST === '1';
@@ -572,8 +572,7 @@ function recordUsage(kind, usage) {
   const cost = costOfTokens(inT, outT);
   const b = aiUsage[kind] || (aiUsage[kind] = { calls: 0, in: 0, out: 0, cost: 0 });
   b.calls++; b.in += inT; b.out += outT; b.cost = (b.cost || 0) + cost;
-  sessionUsage.calls++; sessionUsage.in += inT; sessionUsage.out += outT;
-  sessionUsage.cost = (sessionUsage.cost || 0) + cost;
+  recordSessionUsage(sessionUsage, inT, outT, cost, scheduleSessionCheckpoint);
   totalSpent += cost;
   const day = usageDateKey();
   const d = usageDaily[day] || (usageDaily[day] = { calls: 0, in: 0, out: 0, cost: 0 });
