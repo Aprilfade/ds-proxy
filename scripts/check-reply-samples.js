@@ -10,6 +10,15 @@ const root = path.resolve(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'proxy-fix.js'), 'utf8');
 const samples = JSON.parse(fs.readFileSync(path.join(__dirname, 'reply-samples.json'), 'utf8'));
 
+const repeatStart = source.indexOf('// ===== 防复读：');
+const repeatEnd = source.indexOf('// ===== Token 用量统计', repeatStart);
+assert.ok(repeatStart >= 0 && repeatEnd > repeatStart, '找不到防复读规则');
+const repeatRules = new vm.Script(
+  source.slice(repeatStart, repeatEnd) + String.fromCharCode(10) + ';({ rememberReply, isRepeatReply, replyBigramSimilarity, normalizeReplyForRepeat })',
+  { filename: 'proxy-fix.js:reply-repeat-guard' }
+).runInNewContext();
+
+
 const tierStart = source.indexOf('let bossUids =');
 const tierEnd = source.indexOf('async function autoReply', tierStart);
 const intentStart = source.indexOf('const MUTE_ASK =');
@@ -105,6 +114,18 @@ for (const sample of samples.cases) {
 
   if (sample.senderIsBoss) assert.equal(tier, 'boss', sample.name + '：老板标记与档位不一致');
 }
+
+// 防复读：精确归一化、近似重复、短回复保护与无关内容边界。
+repeatRules.rememberReply('这个问题确实挺有意思的，我来帮你看看。');
+assert.equal(repeatRules.isRepeatReply('这个问题确实挺有意思的，我来帮你看看！'), true, '标点差异不应绕过复读检测');
+assert.equal(repeatRules.isRepeatReply('这个问题确实挺有意思的，我来帮你查查。'), true, '高度相似的长回复应被识别');
+assert.equal(repeatRules.isRepeatReply('主播今晚的游戏操作非常精彩，继续加油！'), false, '无关回复不能误判为重复');
+repeatRules.rememberReply('好呀');
+assert.equal(repeatRules.isRepeatReply('好呀！'), true, '短回复仍应精确去重');
+assert.equal(repeatRules.isRepeatReply('好耶'), false, '短回复不得使用模糊相似度拦截');
+assert.equal(repeatRules.normalizeReplyForRepeat(' Hello，WORLD！ '), 'helloworld');
+assert.ok(repeatRules.replyBigramSimilarity('这个问题确实挺有意思的我来帮你看看', '这个问题确实挺有意思的我来帮你查查') >= 0.86);
+assert.equal(repeatRules.isRepeatReply(''), false, '空回复不应被判为重复');
 
 console.log('✓ ' + samples.cases.length + ' 条 AI 回复路由样例通过（未调用模型、未发送弹幕）。');
 console.log('✓ AI 提示词：普通/老粉/老板分层、上下文来源、反提示词注入与长度规则通过。');
