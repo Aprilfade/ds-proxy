@@ -368,7 +368,7 @@ console.log('✓ 手动解禁结果：成功返回 true，失败/超时/重复�
 
 
 const inspectStart = source.indexOf('async function inspectSilentRecordById');
-const inspectEnd = source.indexOf('async function findSilentRecordById', inspectStart);
+const inspectEnd = source.indexOf('const MAX_UNBAN_TIMER_DELAY_MS', inspectStart);
 assert.ok(inspectStart >= 0 && inspectEnd > inspectStart,
   '找不到完整禁言列表核验函数');
 const inspectSource = source.slice(inspectStart, inspectEnd);
