@@ -419,6 +419,34 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
     }
   }
 
+  // 存档空状态：无服务器存档时给出开启步骤，并保留本地 XML 导入入口。
+  {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await page.route('**/api/archive/list', route => route.fulfill({ json: { enabled: false, keepDays: 7, list: [] } }));
+    await page.route('**/api/words', route => route.fulfill({ json: { words: [] } }));
+    try {
+      await page.goto(baseUrl + '/archive', { waitUntil: 'domcontentloaded' });
+      await page.locator('#archiveEmpty').waitFor({ state: 'visible' });
+      assert.match(await page.locator('#archiveEmptyTitle').innerText(), /还没有可分析的弹幕存档/);
+      assert.equal(await page.locator('#archiveEmpty .steps li').count(), 3);
+      assert.equal(await page.locator('body').evaluate(el => el.classList.contains('archive-empty-state')), true);
+      assert.equal(await page.locator('#cards').isVisible(), false);
+      assert.equal(await page.locator('.charts').first().isVisible(), false);
+      assert.equal(await page.locator('#dateSel').inputValue(), '');
+      assert.equal(await page.locator('#archiveEmpty a').getAttribute('href'), '/dashboard');
+      const chooserPromise = page.waitForEvent('filechooser');
+      await page.locator('#emptyImport').click();
+      const chooser = await chooserPromise;
+      assert.equal(chooser.isMultiple(), true);
+      console.log('通过 交互 /archive 空状态：存档开启指引、空数据收敛与 XML 导入入口');
+    } catch (error) {
+      failures.push('交互 /archive 空状态：' + error.message);
+    } finally {
+      await context.close();
+    }
+  }
+
   // 存档：用两天的假数据验证日期切换、违规分类和关键词过滤。
   {
     const context = await browser.newContext();
