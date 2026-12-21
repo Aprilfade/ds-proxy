@@ -84,6 +84,10 @@ function readCheckpoint(dir, roomId, fsApi = fs) {
   return validateSnapshot(parsed, roomId);
 }
 
+function createEmptySessionUsage() {
+  return { calls: 0, in: 0, out: 0, cost: 0 };
+}
+
 function recordSessionUsage(usage, inputTokens, outputTokens, cost, schedule) {
   if (!usage || typeof usage !== 'object') throw new Error('缺少场次用量对象');
   usage.calls = (Number(usage.calls) || 0) + 1;
@@ -112,4 +116,4 @@ function removeCheckpoint(dir, roomId, fsApi = fs) {
   }
 }
 
-module.exports = { checkpointFile, validateSnapshot, writeCheckpoint, readCheckpoint, removeCheckpoint, recordViolationStats, recordSessionUsage };
+module.exports = { checkpointFile, validateSnapshot, writeCheckpoint, readCheckpoint, removeCheckpoint, recordViolationStats, recordSessionUsage, createEmptySessionUsage };
