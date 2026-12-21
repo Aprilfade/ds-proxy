@@ -51,6 +51,19 @@ async function waitForServer(child) {
     assert.equal((await fetch(baseUrl + '/api/settings', { headers: { cookie: 'panel_token=' + token } })).status, 401, '旧令牌必须失效');
     assert.equal((await fetch(baseUrl + '/api/settings', { headers: { cookie: newCookie.split(';')[0] } })).status, 200, '新令牌应能访问受保护 API');
 
+    const panelCookie = newCookie.split(';')[0];
+    const settingsPost = headers => fetch(baseUrl + '/api/settings', {
+      method: 'POST', headers: { 'content-type': 'application/json', cookie: panelCookie, ...headers }, body: JSON.stringify({})
+    });
+    assert.equal((await settingsPost({ origin: 'https://attacker.example' })).status, 403, '跨站 Origin 必须被拒绝');
+    assert.equal((await settingsPost({ origin: 'http://localhost.evil.test' })).status, 403, '同站不同源 Origin 必须被拒绝');
+    assert.equal((await settingsPost({ 'sec-fetch-site': 'cross-site' })).status, 403, 'Fetch Metadata 标记为 cross-site 时必须拒绝');
+    assert.equal((await settingsPost({ 'sec-fetch-site': 'same-site' })).status, 403, 'Fetch Metadata 标记为 same-site 时必须拒绝');
+    assert.equal((await settingsPost({ origin: baseUrl })).status, 200, '同源 Origin 应允许');
+    assert.equal((await settingsPost({ referer: baseUrl + '/dashboard' })).status, 200, '无 Origin 时同源 Referer 应允许');
+    assert.equal((await settingsPost({ referer: 'https://attacker.example/steal' })).status, 403, '无 Origin 时跨源 Referer 必须拒绝');
+    assert.equal((await settingsPost({})).status, 200, '不发送浏览器来源头的受信任本地客户端应保持兼容');
+
     for (let attempt = 1; attempt <= 5; attempt++) {
       assert.equal((await login('wrong-password-' + attempt)).status, 403, '错误密码应返回 403');
     }
