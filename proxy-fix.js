@@ -3665,6 +3665,7 @@ async function checkCookieHealth() {
 const LIVE_CONTEXT_TTL_MS = 10 * 60 * 1000;
 const liveCtx = { game: "", topics: "", memes: [], updatedAt: 0 };
 let liveContextGeneration = 0;
+let liveContextRefreshRequestId = 0;
 
 function clearLiveContext(context) {
   if (!context || typeof context !== 'object') return;
