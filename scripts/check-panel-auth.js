@@ -62,7 +62,8 @@ async function waitForServer(child) {
     assert.equal((await settingsPost({ origin: baseUrl })).status, 200, '同源 Origin 应允许');
     assert.equal((await settingsPost({ referer: baseUrl + '/dashboard' })).status, 200, '无 Origin 时同源 Referer 应允许');
     assert.equal((await settingsPost({ referer: 'https://attacker.example/steal' })).status, 403, '无 Origin 时跨源 Referer 必须拒绝');
-    assert.equal((await settingsPost({})).status, 200, '不发送浏览器来源头的受信任本地客户端应保持兼容');
+    assert.equal((await settingsPost({ 'content-type': 'application/x-www-form-urlencoded' })).status, 403, '缺少来源头的简单表单请求必须拒绝');
+    assert.equal((await settingsPost({})).status, 200, '不发送浏览器来源头的 JSON 客户端应保持兼容');
 
     for (let attempt = 1; attempt <= 5; attempt++) {
       assert.equal((await login('wrong-password-' + attempt)).status, 403, '错误密码应返回 403');
