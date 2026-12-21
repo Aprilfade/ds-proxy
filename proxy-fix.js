@@ -1474,6 +1474,28 @@ function finishUnban(recordId, succeeded) {
   if (unbanCompleted.size > UNBAN_COMPLETED_LIMIT) unbanCompleted.delete(unbanCompleted.values().next().value);
 }
 
+function persistUnbanOutcome(item, succeeded, now = Date.now()) {
+  const key = String(item.recordId);
+  const index = pendingUnbans.findIndex(x => String(x.recordId) === key);
+  if (succeeded) {
+    if (index >= 0) pendingUnbans.splice(index, 1);
+    savePendingUnbans();
+    return true;
+  }
+
+  // 超时/异常不能证明 B 站没有执行解禁；保留记录并按退避间隔重试同一 recordId。
+  const pending = index >= 0 ? pendingUnbans[index] : { ...item };
+  if (index < 0) pendingUnbans.push(pending);
+  const retryCount = Math.max(0, Number(pending.retryCount) || 0) + 1;
+  pending.retryCount = retryCount;
+  const retryDelay = Math.min(15 * 60 * 1000, 30 * 1000 * (2 ** Math.min(retryCount - 1, 5)));
+  pending.unbanAt = now + retryDelay;
+  savePendingUnbans();
+  armUnban(pending);
+  pushLog('error', `[场控] ${item.uname} 解禁结果未确认，保留记录并将在 ${Math.round(retryDelay / 1000)} 秒后重试（第 ${retryCount} 次）`);
+  return false;
+}
+
 async function unbanByRecord(item, reason = 'auto') {
   if (!beginUnban(item.recordId)) {
     pushLog('req', `[场控] 忽略重复解禁请求（记录 ${String(item.recordId)}）`);
@@ -1509,11 +1531,10 @@ async function unbanByRecord(item, reason = 'auto') {
       pushLog('error', `[场控] ${reason === 'manual' ? '手动' : '自动'}解禁失败(${item.uname}): ${j.message || j.code}`);
     }
   } catch (e) {
-    pushLog('error', `[场控] 自动解禁异常(${item.uname}): ${e.message}`);
+    pushLog('error', `[场控] ${reason === 'manual' ? '手动' : '自动'}解禁异常(${item.uname}): ${e.message}`);
   } finally {
     finishUnban(item.recordId, succeeded);
-    pendingUnbans = pendingUnbans.filter(x => String(x.recordId) !== String(item.recordId));
-    savePendingUnbans();
+    persistUnbanOutcome(item, succeeded);
   }
 }
 
