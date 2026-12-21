@@ -18,10 +18,10 @@ const api = new vm.Script(code).runInNewContext({
 
 api.sessionTick({ type: 'danmu', uname: 'Alice', text: '你好你好', t: 1000 });
 assert.equal(api.sessionStats.words.get('你好'), 2, '未达到上限时应正常累加词频');
-assert.equal(api.sessionStats.words.size, 1, '重复词不应重复占用词条');
+assert.equal(api.sessionStats.words.size, 2, '两个不同的二字词应各占一个词条');
 
 const stats = api.sessionStats;
-for (let i = 0; i < 4999; i++) stats.words.set('词' + i, 1);
+for (let i = 0; i < 4998; i++) stats.words.set('词' + i, 1);
 assert.equal(stats.words.size, 5000, '测试场景应达到 5000 词条上限');
 api.sessionTick({ type: 'danmu', uname: 'Alice', text: '你好世界你好', t: 2000 });
 assert.equal(stats.words.size, 5000, '达到上限后不得新增第 5001 个不同词条');
