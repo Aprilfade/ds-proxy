@@ -32,7 +32,7 @@ assert.notEqual(intentEnd, -1, '找不到回复意图规则结束位置');
 
 const code = source.slice(tierStart, tierEnd) + '\n' +
   source.slice(intentStart, intentEnd) +
-  '\n;({ fanTier, classifyDanmuRoute, shouldSearchReply, isContextDependentFollowUp, buildReplyContinuityHint, extractExplicitSearchEntities, resolveSearchEntity, buildSearchReplyTask, buildUnresolvedSearchReplyTask, tierStyle, buildReplyPolicyPrompt, quotePromptData, serializeReplyContextEntry })';
+  '\n;({ fanTier, classifyDanmuRoute, shouldSearchReply, isContextDependentFollowUp, buildReplyContinuityHint, extractExplicitSearchEntities, resolveSearchEntity, buildSearchReplyTask, buildUnresolvedSearchReplyTask, tierStyle, buildReplyPolicyPrompt, classifyReplyIntent, buildReplyIntentHint, quotePromptData, serializeReplyContextEntry })';
 const rules = new vm.Script(code, { filename: 'proxy-fix.js:reply-routing' })
   .runInNewContext({ STARTUP_CFG: { bossUids: ['boss-sample'] } });
 
@@ -43,6 +43,22 @@ assert.match(ordinaryPolicy, /普通水友/);
 assert.match(veteranPolicy, /老粉/);
 assert.match(veteranPolicy, /same_user 可作为本人经历或省略指代的证据/);
 assert.match(ordinaryPolicy, /必须逐条依据 JSON 中的 relation 和 speaker 区分来源/);
+assert.equal(rules.classifyReplyIntent('不对，你刚才说错了，应该是另一个版本'), 'correction');
+assert.equal(rules.classifyReplyIntent('补充一下，我查到的不是这个日期'), 'correction');
+assert.equal(rules.classifyReplyIntent('今天真的好难受，心态有点崩'), 'emotion');
+assert.equal(rules.classifyReplyIntent('最近压力好大'), 'emotion');
+assert.equal(rules.classifyReplyIntent('这两款哪个好？推荐哪个？'), 'recommendation');
+assert.equal(rules.classifyReplyIntent('这个值得买吗？'), 'recommendation');
+assert.equal(rules.classifyReplyIntent('晚上好！'), 'greeting');
+assert.equal(rules.classifyReplyIntent('谢谢！'), 'greeting');
+assert.equal(rules.classifyReplyIntent('今天直播好热闹'), 'normal');
+assert.equal(rules.classifyReplyIntent('你觉得这个游戏好玩吗？'), 'normal', '普通主观聊天不应被误判为求推荐');
+assert.match(rules.buildReplyIntentHint('你说错了，应该是 2024 年'), /承认并更正/);
+assert.match(rules.buildReplyIntentHint('我今天很难过'), /先回应对方表达的情绪/);
+assert.match(rules.buildReplyIntentHint('这两个哪个好？'), /一个明确首选/);
+assert.match(rules.buildReplyIntentHint('谢谢'), /简短自然地回应/);
+assert.equal(rules.buildReplyIntentHint('今天手感不错'), '');
+
 const assistantHistoryStart = source.indexOf('const ASSISTANT_REPLY_HISTORY_TTL_MS =');
 const assistantHistoryEnd = source.indexOf('function sendReplyChunks', assistantHistoryStart);
 assert.ok(assistantHistoryStart >= 0 && assistantHistoryEnd > assistantHistoryStart, '找不到逐用户 assistant 回复历史');
