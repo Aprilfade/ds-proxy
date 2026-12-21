@@ -16,7 +16,7 @@ async function fetchBufferWithTimeout(url, options = {}, timeoutMs = 30000) {
       externalSignal.addEventListener('abort', externalAbort, { once: true });
     }
   }
-  const timer = setTimeout(() => controller.abort(new Error('上游请求超时')), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, { ...options, signal: controller.signal });
     const buffer = Buffer.from(await response.arrayBuffer());
