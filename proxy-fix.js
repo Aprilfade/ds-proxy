@@ -3687,7 +3687,7 @@ app.post('/api/report/finalize', (req, res) => {
 // 从某天的存档生成复盘（可以自己挑日期）
 app.post('/api/reports/generate', (req, res) => {
   const date = String((req.body && req.body.date) || '').trim();
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) return res.status(400).json({ ok: false, error: '日期格式应为 YYYY-MM-DD' });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ ok: false, error: '日期格式应为 YYYY-MM-DD' });
   const parsedDate = new Date(date + 'T00:00:00.000Z');
   if (Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) return res.status(400).json({ ok: false, error: '日期无效' });
   const file = path.join(DANMU_LOG_DIR, 'danmu-' + date + '.jsonl');
@@ -3695,7 +3695,7 @@ app.post('/api/reports/generate', (req, res) => {
   const entries = [];
   let invalidLines = 0;
   try {
-    for (const line of fs.readFileSync(file, 'utf8').split('\\n')) {
+    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
       if (!line.trim()) continue;
       try {
         const entry = JSON.parse(line);
