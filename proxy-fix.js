@@ -2041,12 +2041,12 @@ function buildReplyContinuityHint(text, context) {
   const lines = context && Array.isArray(context.lines) ? context.lines : [];
   const hasSameUser = lines.some(entry => entry && entry.relation === 'sameUser');
   if (hasSameUser) {
-    return '\\n【连续对话追问】当前弹幕可能省略了对象或主语。优先从 same_user 的近期发言补全指代；other_viewer 只能作为公共背景，不能替代当前发言者的个人经历或问题。若仍有多个可能对象，先简短询问澄清，不要猜。';
+    return '\n【连续对话追问】当前弹幕可能省略了对象或主语。优先从 same_user 的近期发言补全指代；other_viewer 只能作为公共背景，不能替代当前发言者的个人经历或问题。若仍有多个可能对象，先简短询问澄清，不要猜。';
   }
   if (!lines.length) {
-    return '\\n【连续对话追问】当前弹幕可能省略了对象或主语，但没有可用的近期上下文。先简短询问澄清，不要猜测对象。';
+    return '\n【连续对话追问】当前弹幕可能省略了对象或主语，但没有可用的近期上下文。先简短询问澄清，不要猜测对象。';
   }
-  return '\\n【连续对话追问】当前弹幕可能省略了对象或主语，但上下文没有明确的 same_user 发言。不得从 other_viewer 推断当前发言者所指对象；先简短询问澄清，不要猜。';
+  return '\n【连续对话追问】当前弹幕可能省略了对象或主语，但上下文没有明确的 same_user 发言。不得从 other_viewer 推断当前发言者所指对象；先简短询问澄清，不要猜。';
 }
 
 const LEARN_INTERVAL_MS = Number(STARTUP_CFG.learnIntervalMin || 5) * 60 * 1000;
