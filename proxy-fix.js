@@ -2177,7 +2177,11 @@ function quotePromptData(value) {
 
 function serializeReplyContextEntry(entry) {
   const payload = {
-    relation: entry && entry.relation === 'sameUser' ? 'same_user' : 'other_viewer',
+    relation: entry && entry.relation === 'sameUser'
+      ? 'same_user'
+      : entry && entry.relation === 'assistant'
+        ? 'assistant'
+        : 'other_viewer',
     speaker: String(entry && entry.speaker || '水友').slice(0, 24),
     text: String(entry && entry.text || '').slice(0, 40)
   };
