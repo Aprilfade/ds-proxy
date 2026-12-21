@@ -35,7 +35,7 @@ assert.equal(map.has('user-a'), false,
   '写入时应顺带清理其他过期项，而不只清理当前 key');
 
 helpers.setRecentMapValue(map, 'user-e', 41000, 30000, 3, 41000);
-assert.equal(map.size, 2, '更新已有 key 不应重复占用容量');
+assert.equal(map.size, 1, '过期清理后只应保留尚未过期的 key');
 assert.equal(helpers.getRecentMapValue(map, 'user-e', 30000, 41001), 41000,
   '更新后的时间戳应成为新的冷却起点');
 
