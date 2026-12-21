@@ -621,7 +621,7 @@ function attachSseClient(res, clientSet, initialFrames = []) {
 }
 
 const sseHeartbeatTimer = setInterval(() => {
-  const heartbeat = ': keep-alive\\n\\n';
+  const heartbeat = ': keep-alive\n\n';
   for (const clientSet of [clients, feedClients]) {
     clientSet.forEach(client => {
       if (!writeSseFrame(client, heartbeat)) clientSet.delete(client);
@@ -1584,7 +1584,7 @@ function unescapeYamlDoubleQuoted(s) {
   return s
     .replace(/\\U([0-9a-fA-F]{8})/g, (_, h) => String.fromCodePoint(parseInt(h, 16)))
     .replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/\\n/g, '\n')
+    .replace(/\n/g, '\n')
     .replace(/\\t/g, '\t')
     .replace(/\\"/g, '"')
     .replace(/\\\\/g, '\\');
@@ -3152,7 +3152,7 @@ async function handleChatActual(req, res) {
     const normalizedMessages = normalizeMessages(req.body.messages || []);
     const now = new Date();
     const timeStr = now.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
-    const injectPrompt = `注意：当前的真实系统时间是 ${timeStr}。如果是时效性问题，请以这个时间为基准。\n【核心规则】你的回复绝对不能超过40个字！如果你有很多话想说，请用换行符（\\n）将它们分成2-3条短句，每句不超过40个字。千万别啰嗦。`;
+    const injectPrompt = `注意：当前的真实系统时间是 ${timeStr}。如果是时效性问题，请以这个时间为基准。\n【核心规则】你的回复绝对不能超过40个字！如果你有很多话想说，请用换行符（\n）将它们分成2-3条短句，每句不超过40个字。千万别啰嗦。`;
 
     if (normalizedMessages[0]?.role === 'system') normalizedMessages[0].content += `\n\n${injectPrompt}`;
     else normalizedMessages.unshift({ role: 'system', content: injectPrompt });
@@ -4414,7 +4414,7 @@ app.post('/api/ban', async (req, res) => {
 });
 
 app.get('/events', (req, res) => {
-  const initialFrames = logs.map(log => `data: ${JSON.stringify(log)}\\n\\n`);
+  const initialFrames = logs.map(log => `data: ${JSON.stringify(log)}\n\n`);
   attachSseClient(res, clients, initialFrames);
 });
 
@@ -4426,7 +4426,7 @@ app.get('/api/danmu-recent', (req, res) => {
 });
 
 app.get('/events/danmu', (req, res) => {
-  const initialFrames = danmuFeed.map(entry => `data: ${JSON.stringify(entry)}\\n\\n`);
+  const initialFrames = danmuFeed.map(entry => `data: ${JSON.stringify(entry)}\n\n`);
   attachSseClient(res, feedClients, initialFrames);
 });
 
