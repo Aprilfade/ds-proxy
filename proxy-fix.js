@@ -3664,14 +3664,20 @@ async function checkCookieHealth() {
 // ====== 本场语境：让回复知道现在在聊什么（主要目的：回复更贴） ======
 const LIVE_CONTEXT_TTL_MS = 10 * 60 * 1000;
 const liveCtx = { game: "", topics: "", memes: [], updatedAt: 0 };
+let liveContextGeneration = 0;
 
 function clearLiveContext(context) {
   if (!context || typeof context !== 'object') return;
+  liveContextGeneration++;
   context.game = '';
   context.topics = '';
   context.memes = [];
   context.updatedAt = 0;
   return context;
+}
+
+function isLiveContextRefreshCurrent(startGeneration, currentGeneration, startRoomId, currentRoomId) {
+  return startGeneration === currentGeneration && String(startRoomId) === String(currentRoomId);
 }
 
 function filterRecentLiveContextEntries(entries, now = Date.now()) {
@@ -3685,6 +3691,8 @@ function filterRecentLiveContextEntries(entries, now = Date.now()) {
 
 async function refreshLiveContext() {
   if (!enableLiveLearn) return null;
+  const startGeneration = liveContextGeneration;
+  const startRoomId = String(wsState.realRoomId || ROOM_ID);
   const recent = filterRecentLiveContextEntries(danmuFeed);
   if (recent.length < 15) return null;
   const texts = recent.map(e => String(e.text).slice(0, 40)).join("\n");
@@ -3692,6 +3700,11 @@ async function refreshLiveContext() {
   try {
     const r = await callAIJson(sys, "房间标题：" + (wsState.roomTitle || ROOM_ID) + "\n最近弹幕：\n" + texts, "review");
     if (!r) return null;
+    const currentRoomId = String(wsState.realRoomId || ROOM_ID);
+    if (!isLiveContextRefreshCurrent(startGeneration, liveContextGeneration, startRoomId, currentRoomId)) {
+      pushLog("req", "[语境] 场次已变化，丢弃旧场次的延迟总结");
+      return null;
+    }
     liveCtx.game = String(r.game || "").slice(0, 30);
     liveCtx.topics = String(r.topics || "").slice(0, 40);
     liveCtx.memes = Array.isArray(r.memes) ? r.memes.map(x => String(x).slice(0, 12)).filter(Boolean).slice(0, 5) : [];
