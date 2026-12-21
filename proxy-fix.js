@@ -747,7 +747,6 @@ function newSessionStats() {
     roomTitle: wsState.roomTitle || '',
     anchorUid: wsState.anchorUid || '',
     danmu: 0,
-    users: new Set(),
     userCounts: new Map(),
     hours: new Array(24).fill(0),
     words: new Map(),
@@ -767,7 +766,6 @@ function sessionTick(e) {
   else if (e.type === 'guard') { s.guard++; s.guardSum += Number(e.price) || 0; }
   else {
     s.danmu++;
-    s.users.add(e.uname);
     s.userCounts.set(e.uname, (s.userCounts.get(e.uname) || 0) + 1);
     s.hours[new Date(t).getHours()]++;
     if (s.words.size < 5000) {
@@ -806,8 +804,8 @@ function finalizeSessionStats(reason) {
     endAt: end,
     durationMin: Math.max(1, Math.round((end - s.startAt) / 60000)),
     danmu: s.danmu,
-    users: s.users.size,
-    avgPerUser: s.users.size ? Math.round(s.danmu / s.users.size * 10) / 10 : 0,
+    users: s.userCounts.size,
+    avgPerUser: s.userCounts.size ? Math.round(s.danmu / s.userCounts.size * 10) / 10 : 0,
     sc: { count: s.sc, sum: Math.round(s.scSum * 100) / 100 },
     gift: { count: s.gift, sum: Math.round(s.giftSum * 100) / 100 },
     guard: { count: s.guard, sum: Math.round(s.guardSum * 100) / 100 },
