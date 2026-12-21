@@ -63,6 +63,21 @@
   .item.guard { background: #201a33; }
   .item.guard .text { color: #a78bfa; }
   .empty { color: #484f58; text-align: center; padding: 40px; font-size: 13px; }
+  body.archive-empty-state .filters,body.archive-empty-state .meta,body.archive-empty-state .cards,body.archive-empty-state .charts,body.archive-empty-state .list { display:none !important; }
+  #archiveEmpty { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; width:min(1120px,100%); min-height:min(680px,72vh); margin:18px auto 32px; padding:clamp(24px,4vw,52px); border:1px dashed #426b91; border-radius:18px; background:radial-gradient(ellipse at 50% 0%,#24517a44,transparent 68%),linear-gradient(145deg,#142641ed,#0d172bed 65%,#1b1832ed); box-shadow:inset 0 1px #e0f8ff17,0 10px 30px #0006; text-align:center; }
+  #archiveEmpty[hidden] { display:none !important; }
+  .archive-empty-mark { display:grid; place-items:center; width:56px; height:56px; border:1px solid #568cae; border-radius:16px; background:linear-gradient(145deg,#1b4563,#252044); color:#9cefff; font:700 10px Consolas,monospace; letter-spacing:1px; box-shadow:0 0 28px #42dfff22; }
+  #archiveEmpty h2 { color:#edf6ff; font-size:clamp(18px,2vw,24px); font-weight:700; }
+  #archiveEmpty p { max-width:600px; color:#a0aec2; font-size:13px; line-height:1.9; }
+  #archiveEmpty .steps { display:grid; gap:9px; width:min(560px,100%); margin:4px 0; padding:0; list-style:none; text-align:left; }
+  #archiveEmpty .steps li { display:flex; align-items:flex-start; gap:10px; padding:10px 12px; border:1px solid #354e6a; border-radius:10px; background:#101c2d; color:#c7d7e9; font-size:12px; line-height:1.6; }
+  #archiveEmpty .steps b { flex:none; color:#7ce9e3; font:700 11px Consolas,monospace; }
+  #archiveEmpty .empty-actions { display:flex; justify-content:center; flex-wrap:wrap; gap:10px; margin-top:4px; }
+  #archiveEmpty .empty-link { display:inline-flex; align-items:center; justify-content:center; min-height:38px; padding:8px 14px; border:1px solid #58a9c8; border-radius:9px; background:linear-gradient(135deg,#12628a,#44306e); color:#effcff; font-size:12px; font-weight:700; text-decoration:none; cursor:pointer; }
+  #archiveEmpty .empty-link.secondary { background:#17283d; border-color:#476482; color:#b9d6ec; }
+  #archiveEmpty .empty-link:focus-visible { outline:2px solid #a3f7ff; outline-offset:3px; }
+  @media(max-width:760px) { #archiveEmpty { min-height:420px; margin-top:12px; } }
+
   .drop { outline: 2px dashed rgba(251,114,153,.6); outline-offset: -8px; }
 
   /* P0 desktop visual system */
@@ -198,6 +213,20 @@ header h1::before { animation:ui3-live-ping 2.4s ease-in-out infinite; }
     <span style="color:#484f58" title="页面版本">v3</span>
   </div>
 </header>
+<section id="archiveEmpty" hidden role="status" aria-live="polite">
+  <span class="archive-empty-mark">ARCHIVE</span>
+  <h2 id="archiveEmptyTitle">还没有弹幕存档</h2>
+  <p id="archiveEmptyDescription">开启弹幕存档后，直播期间收到的弹幕会按天保存。也可以直接导入本地录播姬 XML 文件进行分析。</p>
+  <ol class="steps">
+    <li><b>01</b><span>前往监控面板，开启「弹幕存档」功能。</span></li>
+    <li><b>02</b><span>完成直播后，系统会自动保存当天的弹幕记录。</span></li>
+    <li><b>03</b><span>返回本页选择日期，筛选弹幕、查看活跃用户和高频词，或导出 CSV。</span></li>
+  </ol>
+  <div class="empty-actions">
+    <a class="empty-link" href="/dashboard">打开监控面板</a>
+    <button class="empty-link secondary" id="emptyImport" type="button">导入录播 XML</button>
+  </div>
+</section>
 <div class="filters" id="filters">
   <span class="fbtn on" data-f="all">全部</span>
   <span class="fbtn" data-f="danmu">弹幕</span>
@@ -221,6 +250,7 @@ header h1::before { animation:ui3-live-ping 2.4s ease-in-out infinite; }
   const listEl = document.getElementById('list');
   const hint = document.getElementById('hint');
   const metaEl = document.getElementById('meta');
+  const archiveEmptyEl = document.getElementById('archiveEmpty');
   let entries = [];
   let meta = null;
   let badWords = [];
@@ -248,6 +278,8 @@ header h1::before { animation:ui3-live-ping 2.4s ease-in-out infinite; }
     const d = await (await fetch('/api/archive/list')).json();
     dateSel.innerHTML = '';
     if (!d.list || !d.list.length) {
+      dateSel.innerHTML = '<option value="">没有存档</option>';
+      showArchiveEmpty('no-archive', d.enabled === true);
       hint.textContent = '服务器还没有存档' + (d.enabled ? '' : '（面板里打开「弹幕存档」才会记）');
       return;
     }
@@ -270,6 +302,8 @@ header h1::before { animation:ui3-live-ping 2.4s ease-in-out infinite; }
     entries = (d.entries || []).map(normalize);
     meta = { source: '服务器存档 ' + date, room_id: '', user_name: '', title: '' };
     hint.textContent = date + ' · ' + entries.length + ' 条';
+    if (entries.length) hideArchiveEmpty();
+    else showArchiveEmpty('empty-date', true);
     renderAll();
   }
 
@@ -518,7 +552,31 @@ header h1::before { animation:ui3-live-ping 2.4s ease-in-out infinite; }
     }
   }
 
-  function renderAll() { renderMeta(); renderStats(); renderHours(); renderTop(); renderHotwords(); renderList(); }
+  function renderAll() {
+    if (entries.length) hideArchiveEmpty();
+    renderMeta(); renderStats(); renderHours(); renderTop(); renderHotwords(); renderList();
+  }
+
+  function showArchiveEmpty(mode, enabled) {
+    document.body.classList.add('archive-empty-state');
+    archiveEmptyEl.hidden = false;
+    const title = document.getElementById('archiveEmptyTitle');
+    const description = document.getElementById('archiveEmptyDescription');
+    if (mode === 'empty-date') {
+      title.textContent = '这一天没有可展示的记录';
+      description.textContent = '当前日期的存档文件为空。可以切换其他日期，或导入本地录播姬 XML 文件继续分析。';
+    } else {
+      title.textContent = '还没有可分析的弹幕存档';
+      description.textContent = enabled
+        ? '弹幕存档功能已开启；收到弹幕后会按天保存。你也可以直接导入本地录播姬 XML 文件进行分析。'
+        : '开启弹幕存档后，直播期间收到的弹幕会按天保存。也可以直接导入本地录播姬 XML 文件进行分析。';
+    }
+  }
+
+  function hideArchiveEmpty() {
+    document.body.classList.remove('archive-empty-state');
+    archiveEmptyEl.hidden = true;
+  }
 
   function exportCsv() {
     const typeName = { danmu: '弹幕', sc: 'SC', gift: '礼物', guard: '舰长' };
@@ -549,6 +607,7 @@ header h1::before { animation:ui3-live-ping 2.4s ease-in-out infinite; }
   document.getElementById('colorful').addEventListener('change', renderList);
   document.getElementById('csvBtn').addEventListener('click', exportCsv);
   document.getElementById('fileInput').addEventListener('change', (ev) => { handleFiles(ev.target.files); ev.target.value = ''; });
+  document.getElementById('emptyImport').addEventListener('click', () => document.getElementById('fileInput').click());
 
   document.body.addEventListener('dragover', (ev) => { ev.preventDefault(); document.body.classList.add('drop'); });
   document.body.addEventListener('dragleave', () => document.body.classList.remove('drop'));
