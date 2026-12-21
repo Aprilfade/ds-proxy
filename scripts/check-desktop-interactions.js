@@ -339,6 +339,54 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
   await checkDashboardSettingsSaveFeedback(browser, baseUrl, failures);
   await checkDashboardTestBanFeedback(browser, baseUrl, failures);
   await checkDashboardRoomManagementFeedback(browser, baseUrl, failures);
+  // 弹幕流：空状态、实时连接状态、现有记录筛选与清屏均在隔离 API 下验证。
+  {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    let items = [];
+    await page.route('**/api/danmu-recent*', route => route.fulfill({ json: { items } }));
+    await page.route('**/events/danmu', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }));
+    try {
+      await page.goto(baseUrl + '/danmu', { waitUntil: 'domcontentloaded' });
+      await page.locator('#feed .feed-empty').waitFor();
+      await page.waitForFunction(() => ['暂时还没有弹幕', '正在建立实时连接'].includes(document.querySelector('#feed .feed-empty h2')?.textContent));
+      assert.equal(await page.locator('#feed .row').count(), 0);
+      assert.match(await page.locator('#feed .feed-empty').innerText(), /等待弹幕|实时连接/);
+
+      items = [
+        { t: 1797552000000, uid: '101', uname: '普通用户', text: '今晚好开心', isSelf: false },
+        { t: 1797552060000, uid: '102', uname: '机器人自己', text: '欢迎来到直播间', isSelf: true },
+        { t: 1797552120000, uid: '103', uname: '违规用户', text: 'spamword 测试', violation: true, isSelf: false }
+      ];
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.locator('#feed .row').nth(2).waitFor();
+      assert.equal(await page.locator('#feed .row').count(), 3);
+      await page.locator('#q').fill('违规用户');
+      assert.equal(await page.locator('#feed .row').count(), 1);
+      assert.match(await page.locator('#feed').innerText(), /spamword/);
+      await page.locator('#q').fill('不存在的弹幕');
+      assert.equal(await page.locator('#feed .row').count(), 0);
+      assert.match(await page.locator('#feed .feed-empty h2').innerText(), /没有匹配的弹幕/);
+      await page.locator('#q').fill('');
+      await page.locator('#hideBot').check();
+      assert.equal(await page.locator('#feed .row').count(), 2);
+      await page.locator('#hideBot').uncheck();
+      await page.locator('#onlyBad').check();
+      assert.equal(await page.locator('#feed .row').count(), 1);
+      assert.match(await page.locator('#feed').innerText(), /违规用户/);
+      await page.locator('#onlyBad').uncheck();
+      await page.locator('#clear').click();
+      assert.equal(await page.locator('#feed .row').count(), 0);
+      assert.match(await page.locator('#feed .feed-empty h2').innerText(), /当前视图已清空/);
+      assert.equal(await page.locator('#cnt').innerText(), '0');
+      console.log('通过 交互 /danmu 空状态：无弹幕提示、历史记录筛选、无匹配反馈与清屏状态（API 已拦截）');
+    } catch (error) {
+      failures.push('交互 /danmu 空状态：' + error.message);
+    } finally {
+      await context.close();
+    }
+  }
+
   // 词库：模拟 API，验证搜索过滤和批量导入请求体，不写真实词库。
   {
     const context = await browser.newContext();
