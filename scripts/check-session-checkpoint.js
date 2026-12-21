@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { writeCheckpoint, readCheckpoint, removeCheckpoint } = require('../session-checkpoint');
+const { writeCheckpoint, readCheckpoint, removeCheckpoint, recordSessionUsage } = require('../session-checkpoint');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-proxy-session-checkpoint-'));
 const sample = {
@@ -23,6 +23,11 @@ try {
   assert.deepEqual(restored.stats.userCounts, sample.stats.userCounts);
   assert.deepEqual(restored.stats.words, sample.stats.words);
   assert.equal(restored.stats.danmu, 3);
+  const usageUpdate = { calls: 0, in: 0, out: 0, cost: 0 };
+  let usageSchedules = 0;
+  recordSessionUsage(usageUpdate, 100, 25, 0.004, () => usageSchedules++);
+  assert.deepEqual(usageUpdate, { calls: 1, in: 100, out: 25, cost: 0.004 });
+  assert.equal(usageSchedules, 1, '每次 AI 用量更新都必须调度场次检查点');
   assert.deepEqual(restored.usage, sample.usage, 'AI 用量必须随检查点恢复');
   const invalidUsage = { ...sample, usage: 'invalid' };
   assert.throws(() => require('../session-checkpoint').validateSnapshot(invalidUsage, '12345'), /检查点用量对象无效/);
