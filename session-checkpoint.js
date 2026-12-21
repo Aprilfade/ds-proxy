@@ -84,6 +84,16 @@ function readCheckpoint(dir, roomId, fsApi = fs) {
   return validateSnapshot(parsed, roomId);
 }
 
+function recordSessionUsage(usage, inputTokens, outputTokens, cost, schedule) {
+  if (!usage || typeof usage !== 'object') throw new Error('缺少场次用量对象');
+  usage.calls = (Number(usage.calls) || 0) + 1;
+  usage.in = (Number(usage.in) || 0) + (Number(inputTokens) || 0);
+  usage.out = (Number(usage.out) || 0) + (Number(outputTokens) || 0);
+  usage.cost = (Number(usage.cost) || 0) + (Number(cost) || 0);
+  if (typeof schedule === 'function') schedule();
+  return usage;
+}
+
 function recordViolationStats(stats, step, schedule) {
   if (!stats || typeof stats !== 'object') throw new Error('缺少场次统计对象');
   stats.violations = (Number(stats.violations) || 0) + 1;
@@ -102,4 +112,4 @@ function removeCheckpoint(dir, roomId, fsApi = fs) {
   }
 }
 
-module.exports = { checkpointFile, validateSnapshot, writeCheckpoint, readCheckpoint, removeCheckpoint, recordViolationStats };
+module.exports = { checkpointFile, validateSnapshot, writeCheckpoint, readCheckpoint, removeCheckpoint, recordViolationStats, recordSessionUsage };
