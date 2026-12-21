@@ -149,10 +149,10 @@ assert.match(source.slice(normalizeLoadStart, normalizeLoadEnd), /normalizePendi
 console.log('✓ 启动恢复：待解禁记录字段校验、recordId 去重、最早到期与最高重试次数保留通过');
 console.log('✓ 解禁状态持久化：原子替换、写入/替换失败保留旧文件并清理临时文件通过');
 console.log('✓ 解禁幂等：手动触发取消计时器、并发互斥、成功去重、失败可重试通过');
-const timerConstant = source.match(/const MAX_UNBAN_TIMER_DELAY_MS = \\d+;\\s*/);
-const timerMap = source.match(/const unbanTimers = new Map\\(\\);\\s*/);
+const timerConstant = source.match(/const MAX_UNBAN_TIMER_DELAY_MS = \d+;\s*/);
+const timerMap = source.match(/const unbanTimers = new Map\(\);\s*/);
 const armStart = source.indexOf('function armUnban(item)');
-const armEnd = source.indexOf('\\n}\\n', armStart) + 3;
+const armEnd = source.indexOf('\n}\n', armStart) + 3;
 assert.ok(timerConstant && timerMap && armStart >= 0 && armEnd > armStart,
   '找不到解禁定时器调度实现');
 let fakeNow = 1000;
@@ -161,7 +161,7 @@ const clearedFakeTimers = [];
 const firedUnbans = [];
 const timerHarnessSource = timerConstant[0] + timerMap[0] + source.slice(armStart, armEnd);
 const timerHarness = new vm.Script(timerHarnessSource +
-  '\\n;({ armUnban, unbanTimers, MAX_UNBAN_TIMER_DELAY_MS })')
+  '\n;({ armUnban, unbanTimers, MAX_UNBAN_TIMER_DELAY_MS })')
   .runInNewContext({
     Map, Set,
     Date: { now: () => fakeNow },
