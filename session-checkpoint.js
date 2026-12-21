@@ -75,6 +75,15 @@ function readCheckpoint(dir, roomId, fsApi = fs) {
   return validateSnapshot(parsed, roomId);
 }
 
+function recordViolationStats(stats, step, schedule) {
+  if (!stats || typeof stats !== 'object') throw new Error('缺少场次统计对象');
+  stats.violations = (Number(stats.violations) || 0) + 1;
+  if (step && (step.hours || step.minutes)) stats.bans = (Number(stats.bans) || 0) + 1;
+  else stats.warns = (Number(stats.warns) || 0) + 1;
+  if (typeof schedule === 'function') schedule();
+  return stats;
+}
+
 function removeCheckpoint(dir, roomId, fsApi = fs) {
   const target = checkpointFile(dir, roomId);
   try { fsApi.unlinkSync(target); return true; }
@@ -84,4 +93,4 @@ function removeCheckpoint(dir, roomId, fsApi = fs) {
   }
 }
 
-module.exports = { checkpointFile, validateSnapshot, writeCheckpoint, readCheckpoint, removeCheckpoint };
+module.exports = { checkpointFile, validateSnapshot, writeCheckpoint, readCheckpoint, removeCheckpoint, recordViolationStats };
