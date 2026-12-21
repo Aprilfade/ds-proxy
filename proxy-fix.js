@@ -32,6 +32,19 @@ const UI_INTEGRATION_TEST = process.env.UI_INTEGRATION_TEST === '1';
 const UI_SMOKE_TEST = process.env.UI_SMOKE_TEST === '1';
 
 const app = express();
+
+let shutdownRequested = false;
+let shutdownPromise = null;
+let loginRetryTimer = null;
+let httpServer = null;
+let httpsServer = null;
+let usageSaveTimer = null;
+let echoWatchTimer = null;
+let cookieHealthTimer = null;
+let idleChatTimer = null;
+let liveLearnTimer = null;
+let liveContextTimer = null;
+let archiveCleanupTimer = null;
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
@@ -2530,18 +2543,6 @@ let selfUid = '';
 let selfName = '';   // 机器人号昵称（用于识别 @我）
 let ws = null;
 let heartbeatTimer = null;
-let shutdownRequested = false;
-let shutdownPromise = null;
-let loginRetryTimer = null;
-let httpServer = null;
-let httpsServer = null;
-let usageSaveTimer = null;
-let echoWatchTimer = null;
-let cookieHealthTimer = null;
-let idleChatTimer = null;
-let liveLearnTimer = null;
-let liveContextTimer = null;
-let archiveCleanupTimer = null;
 let authOk = false;   // 本次连接是否认证成功
 let reconnectTimer = null;
 let reconnectDelay = 2000;
