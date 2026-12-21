@@ -15,7 +15,7 @@ for (const fragment of [
   'let myHeartbeatTimer = null',
   'clearInterval(myHeartbeatTimer)',
   'if (heartbeatTimer === myHeartbeatTimer) heartbeatTimer = null',
-  'if (mySeq !== socketSeq)',
+  'if (!isCurrentSocket())',
   'socket.readyState !== WebSocket.OPEN',
   "scheduleReconnect('heartbeat socket not open', mySeq)",
   'heartbeat send failed:'
