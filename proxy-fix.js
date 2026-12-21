@@ -152,16 +152,22 @@ function securePasswordEquals(candidate, expected) {
 function panelCookie(req) {
   return `${PANEL_TOKEN_COOKIE}=${panelToken()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${req.secure ? '; Secure' : ''}`;
 }
+let PANEL_SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
 function panelToken() {
-  return crypto.createHash('sha256').update('panel|' + PANEL_PASSWORD).digest('hex');
+  return PANEL_SESSION_TOKEN;
+}
+function rotatePanelToken() {
+  PANEL_SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
 }
 function isPanelAuthed(req) {
   if (!PANEL_PASSWORD) return true;
   const raw = String(req.headers.cookie || '');
   const m = raw.match(new RegExp(PANEL_TOKEN_COOKIE + '=([^;]+)'));
-  return !!(m && m[1] === panelToken());
+  if (!m) return false;
+  const supplied = Buffer.from(m[1], 'utf8');
+  const expected = Buffer.from(panelToken(), 'utf8');
+  return supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected);
 }
-
 const LOGIN_HTML = `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>登录 - 鱼鱼猫面板</title>
@@ -3678,6 +3684,7 @@ app.post('/api/health/check', async (req, res) => {
 app.post('/api/panel/password', (req, res) => {
   const pwd = String((req.body && req.body.password) || '').trim();
   PANEL_PASSWORD = pwd;
+  rotatePanelToken();
   saveConfig({ panelPassword: pwd });
   if (pwd) res.setHeader('Set-Cookie', panelCookie(req));
   pushLog('req', `[面板] 访问密码已${pwd ? '设置' : '清除'}`);
