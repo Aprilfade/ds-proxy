@@ -2914,34 +2914,43 @@ function onDanmu(json) {
 
     if (DRY_RUN) pushLog('req', `[弹幕] ${uname}(uid=${uid || 0})${medalLevel ? `(牌${medalLevel}·${medalName})` : ''}: ${text}`);
 
-    // 0) 老板指令：禁言 某人
+    // 0) 老板指令：禁言 某人。重复投递时只允许执行一次。
     const senderIsBoss = isBossUid(uid) || guardLevel > 0 || medalLevel >= BOSS_MEDAL;
     const replyRoute = classifyDanmuRoute(text, senderIsBoss);
     if (replyRoute === 'bossBan') {
+      if (isDuplicate(uid || uname, text)) {
+        pushLog('req', `[场控] 忽略重复老板禁言指令: ${uname}`);
+        return;
+      }
       handleBossBan(uname, text, replyTo);
       return;
     }
 
-    // 1) 场控优先（本场发过 SC 的用户豁免；命中词后可选 AI 复核）
+    // 1) 护主与关键词场控共享去重判定，避免同一重复事件重复累计处罚。
     const hitWord = keywordHit(text);
     if (guardLevel > 0 && hitWord) {
       pushLog('req', `[场控] ${uname} 是大航海，跳过处理（内容: ${text.slice(0, 20)}）`);
     }
-    // 1.5) 护主：攻击主播 → 警告 3 次后禁言 10 分钟
-    if (enableAttackGuard && guardLevel <= 0 && !isScExempt(uid)) {
-      const atk = attackHit(text);
-      if (atk) {
-        if (enableAiReview) {
-          aiAttackReview(text)
-            .then(bad => { if (bad) registerAttack(uid, uname, text, atk); })
-            .catch(() => registerAttack(uid, uname, text, atk));
-        } else {
-          registerAttack(uid, uname, text, atk);
-        }
+    const atk = enableAttackGuard && guardLevel <= 0 && !isScExempt(uid) ? attackHit(text) : '';
+    const hasKeywordModeration = enableAutoBan && enableDanmuWatch && !!hitWord && guardLevel <= 0;
+    const hasAttackModeration = !!atk;
+    const duplicateModeration = (hasKeywordModeration || hasAttackModeration) && isDuplicate(uid || uname, text);
+    if (duplicateModeration) {
+      pushLog('req', `[场控] 忽略重复处罚事件: ${uname}（15 秒去重窗口）`);
+    }
+
+    // 1.5) 护主：攻击主播 → 按阶梯警告/禁言
+    if (atk && !duplicateModeration) {
+      if (enableAiReview) {
+        aiAttackReview(text)
+          .then(bad => { if (bad) registerAttack(uid, uname, text, atk); })
+          .catch(() => registerAttack(uid, uname, text, atk));
+      } else {
+        registerAttack(uid, uname, text, atk);
       }
     }
 
-    if (enableAutoBan && enableDanmuWatch && hitWord && guardLevel <= 0 && !isDuplicate(uid || uname, text)) {
+    if (hasKeywordModeration && !duplicateModeration) {
       if (isScExempt(uid)) {
         pushLog('req', `[场控] ${uname} 是本场 SC 用户，本次豁免（内容: ${text.slice(0, 20)}）`);
         return;
