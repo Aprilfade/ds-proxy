@@ -41,7 +41,7 @@ const veteranPolicy = rules.buildReplyPolicyPrompt('veteran', 30, 0);
 const bossPolicy = rules.buildReplyPolicyPrompt('boss', 0, 1);
 assert.match(ordinaryPolicy, /普通水友/);
 assert.match(veteranPolicy, /老粉/);
-assert.match(veteranPolicy, /自己的近期发言/);
+assert.match(veteranPolicy, /只有 same_user 可作为本人经历或省略指代的证据/);
 assert.match(ordinaryPolicy, /逐条依据 JSON 中的 relation 和 speaker 区分本人/);
 const contextStart = source.indexOf('function buildReplyContext(');
 const contextEnd = source.indexOf('// ===== 粉丝档位', contextStart);
