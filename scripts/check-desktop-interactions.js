@@ -188,11 +188,79 @@ async function checkDashboardSettingsSaveFeedback(browser, baseUrl, failures) {
   }
 }
 
+async function checkDashboardTestBanFeedback(browser, baseUrl, failures) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  let testBanCalls = 0;
+  await page.route('**/api/**', async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/test-ban' && route.request().method() === 'POST') {
+      testBanCalls++;
+      if (testBanCalls === 1) {
+        await new Promise(resolve => setTimeout(resolve, 180));
+        return route.fulfill({ status: 500, json: { ok: false, error: '模拟禁言失败' } });
+      }
+      if (testBanCalls === 2) return route.abort('failed');
+      return route.fulfill({ json: { ok: true, uid: '12345', minutes: 1 } });
+    }
+    if (url.pathname === '/api/settings') return route.fulfill({ json: {
+      enableAutoBan: false, enableWarning: false, enableDanmuWatch: true,
+      enableAiReplyAll: false, enableKeywordReply: false, enableLadder: false,
+      enableIdleChat: false, enableReplyVeteran: false, enableReplyBoss: false,
+      enableAttackGuard: false, enableLiveLearn: false, enableAiReview: false,
+      enableUnbanNotice: false, enableDanmuLog: false,
+      ladderMinutes: [0, 10, 60, 1440], attackLadderMinutes: [0, 10, 60, 1440],
+      roomId: '10001', roomHistory: []
+    } });
+    if (url.pathname === '/api/danmu-watch') return route.fulfill({ json: {
+      enabled: true, connected: true, loginMode: 'login', liveStatus: 1, danmuCount: 0
+    } });
+    if (url.pathname === '/api/health') return route.fulfill({ json: {
+      cookie: { ok: true }, panel: { password: false }, uptime: 10
+    } });
+    if (url.pathname === '/api/bans') return route.fulfill({ json: { pending: [], records: [] } });
+    if (url.pathname === '/api/violations') return route.fulfill({ json: { list: [] } });
+    if (url.pathname === '/api/usage') return route.fulfill({ json: {} });
+    if (url.pathname === '/api/words') return route.fulfill({ json: { words: [] } });
+    return route.fulfill({ json: {} });
+  });
+  await page.route('**/events', route => route.abort());
+  try {
+    await page.goto(baseUrl + '/dashboard', { waitUntil: 'domcontentloaded' });
+    await page.locator('#tbBtn').waitFor({ state: 'attached' });
+    await page.locator('#tbUid').fill('12345');
+    const button = page.locator('#tbBtn');
+    const hint = page.locator('#banHint');
+
+    await button.click();
+    assert.equal(await button.isDisabled(), true, '提交期间按钮必须禁用');
+    assert.match(await hint.innerText(), /正在提交/);
+    await page.waitForFunction(() => document.getElementById('banHint')?.textContent.includes('模拟禁言失败'));
+    assert.equal(await button.isDisabled(), false, 'HTTP 失败后按钮必须恢复');
+
+    await button.click();
+    await page.waitForFunction(() => document.getElementById('banHint')?.textContent.includes('测试禁言失败'));
+    assert.equal(await button.isDisabled(), false, '网络异常后按钮必须恢复');
+    assert.match(await hint.innerText(), /Failed|failed|网络|fetch/i);
+
+    await button.click();
+    await page.waitForFunction(() => document.getElementById('banHint')?.textContent.includes('已禁言 12345'));
+    assert.equal(await button.isDisabled(), false, '成功后按钮必须恢复');
+    assert.equal(testBanCalls, 3);
+    console.log('通过 交互 /dashboard 测试禁言：提交锁定、HTTP 失败、网络异常与成功反馈');
+  } catch (error) {
+    failures.push('交互 /dashboard 测试禁言：' + error.message);
+  } finally {
+    await context.close();
+  }
+}
+
 async function runDesktopInteractionChecks(browser, baseUrl, failures) {
   await checkDashboardFeatureControls(browser, baseUrl, failures);
   await checkDashboardLogWorkbench(browser, baseUrl, failures);
   await checkDashboardRuntimeStatuses(browser, baseUrl, failures);
   await checkDashboardSettingsSaveFeedback(browser, baseUrl, failures);
+  await checkDashboardTestBanFeedback(browser, baseUrl, failures);
   // 词库：模拟 API，验证搜索过滤和批量导入请求体，不写真实词库。
   {
     const context = await browser.newContext();
