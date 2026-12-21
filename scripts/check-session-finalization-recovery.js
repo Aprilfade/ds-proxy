@@ -13,7 +13,7 @@ const end = source.indexOf('let reportTempCounter = 0;', start);
 assert.ok(start >= 0 && end > start, '必须定位报告去重恢复和场次收尾实现');
 const implementation = source.slice(start, end);
 const restoreStart = source.indexOf('function restoreSessionCheckpoint()');
-const restoreEnd = source.indexOf('\\nrestoreSessionCheckpoint();', restoreStart);
+const restoreEnd = source.indexOf('\nrestoreSessionCheckpoint();', restoreStart);
 assert.ok(restoreStart >= 0 && restoreEnd > restoreStart, '必须定位真实检查点恢复实现');
 const restoreImplementation = source.slice(restoreStart, restoreEnd);
 
