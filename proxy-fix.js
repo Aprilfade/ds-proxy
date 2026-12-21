@@ -904,7 +904,14 @@ function finalizeSessionStats(reason) {
   }
   const end = Date.now();
   const sessionKey = String(s.roomId) + ':' + String(s.startAt);
-  const existingReport = findFinalizedSession(sessionKey);
+  let existingReport;
+  try {
+    existingReport = findFinalizedSession(sessionKey);
+  } catch (error) {
+    // 对账失败时保留当前场次，并交给与报告写入失败相同的退避重试机制。
+    scheduleFailedReportRetry(s, reason);
+    throw error;
+  }
   if (existingReport) {
     checkpointRetryController.cancel();
     reportRetryController.cancel();
