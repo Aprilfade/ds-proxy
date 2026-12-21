@@ -3578,7 +3578,6 @@ async function switchRoom(newRoomId) {
     if (switchGeneration !== roomGeneration || shutdownRequested) return;
     await connectDanmuWs();
     if (switchGeneration !== roomGeneration || shutdownRequested) return;
-    wsState.loginMode = LISTEN_AS === 'admin' ? 'login' : 'anon';
     recordRoomHistory(wsState.realRoomId || id, wsState.roomTitle);
     pushLog('req', `[系统] 已连上新房间 ${id}（真实房间号 ${wsState.realRoomId}，开播状态 ${wsState.liveStatus}）`);
   } catch (e) {
