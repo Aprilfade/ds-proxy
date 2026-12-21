@@ -2867,6 +2867,7 @@ let selfUid = '';
 let selfName = '';   // 机器人号昵称（用于识别 @我）
 let ws = null;
 let heartbeatTimer = null;
+let heartbeatTimeoutTimer = null;
 let authOk = false;   // 本次连接是否认证成功
 let reconnectTimer = null;
 let reconnectDelay = 2000;
@@ -2977,7 +2978,7 @@ function makePacket(op, bodyStr) {
 }
 
 // 递归拆包（protover 2=zlib / 3=brotli 是打包的多条）
-function parsePackets(buf, depth = 0, onAuthResult = null) {
+function parsePackets(buf, depth = 0, onAuthResult = null, onHeartbeatPong = null) {
   let off = 0;
   while (off + 16 <= buf.length) {
     const plen = buf.readUInt32BE(off);
@@ -2991,7 +2992,11 @@ function parsePackets(buf, depth = 0, onAuthResult = null) {
     if (ver === 3) { try { body = zlib.brotliDecompressSync(body); } catch { continue; } }
     else if (ver === 2) { try { body = zlib.inflateSync(body); } catch { continue; } }
 
-    if (ver === 2 || ver === 3) { parsePackets(body, depth + 1, onAuthResult); continue; }
+    if (ver === 2 || ver === 3) { parsePackets(body, depth + 1, onAuthResult, onHeartbeatPong); continue; }
+    if (op === 3) {
+      if (onHeartbeatPong) onHeartbeatPong();
+      continue;
+    }
     if (op === 8) {
       try {
         const r = JSON.parse(body.toString('utf8'));
@@ -3371,6 +3376,7 @@ function scheduleReconnect(reason, sourceSocketSeq = null) {
   wsState.lastError = reason || '';
   const dropsIn10m = noteDrop();
   clearInterval(heartbeatTimer); heartbeatTimer = null;
+  clearTimeout(heartbeatTimeoutTimer); heartbeatTimeoutTimer = null;
 
   // 房管身份连续失败就降级成游客（还能做场控，只是隐私用户拿不到 uid）
   if (wsLoginMode === 'login') {
@@ -3446,6 +3452,7 @@ async function connectDanmuWs() {
       })));
     } catch (e) { pushLog('error', `[弹幕] 认证包发送失败: ${e.message}`); }
     clearInterval(heartbeatTimer);
+    clearTimeout(heartbeatTimeoutTimer); heartbeatTimeoutTimer = null;
     let myHeartbeatTimer = null;
     myHeartbeatTimer = setInterval(() => {
       // 旧 socket 的心跳回调即使已排队，也不能清理新连接的定时器。
@@ -3460,6 +3467,10 @@ async function connectDanmuWs() {
       }
       try {
         socket.send(makePacket(2, '{}'));
+        clearTimeout(heartbeatTimeoutTimer);
+        heartbeatTimeoutTimer = setTimeout(() => {
+          if (mySeq === socketSeq) scheduleReconnect('heartbeat pong timeout', mySeq);
+        }, 15000);
       } catch (e) {
         scheduleReconnect(`heartbeat send failed: ${e.message}`, mySeq);
       }
@@ -3482,6 +3493,10 @@ async function connectDanmuWs() {
         } else {
           scheduleReconnect(`danmu auth rejected: code=${code}`, mySeq);
         }
+      }, () => {
+        if (mySeq !== socketSeq) return;
+        clearTimeout(heartbeatTimeoutTimer);
+        heartbeatTimeoutTimer = null;
       });
     } catch (e) { pushLog('error', `[弹幕] 拆包异常: ${e.message}`); }
   };
@@ -3541,6 +3556,7 @@ async function switchRoom(newRoomId) {
   // 断开旧连接
   socketSeq++;
   clearInterval(heartbeatTimer); heartbeatTimer = null;
+  clearTimeout(heartbeatTimeoutTimer); heartbeatTimeoutTimer = null;
   clearTimeout(reconnectTimer); reconnectTimer = null;
   try { if (ws) ws.close(); } catch (e) {}
   ws = null;
@@ -6961,6 +6977,7 @@ function shutdown(signal) {
     connectAttemptSeq++;
     socketSeq++;
     clearInterval(heartbeatTimer); heartbeatTimer = null;
+    clearTimeout(heartbeatTimeoutTimer); heartbeatTimeoutTimer = null;
     clearTimeout(reconnectTimer); reconnectTimer = null;
     clearTimeout(loginRetryTimer); loginRetryTimer = null;
     for (const timer of [
