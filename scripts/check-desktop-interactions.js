@@ -485,6 +485,7 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
     try {
       await page.goto(baseUrl + '/reports', { waitUntil: 'domcontentloaded' });
       await page.locator('#dateSel').waitFor();
+      await page.waitForFunction(() => document.getElementById('dateSel')?.value === '2026-12-18');
       const button = page.locator('#genBtn');
       const first = button.click();
       await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === true);
