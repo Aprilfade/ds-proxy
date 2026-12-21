@@ -475,7 +475,7 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
     await page.route('**/api/reports', route => route.fulfill({ json: { list: [
       { id: '20261218-120000', startAt: 1797552000000, durationMin: 30, danmu: 10, users: 3, income: 0, violations: 0, roomTitle: '测试场', reason: '存档 2026-12-18' }
     ] } }));
-    await page.route(/\\/api\\/reports\\/[^/]+$/, route => route.fulfill({ json: {
+    await page.route(/\/api\/reports\/[^/]+$/, route => route.fulfill({ json: {
       id: '20261218-120000', startAt: 1797552000000, endAt: 1797553800000, roomId: 'test',
       durationMin: 30, danmu: 10, users: 3, avgPerUser: 3, sc: {count:0,sum:0},
       gift:{count:0,sum:0},guard:{count:0,sum:0},income:0,
