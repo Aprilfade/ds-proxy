@@ -1413,11 +1413,10 @@ async function unbanByRecord(item, reason = 'auto') {
       body: params.toString()
     }, BILI_REQUEST_TIMEOUT_MS);
     const j = parseBiliJson(buffer);
-
+    if (j.code === 0) {
       pushLog('req', reason === 'manual'
         ? `[场控] 手动解禁 ${item.uname}${item.tuid ? '（' + item.tuid + '）' : ''}`
         : `[场控] 已自动解禁 ${item.uname}（到点解禁）`);
-      // 解禁后到直播间说一声，让本人和观众都看到
       if (enableUnbanNotice) {
         const atUid = item.tuid && String(item.tuid) !== '0' ? String(item.tuid) : '';
         const text = buildUnbanText(item.uname, !!atUid);
