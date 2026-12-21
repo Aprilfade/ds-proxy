@@ -56,6 +56,13 @@ async function waitForServer(child) {
     const limited = await login(testPassword);
     assert.equal(limited.status, 429, '达到失败上限后应限流');
     assert(Number(limited.headers.get('retry-after')) > 0, '限流响应必须提供 Retry-After');
+
+    for (const endpoint of ['/v1/chat/completions', '/chat/completions']) {
+      const noKey = await fetch(baseUrl + endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ messages: [] }) });
+      assert.equal(noKey.status, 503, endpoint + ' 未配置 PROXY_API_KEY 时必须 fail closed');
+    }
+
+    console.log('✓ 代理 API：未配置独立 Bearer Key 时两个兼容路由均 fail closed');
     console.log('✓ 面板认证：正确密码登录与 HttpOnly / SameSite Cookie 属性通过');
     console.log('✓ 面板认证：五次失败后限流与 Retry-After 通过');
     console.log('✓ 安全：独立进程临时密码；未读取或写入真实运行时配置、密钥或 Cookie。');
