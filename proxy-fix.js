@@ -828,6 +828,12 @@ function restoreSessionCheckpoint() {
 
 restoreSessionCheckpoint();
 
+function getSessionStatsForEvent() {
+  // 弹幕连接在下播后仍保留用于检测开播；离线事件不得创建/污染下一场统计。
+  if (wsState.liveStatus === 0) return null;
+  return sessionStats || (sessionStats = newSessionStats());
+}
+
 function newSessionStats() {
   return {
     startAt: Date.now(),
@@ -847,6 +853,7 @@ function newSessionStats() {
 // 首次有弹幕时再初始化（此时 wsState 已就绪）
 
 function sessionTick(e) {
+  if (wsState.liveStatus === 0) return;
   const s = sessionStats || (sessionStats = newSessionStats());
   const t = e.t || Date.now();
   if (e.type === 'sc') { s.sc++; s.scSum += Number(e.price) || 0; }
@@ -903,7 +910,7 @@ function finalizeSessionStats(reason) {
   if (s.danmu === 0 && s.sc === 0 && s.gift === 0 && s.guard === 0) {
     checkpointRetryController.cancel();
     reportRetryController.cancel();
-    sessionStats = newSessionStats();
+    sessionStats = null;
     sessionUsage = createEmptySessionUsage();
     return null;
   }
@@ -973,7 +980,7 @@ function finalizeSessionStats(reason) {
   sessionCheckpointTimer = null;
   pushLog('req', `[复盘] 场次报告已生成：弹幕 ${report.danmu} 条 / ${report.users} 人 / 流水 ￥${report.income} / 违规 ${report.violations.total}（${report.reason || '手动'}）`);
   sessionUsage = createEmptySessionUsage();
-  sessionStats = newSessionStats();
+  sessionStats = null;
   return report;
 }
 
@@ -2120,8 +2127,8 @@ function handleViolation(identifier, uid, uname, content, source = 'gui', dry = 
 
   // 落档
   const rec = plan.rec;
-  const ss = sessionStats || (sessionStats = newSessionStats());
-  recordViolationStats(ss, step, scheduleSessionCheckpoint);
+  const ss = getSessionStatsForEvent();
+  if (ss) recordViolationStats(ss, step, scheduleSessionCheckpoint);
   rec.count = plan.count;
   rec.firstAt = rec.firstAt || now;
   rec.lastAt = now;
