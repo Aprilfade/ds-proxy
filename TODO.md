@@ -8,6 +8,8 @@
 
 ## 待办（按优先级从上到下）
 
+- [ ] 33. **P0** 调试接口生产隔离：`/debug/danmu`、`/debug/sc`、`/debug/send` 仅允许在 `DEBUG_DANMU=1` 且 `PROXY_DRY_RUN=1` 时注册；补充隔离测试，确保非演练模式下即使误设 DEBUG_DANMU 也返回 404，不触发真实弹幕/场控副作用。
+
 - [x] 32. **P0** 面板状态变更接口 CSRF 防护：对已登录 Cookie 请求校验 Fetch Metadata 与 Origin/Referer，阻止跨站及同站跨源请求；保留无浏览器来源头的本地/程序化客户端兼容；隔离集成测试覆盖拒绝与放行。
 
 - [x] 15. **P0** UI 2.0 科幻霓虹控制中心：Dashboard 视觉升级与截图验收。
