@@ -5,12 +5,17 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
+const { writeCheckpoint, readCheckpoint } = require('../session-checkpoint');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
 const start = source.indexOf('function findFinalizedSession(sessionKey)');
 const end = source.indexOf('let reportTempCounter = 0;', start);
 assert.ok(start >= 0 && end > start, '必须定位报告去重恢复和场次收尾实现');
 const implementation = source.slice(start, end);
+const restoreStart = source.indexOf('function restoreSessionCheckpoint()');
+const restoreEnd = source.indexOf('\\nrestoreSessionCheckpoint();', restoreStart);
+assert.ok(restoreStart >= 0 && restoreEnd > restoreStart, '必须定位真实检查点恢复实现');
+const restoreImplementation = source.slice(restoreStart, restoreEnd);
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-proxy-finalize-recovery-'));
 try {
@@ -26,14 +31,32 @@ try {
     usage: { calls: 3, in: 100, out: 50, cost: 0.012 }
   };
   fs.writeFileSync(reportPath, JSON.stringify(publishedReport));
-  fs.writeFileSync(checkpointPath, JSON.stringify({ sessionKey, stale: true }));
-  fs.writeFileSync(otherRoomCheckpointPath, JSON.stringify({ roomId: '99999', keep: true }));
+  writeCheckpoint(dir, {
+    version: 1, roomId: '12345', savedAt: Date.now(),
+    usage: { calls: 3, in: 100, out: 50, cost: 0.012 },
+    stats: {
+      roomId: '12345', startAt: 1700000000000, roomTitle: 'test', anchorUid: '1',
+      danmu: 42, sc: 0, scSum: 0, gift: 0, giftSum: 0, guard: 0, guardSum: 0,
+      violations: 0, warns: 0, bans: 0,
+      userCounts: [['viewer', 42]], words: [], hours: new Array(24).fill(0)
+    }
+  });
+  writeCheckpoint(dir, {
+    version: 1, roomId: '99999', savedAt: Date.now(),
+    usage: { calls: 0, in: 0, out: 0, cost: 0 },
+    stats: {
+      roomId: '99999', startAt: 1700000000000, roomTitle: 'other', anchorUid: '2',
+      danmu: 1, sc: 0, scSum: 0, gift: 0, giftSum: 0, guard: 0, guardSum: 0,
+      violations: 0, warns: 0, bans: 0,
+      userCounts: [['other', 1]], words: [], hours: new Array(24).fill(0)
+    }
+  });
 
   let removeAttempts = 0;
   let reportWrites = 0;
   const logs = [];
   const sandbox = {
-    fs, path, REPORTS_DIR: dir,
+    fs, path, REPORTS_DIR: dir, ROOM_ID: '12345', readCheckpoint, checkpointBlockedRooms: new Set(),
     sessionStats: { roomId: '12345', startAt: 1700000000000, danmu: 42, sc: 0, gift: 0, guard: 0 },
     sessionUsage: { calls: 3, in: 100, out: 50, cost: 0.012 },
     sessionCheckpointTimer: null,
