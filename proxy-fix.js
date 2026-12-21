@@ -27,7 +27,7 @@ const { truncateLogIfNeeded } = require('./scripts/log-rotation');
 const { sanitizeSensitiveText } = require('./scripts/sanitize-log');
 const { resolveMineDir } = require('./scripts/mine-dir');
 const { fetchBufferWithTimeout } = require('./scripts/fetch-buffer-timeout');
-const { writeCheckpoint, readCheckpoint, removeCheckpoint, recordViolationStats } = require('./session-checkpoint');
+const { writeCheckpoint, readCheckpoint, removeCheckpoint, recordViolationStats, recordSessionUsage } = require('./session-checkpoint');
 
 // 集成测试模式：只在独立测试进程启用，禁止读取/写入运行时文件或访问外部服务。
 const UI_INTEGRATION_TEST = process.env.UI_INTEGRATION_TEST === '1';
@@ -572,8 +572,7 @@ function recordUsage(kind, usage) {
   const cost = costOfTokens(inT, outT);
   const b = aiUsage[kind] || (aiUsage[kind] = { calls: 0, in: 0, out: 0, cost: 0 });
   b.calls++; b.in += inT; b.out += outT; b.cost = (b.cost || 0) + cost;
-  sessionUsage.calls++; sessionUsage.in += inT; sessionUsage.out += outT;
-  sessionUsage.cost = (sessionUsage.cost || 0) + cost;
+  recordSessionUsage(sessionUsage, inT, outT, cost, scheduleSessionCheckpoint);
   totalSpent += cost;
   const day = usageDateKey();
   const d = usageDaily[day] || (usageDaily[day] = { calls: 0, in: 0, out: 0, cost: 0 });
@@ -743,7 +742,7 @@ let sessionStats = null;
 let sessionCheckpointTimer = null;
 const checkpointBlockedRooms = new Set();
 function sessionCheckpointSnapshot(stats) {
-  return { version: 1, roomId: String(stats.roomId), savedAt: Date.now(), stats: {
+  return { version: 1, roomId: String(stats.roomId), savedAt: Date.now(), usage: { calls: sessionUsage.calls, in: sessionUsage.in, out: sessionUsage.out, cost: sessionUsage.cost || 0 }, stats: {
     ...stats, userCounts: [...stats.userCounts.entries()], words: [...stats.words.entries()], hours: stats.hours.slice()
   }};
 }
@@ -768,6 +767,7 @@ function restoreSessionCheckpoint() {
     if (!checkpoint) return;
     const s = checkpoint.stats;
     sessionStats = { ...s, userCounts: new Map(s.userCounts), words: new Map(s.words), hours: s.hours.slice() };
+    sessionUsage = { ...checkpoint.usage };
     pushLog('req', `[复盘] 已恢复房间 ${roomId} 的未完成场次：弹幕 ${s.danmu} 条 / ${s.userCounts.size} 人`);
   } catch (error) {
     checkpointBlockedRooms.add(roomId);
