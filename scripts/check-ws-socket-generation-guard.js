@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
 const helperStart = source.indexOf('function isCurrentWsSocket(');
-const helperEnd = source.indexOf('\\n}', helperStart) + 2;
+const helperEnd = source.indexOf('\n}', helperStart) + 2;
 assert.ok(helperStart >= 0 && helperEnd > helperStart, '必须定义 WebSocket socket 代次校验函数');
 const helperSource = source.slice(helperStart, helperEnd);
 const isCurrentWsSocket = new vm.Script('(' + helperSource + ')').runInNewContext({});
