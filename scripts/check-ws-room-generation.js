@@ -38,8 +38,10 @@ assert.match(connect, /const myGeneration = roomGeneration/,
   '连接准备必须捕获房间代次');
 assert.match(connect, /const myAttempt = \+\+connectAttemptSeq/,
   '连接准备必须分配单调请求序号');
-assert.equal((connect.match(/if \(!isCurrentAttempt\(\)\) return;/g) || []).length, 2,
-  'resolveRoom 和 fetchDanmuInfo 两个异步边界之后都必须校验代次');
+assert.match(connect, /if \(!isCurrentAttempt\(\) \|\| !realRoomId\) return;/,
+  'resolveRoom 返回后必须校验当前尝试及有效房间号');
+assert.match(connect, /if \(!isCurrentAttempt\(\) \|\| !danmuInfo\) return;/,
+  'fetchDanmuInfo 返回后必须校验当前尝试及有效响应');
 
 const switchRoom = source.slice(source.indexOf('async function switchRoom('),
   source.indexOf('// 房间历史', source.indexOf('async function switchRoom(')));
