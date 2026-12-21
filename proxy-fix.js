@@ -2057,7 +2057,7 @@ function buildReplyPolicyPrompt(tier, medalLevel, guardLevel, sameUserContext) {
   const tierHint = tierStyle(tier, medalLevel, guardLevel);
   const contextHint = sameUserContext
     ? '上下文来自这位水友自己的近期发言，可用于延续话题；旧话不是当前问题，也不能证明现实关系或承诺。'
-    : '上下文来自直播间附近弹幕，只用于理解话题；绝不能把别人的观点、经历或身份安到当前发言者身上。';
+    : '上下文可能包含多位观众的发言；必须逐条依据 JSON 中的 relation 和 speaker 区分本人（same_user）与其他观众（other_viewer），不得混淆身份或移植观点、经历。';
   return [
     '【本轮回复规则】',
     '1. 回复优先级：先准确回应当前弹幕；明确问题先给答案，再补必要信息；分享先接情绪；玩笑自然接梗。不要换句话复述问题。',
