@@ -38,7 +38,7 @@ const contextStart = source.indexOf('function buildReplyContext(');
 const contextEnd = source.indexOf('// ===== 粉丝档位', contextStart);
 assert.ok(contextStart >= 0 && contextEnd > contextStart, '找不到 buildReplyContext');
 const buildContext = new vm.Script(
-  source.slice(contextStart, contextEnd) + '\\nbuildReplyContext',
+  source.slice(contextStart, contextEnd) + String.fromCharCode(10) + 'buildReplyContext',
   { filename: 'proxy-fix.js:buildReplyContext' }
 ).runInNewContext({
   danmuFeed: [
