@@ -4633,6 +4633,12 @@ app.get('/danmu', (req, res) => {
   .flag.gift { background: #3ddc9722; color: #3ddc97; }
   .flag.guard2 { background: #a78bfa33; color: #a78bfa; }
   .empty { color: #484f58; text-align: center; padding: 40px; }
+  .feed-empty { display:grid; justify-items:center; gap:10px; width:min(620px,100%); margin:clamp(42px,9vh,112px) auto; padding:clamp(24px,4vw,42px); border:1px dashed #52728f; border-radius:18px; background:radial-gradient(ellipse at 50% 0%,#24517a55,transparent 68%),linear-gradient(145deg,#14253b,#101a2b); text-align:center; }
+  .feed-empty-mark { display:grid; place-items:center; width:46px; height:46px; border:1px solid #4d9d9b; border-radius:14px; background:#153d43; color:#83f0d0; font:700 11px Consolas,monospace; letter-spacing:1px; box-shadow:0 0 24px #42d9c522; }
+  .feed-empty h2 { color:#edf6ff; font-size:clamp(17px,2vw,21px); font-weight:650; }
+  .feed-empty p { max-width:440px; color:#9eb0c5; font-size:13px; line-height:1.8; }
+  .feed-empty .empty-hint { color:#6f8ba7; font:11px Consolas,monospace; letter-spacing:1px; }
+  .feed-empty[hidden] { display:none; }
   .mask { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; align-items: center; justify-content: center; z-index: 99; }
   .mask.on { display: flex; }
   .modal { background: #161b22; border: 1px solid #30363d; border-radius: 10px; width: 380px; max-width: 92vw; padding: 16px 18px; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
@@ -4779,7 +4785,7 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
   </div>
 </header>
 <div id="alertBar" style="display:none;padding:8px 20px;background:#da3633;color:#fff;font-size:13px;"></div>
-<div id="feed"><div class="empty">等待弹幕...</div></div>
+<div id="feed"><div class="feed-empty" id="feedEmpty" role="status" aria-live="polite"><span class="feed-empty-mark">LIVE</span><h2>正在等待弹幕</h2><p>实时连接建立后，新弹幕会自动出现在这里。你可以先使用上方筛选器，或前往监控面板查看直播状态。</p><span class="empty-hint">LIVE FEED · WAITING FOR EVENTS</span></div></div>
 <div class="mask" id="mask">
   <div class="modal">
     <h3>操作这个水友</h3>
@@ -4803,6 +4809,7 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
   const hideBotEl = document.getElementById('hideBot');
   const onlyBadEl = document.getElementById('onlyBad');
   let paused = false, rows = 0, cleared = false;
+  const feedItems = [];
 
   function hhmmss(ts) {
     const d = new Date(ts);
@@ -4811,15 +4818,13 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
 
   function matches(e) {
     const q = qEl.value.trim();
-    if (q && !(e.uname.includes(q) || e.text.includes(q))) return false;
+    if (q && !(String(e.uname || '').includes(q) || String(e.text || '').includes(q))) return false;
     if (hideBotEl.checked && e.isSelf) return false;
     if (onlyBadEl.checked && !e.violation) return false;
     return true;
   }
 
-  function addRow(e) {
-    if (cleared) { feedEl.innerHTML = ''; cleared = false; }
-    if (!matches(e)) return;
+  function appendRow(e) {
     const div = document.createElement('div');
     div.className = 'row' + (e.isSC ? ' sc' : '');
 
@@ -4868,23 +4873,88 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
     div.addEventListener('click', () => openModal(e));
 
     feedEl.appendChild(div);
-    rows++;
+  }
+
+  function renderFeed() {
+    feedEl.replaceChildren();
+    rows = 0;
+    feedItems.forEach(e => {
+      if (!matches(e)) return;
+      appendRow(e);
+      rows++;
+    });
     document.getElementById('cnt').textContent = rows;
-
-    while (feedEl.children.length > 800) feedEl.removeChild(feedEl.firstChild);
-
+    if (!rows) {
+      const empty = document.createElement('div');
+      empty.className = 'feed-empty';
+      empty.setAttribute('role', 'status');
+      empty.setAttribute('aria-live', 'polite');
+      const mark = document.createElement('span');
+      mark.className = 'feed-empty-mark';
+      mark.textContent = 'LIVE';
+      const title = document.createElement('h2');
+      const description = document.createElement('p');
+      const hint = document.createElement('span');
+      hint.className = 'empty-hint';
+      const filtered = !!(qEl.value.trim() || hideBotEl.checked || onlyBadEl.checked);
+      const connection = document.getElementById('connState').textContent;
+      if (cleared) {
+        title.textContent = '当前视图已清空';
+        description.textContent = '清屏只影响当前页面显示，不会删除存档或停止实时监听。下一条新弹幕到达后会自动显示。';
+        hint.textContent = 'VIEW CLEARED · LIVE LISTENER STILL ACTIVE';
+      } else if (filtered && feedItems.length) {
+        title.textContent = '没有匹配的弹幕';
+        description.textContent = '当前筛选条件没有匹配记录。试试清空关键词，或调整“隐藏自己发的”和“只看违规”筛选。';
+        hint.textContent = 'NO MATCH · ADJUST FILTERS';
+      } else if (connection.includes('断开')) {
+        title.textContent = '实时连接暂不可用';
+        description.textContent = '弹幕流正在尝试重新连接。页面会自动重试，连接恢复后会继续接收新弹幕。';
+        hint.textContent = 'RECONNECTING · PLEASE WAIT';
+      } else if (connection.includes('连接中')) {
+        title.textContent = '正在建立实时连接';
+        description.textContent = '连接成功后，新弹幕会实时显示。也可以稍后刷新页面载入最近记录。';
+        hint.textContent = 'CONNECTING · WAITING FOR LIVE EVENTS';
+      } else {
+        title.textContent = '暂时还没有弹幕';
+        description.textContent = '实时监听已连接。等观众发言后，弹幕会自动出现在这里；你也可以先调整筛选条件。';
+        hint.textContent = 'CONNECTED · WAITING FOR EVENTS';
+      }
+      empty.append(mark, title, description, hint);
+      feedEl.appendChild(empty);
+    }
     if (!paused) feedEl.scrollTop = feedEl.scrollHeight;
+  }
+
+  function addRow(e) {
+    if (cleared) { feedItems.length = 0; cleared = false; }
+    feedItems.push(e);
+    if (feedItems.length > 800) feedItems.shift();
+    if (matches(e)) {
+      if (!rows) renderFeed();
+      else {
+        appendRow(e);
+        rows++;
+        document.getElementById('cnt').textContent = rows;
+        while (feedEl.querySelectorAll('.row').length > 800) feedEl.querySelector('.row')?.remove();
+        if (!paused) feedEl.scrollTop = feedEl.scrollHeight;
+      }
+    } else if (!rows) {
+      renderFeed();
+    }
   }
 
   // 首屏先把最近 120 条拉下来，避免刚打开是空的
   fetch('/api/danmu-recent?limit=120').then(r => r.json()).then(d => {
-    (d.items || []).forEach(e => { document.getElementById('total').textContent = Number(document.getElementById('total').textContent || 0) + 1; addRow(e); });
-  }).catch(() => {});
+    const items = Array.isArray(d.items) ? d.items : [];
+    feedItems.push(...items.slice(-800));
+    document.getElementById('total').textContent = Number(document.getElementById('total').textContent || 0) + items.length;
+    renderFeed();
+  }).catch(() => { renderFeed(); });
 
   let es = null;
   function connectFeed() {
     es = new EventSource('/events/danmu');
-    es.onopen = () => { const s = document.getElementById('connState'); if (s) { s.textContent = '已连接'; s.style.color = '#3fb950'; } };
+    es.onopen = () => { const s = document.getElementById('connState'); if (s) { s.textContent = '已连接'; s.style.color = '#3fb950'; } if (!rows) renderFeed(); };
     es.onmessage = ev => {
       try {
         const e = JSON.parse(ev.data);
@@ -4895,6 +4965,7 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
     es.onerror = () => {
       try { es.close(); } catch (e) {}
       const s = document.getElementById('connState'); if (s) { s.textContent = '已断开，重连中'; s.style.color = '#f85149'; }
+      if (!rows) renderFeed();
       setTimeout(connectFeed, 3000);
     };
   }
@@ -4905,10 +4976,12 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
     ev.target.textContent = paused ? '继续滚动' : '暂停滚动';
   });
   document.getElementById('clear').addEventListener('click', () => {
-    feedEl.innerHTML = ''; rows = 0; cleared = true;
-    document.getElementById('cnt').textContent = '0';
+    feedItems.length = 0; rows = 0; cleared = true;
+    renderFeed();
   });
-  qEl.addEventListener('input', () => {});
+  qEl.addEventListener('input', renderFeed);
+  hideBotEl.addEventListener('change', renderFeed);
+  onlyBadEl.addEventListener('change', renderFeed);
 
   // ====== 点击弹幕 -> 禁言弹窗 ======
   const mask = document.getElementById('mask');
