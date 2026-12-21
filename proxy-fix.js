@@ -29,6 +29,7 @@ const { resolveMineDir } = require('./scripts/mine-dir');
 const { fetchBufferWithTimeout } = require('./scripts/fetch-buffer-timeout');
 const { writeCheckpoint, readCheckpoint, removeCheckpoint, recordViolationStats, recordSessionUsage, createEmptySessionUsage } = require('./session-checkpoint');
 const { createReportRetryController } = require('./report-retry');
+const { persistCheckpointWithRetry } = require('./shutdown-checkpoint');
 
 // 集成测试模式：只在独立测试进程启用，禁止读取/写入运行时文件或访问外部服务。
 const UI_INTEGRATION_TEST = process.env.UI_INTEGRATION_TEST === '1';
@@ -7189,7 +7190,7 @@ function shutdown(signal) {
   cancelScheduledUnbansOnShutdown();
   if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
   sessionCheckpointTimer = null;
-  persistSessionCheckpoint();
+  checkpointRetryController.cancel();
   shutdownPromise = (async () => {
     console.log(`[系统] 收到 ${signal}，正在安全退出...`);
     wsState.enabled = false;
@@ -7197,6 +7198,19 @@ function shutdown(signal) {
     roomGeneration++;
     connectAttemptSeq++;
     socketSeq++;
+    if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
+    sessionCheckpointTimer = null;
+    checkpointRetryController.cancel();
+    if (sessionStats) {
+      const checkpointSaved = await persistCheckpointWithRetry(
+        () => persistSessionCheckpoint(sessionStats),
+        { maxAttempts: 4, delaysMs: [250, 500, 1000] }
+      );
+      if (!checkpointSaved) {
+        console.error('[系统] 最终场次检查点保存失败；保留现有检查点并以非零状态退出');
+        process.exitCode = 1;
+      }
+    }
     clearInterval(heartbeatTimer); heartbeatTimer = null;
     clearTimeout(heartbeatTimeoutTimer); heartbeatTimeoutTimer = null;
     clearTimeout(authResponseTimer); authResponseTimer = null;
