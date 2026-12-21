@@ -23,7 +23,7 @@ assert.notEqual(intentEnd, -1, '找不到回复意图规则结束位置');
 
 const code = source.slice(tierStart, tierEnd) + '\n' +
   source.slice(intentStart, intentEnd) +
-  '\n;({ fanTier, classifyDanmuRoute, shouldSearchReply })';
+  '\n;({ fanTier, classifyDanmuRoute, shouldSearchReply, tierStyle, buildReplyPolicyPrompt })';
 const rules = new vm.Script(code, { filename: 'proxy-fix.js:reply-routing' })
   .runInNewContext({ STARTUP_CFG: { bossUids: ['boss-sample'] } });
 
