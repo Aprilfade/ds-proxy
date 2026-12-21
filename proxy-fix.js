@@ -3711,6 +3711,40 @@ function buildLiveContextSummaryInput(roomTitle, entries, now = Date.now()) {
   return { system, user };
 }
 
+function normalizeLiveContextSummary(result) {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
+
+  const cleanText = (value, maxLength) => {
+    if (value === undefined || value === null) return '';
+    if (typeof value !== 'string') return null;
+    return value
+      .replace(/[\u0000-\u001F\u007F]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, maxLength);
+  };
+
+  const game = cleanText(result.game, 30);
+  const topics = cleanText(result.topics, 40);
+  if (game === null || topics === null) return null;
+  if (result.memes !== undefined && result.memes !== null && !Array.isArray(result.memes)) return null;
+
+  const sourceMemes = Array.isArray(result.memes) ? result.memes : [];
+  if (sourceMemes.some(value => typeof value !== 'string')) return null;
+
+  const memes = [];
+  const seen = new Set();
+  for (const value of sourceMemes) {
+    const meme = cleanText(value, 12);
+    if (!meme || seen.has(meme)) continue;
+    seen.add(meme);
+    memes.push(meme);
+    if (memes.length >= 5) break;
+  }
+
+  return { game, topics, memes };
+}
+
 async function refreshLiveContext() {
   if (!enableLiveLearn) return null;
   const startGeneration = liveContextGeneration;
@@ -3727,9 +3761,14 @@ async function refreshLiveContext() {
       pushLog("req", "[语境] 场次或请求顺序已变化，丢弃过期总结");
       return null;
     }
-    liveCtx.game = String(r.game || "").slice(0, 30);
-    liveCtx.topics = String(r.topics || "").slice(0, 40);
-    liveCtx.memes = Array.isArray(r.memes) ? r.memes.map(x => String(x).slice(0, 12)).filter(Boolean).slice(0, 5) : [];
+    const normalizedSummary = normalizeLiveContextSummary(r);
+    if (!normalizedSummary) {
+      pushLog("req", "[语境] AI 摘要结构无效，保留现有语境");
+      return null;
+    }
+    liveCtx.game = normalizedSummary.game;
+    liveCtx.topics = normalizedSummary.topics;
+    liveCtx.memes = normalizedSummary.memes;
     liveCtx.updatedAt = Date.now();
     pushLog("req", `[语境] ${liveCtx.game || "-"} · ${liveCtx.topics || "-"}${liveCtx.memes.length ? " · 梗：" + liveCtx.memes.join("、") : ""}`);
     return liveCtx;

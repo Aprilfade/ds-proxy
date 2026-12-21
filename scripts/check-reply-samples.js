@@ -118,10 +118,39 @@ const liveContextEnd = source.indexOf('function liveCtxLine()', liveContextStart
 assert.ok(liveContextStart >= 0 && liveContextEnd > liveContextStart, '找不到本场语境时效规则');
 const liveContextHelper = new vm.Script(
   source.slice(liveContextStart, liveContextEnd) +
-  '\n;({ clearLiveContext, isLiveContextRefreshCurrent, getLiveContextGeneration: () => liveContextGeneration, getLiveContextRefreshRequestId: () => liveContextRefreshRequestId, filterRecentLiveContextEntries, buildLiveContextSummaryInput, buildLiveContextLine })',
+  '\n;({ clearLiveContext, isLiveContextRefreshCurrent, getLiveContextGeneration: () => liveContextGeneration, getLiveContextRefreshRequestId: () => liveContextRefreshRequestId, filterRecentLiveContextEntries, buildLiveContextSummaryInput, normalizeLiveContextSummary, buildLiveContextLine })',
   { filename: 'proxy-fix.js:live-context-freshness' }
 ).runInNewContext();
 const liveContextSample = { game: '星穹铁道', topics: '正在讨论新角色', memes: ['开拓者'], updatedAt: 1000000 };
+
+const normalizedSummary = liveContextHelper.normalizeLiveContextSummary({
+  game: '  绝区零\u0000 ',
+  topics: '  正在讨论\n新角色  ',
+  memes: ['开拓者', '开拓者', '', '绳匠', '邦布', '空洞', '超出上限']
+});
+assert.deepEqual(JSON.parse(JSON.stringify(normalizedSummary)), {
+  game: '绝区零',
+  topics: '正在讨论 新角色',
+  memes: ['开拓者', '绳匠', '邦布', '空洞', '超出上限']
+}, '语境摘要应清理控制字符、去重梗并限制数量');
+assert.equal(normalizedSummary.game.length <= 30, true);
+assert.equal(normalizedSummary.topics.length <= 40, true);
+assert.equal(normalizedSummary.memes.every(meme => meme.length <= 12), true);
+assert.equal(liveContextHelper.normalizeLiveContextSummary(null), null, '空结果必须判为无效');
+assert.equal(liveContextHelper.normalizeLiveContextSummary([]), null, '数组不能作为摘要对象');
+assert.equal(liveContextHelper.normalizeLiveContextSummary({ game: { name: '伪对象' }, topics: '正常' }), null, 'game 类型错误必须拒绝');
+assert.equal(liveContextHelper.normalizeLiveContextSummary({ game: '正常', topics: 123 }), null, 'topics 类型错误必须拒绝');
+assert.equal(liveContextHelper.normalizeLiveContextSummary({ game: '正常', topics: '正常', memes: '不是数组' }), null, 'memes 类型错误必须拒绝');
+assert.equal(liveContextHelper.normalizeLiveContextSummary({ game: '正常', topics: '正常', memes: ['正常', { text: '伪对象' }] }), null, 'memes 数组中的非字符串成员必须拒绝');
+const longSummary = liveContextHelper.normalizeLiveContextSummary({
+  game: 'G'.repeat(50), topics: 'T'.repeat(60), memes: ['M'.repeat(20)]
+});
+assert.equal(longSummary.game.length, 30, 'game 必须裁剪到 30 字符');
+assert.equal(longSummary.topics.length, 40, 'topics 必须裁剪到 40 字符');
+assert.equal(longSummary.memes[0].length, 12, '每个 meme 必须裁剪到 12 字符');
+const emptySummary = liveContextHelper.normalizeLiveContextSummary({});
+assert.deepEqual(JSON.parse(JSON.stringify(emptySummary)), { game: '', topics: '', memes: [] }, '证据不足时允许合法空摘要');
+
 
 const topicSwitchInput = liveContextHelper.buildLiveContextSummaryInput('测试直播间', [
   { t: 99000, text: '新游戏：绝区零' },
