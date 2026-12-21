@@ -178,15 +178,12 @@ const longDelayItem = { recordId: 'long-delay', unbanAt: fakeNow + 2_147_483_647
 timerHarness.armUnban(longDelayItem);
 assert.equal(fakeTimers[0].delay, timerHarness.MAX_UNBAN_TIMER_DELAY_MS,
   '超长解禁时间必须将单次 setTimeout 延迟限制在 Node.js 安全上限');
+fakeNow += timerHarness.MAX_UNBAN_TIMER_DELAY_MS;
 fakeTimers[0].callback();
 assert.equal(firedUnbans.length, 0, '第一个时间片结束时不能提前解禁');
 assert.equal(fakeTimers[1].delay, 5000, '第一个时间片结束后应重新挂载剩余延迟');
-fakeNow += timerHarness.MAX_UNBAN_TIMER_DELAY_MS;
-fakeTimers[1].callback();
-assert.equal(firedUnbans.length, 0, '最后到期前仍不能触发解禁');
-assert.equal(fakeTimers[2].delay, 5000, '应继续等待精确剩余时间');
 fakeNow += 5000;
-fakeTimers[2].callback();
+fakeTimers[1].callback();
 assert.deepEqual(firedUnbans.map(x => x.recordId), ['long-delay'],
   '到达目标时间后应且仅应触发一次解禁');
 
