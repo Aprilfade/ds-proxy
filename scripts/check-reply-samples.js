@@ -118,7 +118,7 @@ const liveContextEnd = source.indexOf('function liveCtxLine()', liveContextStart
 assert.ok(liveContextStart >= 0 && liveContextEnd > liveContextStart, '找不到本场语境时效规则');
 const liveContextHelper = new vm.Script(
   source.slice(liveContextStart, liveContextEnd) +
-  '\\n;({ filterRecentLiveContextEntries, buildLiveContextLine })',
+  '\n;({ filterRecentLiveContextEntries, buildLiveContextLine })',
   { filename: 'proxy-fix.js:live-context-freshness' }
 ).runInNewContext();
 const liveContextSample = { game: '星穹铁道', topics: '正在讨论新角色', memes: ['开拓者'], updatedAt: 1000000 };
