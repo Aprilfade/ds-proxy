@@ -15,7 +15,7 @@ const connect = source.slice(connectStart, connectEnd);
 const send = connect.indexOf('socket.send(makePacket(7,');
 const timer = connect.indexOf("authResponseTimer = setTimeout(() =>", send);
 assert.ok(send >= 0 && timer > send, '发送认证包后必须启动认证响应超时');
-assert.match(connect.slice(timer, timer + 300), /mySeq === socketSeq && !authOk/, '超时回调必须验证 socket 序号和认证状态');
+assert.match(connect.slice(timer, timer + 300), /isCurrentSocket\(\) && !authOk/, '超时回调必须验证 socket 序号和认证状态');
 assert.match(connect.slice(timer, timer + 400), /15000/, '认证响应超时应为 15 秒');
 const response = connect.indexOf('clearTimeout(authResponseTimer);', connect.indexOf('socket.onmessage = ev'));
 const success = connect.indexOf('authOk = true;', response);

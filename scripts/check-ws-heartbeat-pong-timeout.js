@@ -19,7 +19,7 @@ const handlers = source.slice(start, end);
 assert.ok(handlers.includes('heartbeatTimeoutTimer = setTimeout('), '发送心跳后必须启动超时计时器');
 assert.ok(handlers.includes("scheduleReconnect('heartbeat pong timeout', mySeq)"), 'Pong 超时必须触发当前 socket 重连');
 assert.ok(handlers.includes('clearTimeout(heartbeatTimeoutTimer)'), '收到 Pong 时必须清理超时计时器');
-assert.ok(handlers.includes('if (mySeq !== socketSeq) return;'), '旧 socket 的 Pong 不得清理新连接超时计时器');
+assert.ok(handlers.includes('if (!isCurrentSocket()) return;'), '旧 socket 的 Pong 不得清理新连接超时计时器');
 assert.ok(handlers.includes('}, 15000);'), 'Pong 超时阈值应为 15 秒');
 
 const reconnect = source.slice(source.indexOf('function scheduleReconnect(reason'), source.indexOf('async function connectDanmuWs()'));
