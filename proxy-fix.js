@@ -3365,6 +3365,8 @@ function noteDrop() {
 
 function scheduleReconnect(reason, sourceSocketSeq = null) {
   if (shutdownRequested) return;
+  // 已有重连计时器时，本轮故障已登记；后续异步失败不得重复污染统计或认证失败次数。
+  if (reconnectTimer) return;
   // WebSocket 的 error 后通常还会触发 close；同一 socket 只能计一次掉线，
   // 否则会重复增加 reconnects/loginFailures，甚至提前降级房管身份。
   if (sourceSocketSeq !== null) {
