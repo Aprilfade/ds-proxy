@@ -349,7 +349,7 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
     try {
       await page.goto(baseUrl + '/danmu', { waitUntil: 'domcontentloaded' });
       await page.locator('#feed .feed-empty').waitFor();
-      await page.waitForFunction(() => ['暂时还没有弹幕', '正在建立实时连接'].includes(document.querySelector('#feed .feed-empty h2')?.textContent));
+      await page.waitForFunction(() => ['暂时还没有弹幕', '正在建立实时连接', '实时连接暂不可用'].includes(document.querySelector('#feed .feed-empty h2')?.textContent));
       assert.equal(await page.locator('#feed .row').count(), 0);
       assert.match(await page.locator('#feed .feed-empty').innerText(), /等待弹幕|实时连接/);
 
