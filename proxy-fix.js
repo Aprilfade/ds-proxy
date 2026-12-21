@@ -1485,13 +1485,13 @@ function buildEnvPrompt() {
 }
 
 // 调 DeepSeek，拿一段纯文本（非流式）
-async function callDeepSeekText(userText, persona = AI_PERSONA, forceSearch = false) {
+async function callDeepSeekText(userText, persona = AI_PERSONA, forceSearch = false, replyPolicy = '') {
   if (UI_INTEGRATION_TEST) {
     pushLog('req', '[测试] AI 调用已使用确定性模拟回复');
     return { text: '集成测试 AI 回复：收到，继续聊！', searched: !!forceSearch };
   }
   const messages = [
-    { role: 'system', content: fillPersonaPlaceholders(persona) + buildEnvPrompt() },
+    { role: 'system', content: fillPersonaPlaceholders(persona) + buildEnvPrompt() + (replyPolicy ? '\\n\\n' + replyPolicy : '') },
     { role: 'user', content: userText }
   ];
   const body = {
@@ -2006,7 +2006,7 @@ async function autoReply(uid, uname, text, medalLevel = 0, medalName = '', isKey
 
     pushLog('req', `[AI] ${viaAt ? '@我' : isKeyword ? '关键词' : '回复'} ${uname}${medalLevel ? `(牌${medalLevel})` : ''}${guardLevel > 0 ? '(大航海)' : ''}[${tier === 'boss' ? '老板' : tier === 'veteran' ? '老粉' : '普通'}]: ${text}` + (ctx.lines.length ? `（带上 ${ctx.lines.length} 条上下文）` : ''));
 
-    const callRes = await callDeepSeekText(needSearch ? task + ctxLine +  `\n【联网】这条问题需要事实信息（当前直播标题：${wsState.roomTitle || ROOM_ID}），请先联网搜索再回答，一句话说清楚（不超过 30 字），不要编；如果弹幕里没说清是哪个游戏，先从【最近的对话】里推断游戏名再搜，实在推不出来就让水友说清游戏名。` : task + ctxLine, AI_PERSONA, needSearch);
+    const callRes = await callDeepSeekText(needSearch ? task + ctxLine +  `\n【联网】这条问题需要事实信息（当前直播标题：${wsState.roomTitle || ROOM_ID}），请先联网搜索再回答，一句话说清楚（不超过 30 字），不要编；如果弹幕里没说清是哪个游戏，先从【最近的对话】里推断游戏名再搜，实在推不出来就让水友说清游戏名。` : task + ctxLine, AI_PERSONA, needSearch, replyPolicy);
     let reply = callRes.text;
     if (callRes.searched) pushLog('search', `[AI] 联网查证: ${text.slice(0, 20)}`);
     // 答不上来就先去查，不要直接说不知道
@@ -2014,7 +2014,7 @@ async function autoReply(uid, uname, text, medalLevel = 0, medalName = '', isKey
       pushLog('req', '[AI] 回复是「不知道」，改为联网查一次');
       const searched = await callDeepSeekText(
         task + ctxLine + '\n【重要】不要直接说不知道，先联网搜索再回答，一句话不超过 30 字；如果确实查不到，就说「我查了没查到」。',
-        AI_PERSONA, true
+        AI_PERSONA, true, replyPolicy
       );
       if (searched.searched) pushLog('search', `[AI] 联网查证: ${text.slice(0, 20)}`);
       if (searched.text) reply = searched.text;
