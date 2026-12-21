@@ -158,4 +158,4 @@
 
 - [x] 76. **P1** 按禁言记录 ID 管理待解禁任务：`scheduleUnban()` 目前在新增一条禁言记录时按 uid 清除该用户所有旧待解禁任务，可能让同一用户的其他独立 B 站禁言记录失去自动解禁计时器。改为按 `recordId` upsert，并从禁言列表中选择该 uid 最新的 `ctime` 记录（缺失时按 ID 回退），避免始终命中旧记录：相同记录只保留一个任务，不同记录即使 uid 相同也分别保留；增加纯本地回归测试，不读取真实 bans.json、不连接 B 站、不执行真实禁言/解禁。
 
-- [ ] 77. **P1** 手动解禁优先精确匹配 recordId：Dashboard 对选中的禁言记录同时提交 `tuid` 与 `recordId`；当前 `pendingUnbans.find()` 使用 OR 条件，可能先命中同一 uid 的另一条旧记录并覆盖明确指定的 recordId，导致解禁错误记录。改为提供 recordId 时只按 recordId 精确查找，只有未提供 recordId 时才按 tuid 回退；增加纯本地测试覆盖同一 uid 多条记录、精确 ID 优先及仅 uid 回退，不连接真实 B 站、不执行真实解禁。
+- [x] 77. **P1** 手动解禁优先精确匹配 recordId：Dashboard 对选中的禁言记录同时提交 `tuid` 与 `recordId`；当前 `pendingUnbans.find()` 使用 OR 条件，可能先命中同一 uid 的另一条旧记录并覆盖明确指定的 recordId，导致解禁错误记录。改为提供 recordId 时只按 recordId 精确查找，只有未提供 recordId 时才按 tuid 回退；增加纯本地测试覆盖同一 uid 多条记录、精确 ID 优先及仅 uid 回退，不连接真实 B 站、不执行真实解禁。
