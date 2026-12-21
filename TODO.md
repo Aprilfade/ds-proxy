@@ -151,4 +151,4 @@
 - [x] 73. **P1** 待解禁状态原子写盘：`savePendingUnbans()` 当前直接覆盖 bans.json；进程异常退出或磁盘写入中断时可能留下截断/损坏 JSON，导致启动时整份待解禁队列无法恢复。改为同目录临时文件写入后原子替换，并在替换失败时保留原文件、清理临时文件并记录错误；新增纯本地临时目录测试覆盖成功替换、写入/替换失败与旧状态保留，不读取或修改真实 bans.json，不连接真实 B 站。
 
 
-- [ ] 74. **P1** 启动恢复时校验并去重待解禁队列：`loadPendingUnbans()` 目前仅按 truthy 字段过滤，重复 recordId 会在恢复时互相覆盖计时器但仍重复保留在数组中；无效字段和重复记录可能造成重复解禁请求或错误延长禁言。抽离纯函数，校验/规范化 recordId、tuid、unbanAt、retryCount，并按 recordId 去重；重复项保留最早 unbanAt 和最高 retryCount，不按 uid 去重（同一用户可能有多条独立禁言记录）。新增纯本地边界测试，不读取真实 bans.json、不连接 B 站。
+- [x] 74. **P1** 启动恢复时校验并去重待解禁队列：`loadPendingUnbans()` 目前仅按 truthy 字段过滤，重复 recordId 会在恢复时互相覆盖计时器但仍重复保留在数组中；无效字段和重复记录可能造成重复解禁请求或错误延长禁言。抽离纯函数，校验/规范化 recordId、tuid、unbanAt、retryCount，并按 recordId 去重；重复项保留最早 unbanAt 和最高 retryCount，不按 uid 去重（同一用户可能有多条独立禁言记录）。新增纯本地边界测试，不读取真实 bans.json、不连接 B 站。
