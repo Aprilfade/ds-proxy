@@ -119,6 +119,7 @@ function error(code, message) {
     const blocked = new Set(initiallyBlocked ? ['12345'] : []);
     const sandbox = {
       ROOM_ID: '12345',
+      REPORTS_DIR: '/isolated/reports',
       checkpointBlockedRooms: blocked,
       sessionStats: null,
       sessionUsage: { calls: 0, in: 0, out: 0, cost: 0 },
