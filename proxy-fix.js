@@ -3685,26 +3685,43 @@ app.post('/api/report/finalize', (req, res) => {
 // 从某天的存档生成复盘（可以自己挑日期）
 app.post('/api/reports/generate', (req, res) => {
   const date = String((req.body && req.body.date) || '').trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: '日期格式应为 YYYY-MM-DD' });
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) return res.status(400).json({ ok: false, error: '日期格式应为 YYYY-MM-DD' });
+  const parsedDate = new Date(date + 'T00:00:00.000Z');
+  if (Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) return res.status(400).json({ ok: false, error: '日期无效' });
   const file = path.join(DANMU_LOG_DIR, 'danmu-' + date + '.jsonl');
-  if (!fs.existsSync(file)) return res.status(404).json({ error: date + ' 没有存档文件' });
-
+  if (!fs.existsSync(file)) return res.status(404).json({ ok: false, error: date + ' 没有存档文件' });
   const entries = [];
+  let invalidLines = 0;
   try {
-    const lines = fs.readFileSync(file, 'utf8').split('\n');
-    for (const line of lines) {
+    for (const line of fs.readFileSync(file, 'utf8').split('\\n')) {
       if (!line.trim()) continue;
       try {
-        const e = JSON.parse(line);
-        if (e && typeof e === 'object') entries.push(e);
-      } catch (x) { /* 跳过坏行 */ }
+        const entry = JSON.parse(line);
+        if (entry && typeof entry === 'object' && !Array.isArray(entry)) entries.push(entry);
+        else invalidLines++;
+      } catch (e) { invalidLines++; }
     }
-  } catch (e) { return res.status(500).json({ error: e.message }); }
-  if (!entries.length) return res.status(400).json({ error: date + ' 的存档是空的' });
+  } catch (e) { return res.status(500).json({ ok: false, error: '读取存档失败：' + e.message }); }
+  if (!entries.length) return res.status(400).json({ ok: false, error: date + ' 的存档没有可用记录' + (invalidLines ? '（' + invalidLines + ' 行无效数据）' : '') });
 
-  const r = buildReportFromEntries(entries, { reason: '存档 ' + date, idPrefix: date.replace(/-/g, '') });
-  if (!r) return res.status(400).json({ error: '生成失败' });
-  res.json({ ok: true, report: r });
+  const idPrefix = date.replace(/-/g, '');
+  try {
+    if (fs.existsSync(REPORTS_DIR)) {
+      const files = fs.readdirSync(REPORTS_DIR).filter(name => name.startsWith('report-' + idPrefix + '-') && name.endsWith('.json'));
+      for (const name of files) {
+        try {
+          const existing = JSON.parse(fs.readFileSync(path.join(REPORTS_DIR, name), 'utf8'));
+          if (existing && existing.reason === '存档 ' + date) return res.json({ ok: true, existing: true, report: existing, skippedInvalidLines: invalidLines });
+        } catch (e) { /* 忽略损坏的旧报告 */ }
+      }
+    }
+    const report = buildReportFromEntries(entries, { reason: '存档 ' + date, idPrefix });
+    if (!report) return res.status(400).json({ ok: false, error: '没有可用于生成报告的有效数据' });
+    return res.json({ ok: true, report, skippedInvalidLines: invalidLines });
+  } catch (e) {
+    pushLog('error', '[复盘] 从存档生成报告失败：' + e.message);
+    return res.status(500).json({ ok: false, error: '生成报告失败：' + e.message });
+  }
 });
 
 // ====== 违规档案（阶梯处罚的依据，持久化） ======
