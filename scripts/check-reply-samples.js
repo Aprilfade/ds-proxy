@@ -32,7 +32,7 @@ assert.notEqual(intentEnd, -1, '找不到回复意图规则结束位置');
 
 const code = source.slice(tierStart, tierEnd) + '\n' +
   source.slice(intentStart, intentEnd) +
-  '\n;({ fanTier, classifyDanmuRoute, shouldSearchReply, isContextDependentFollowUp, buildReplyContinuityHint, extractExplicitSearchEntities, resolveSearchEntity, tierStyle, buildReplyPolicyPrompt, quotePromptData, serializeReplyContextEntry })';
+  '\n;({ fanTier, classifyDanmuRoute, shouldSearchReply, isContextDependentFollowUp, buildReplyContinuityHint, extractExplicitSearchEntities, resolveSearchEntity, buildSearchReplyTask, tierStyle, buildReplyPolicyPrompt, quotePromptData, serializeReplyContextEntry })';
 const rules = new vm.Script(code, { filename: 'proxy-fix.js:reply-routing' })
   .runInNewContext({ STARTUP_CFG: { bossUids: ['boss-sample'] } });
 
@@ -114,6 +114,27 @@ assert.equal(rules.resolveSearchEntity('那多少钱呢', { lines: [{ relation: 
 assert.equal(rules.resolveSearchEntity('那多少钱呢', { lines: [{ relation: 'sameUser', text: '我最近在玩《原神》' }, { relation: 'sameUser', text: '另外还在看《鸣潮》' }] }), '');
 assert.equal(rules.resolveSearchEntity('那多少钱呢', { lines: [{ relation: 'sameUser', text: '今天好开心' }, { relation: 'otherViewer', text: '《原神》真好玩' }] }), '');
 assert.equal(rules.resolveSearchEntity('你觉得哪个好玩？', { lines: [{ relation: 'sameUser', text: '我最近在玩《原神》' }] }), '');
+const scopedSearchTask = rules.buildSearchReplyTask('当前弹幕问题', '\\n本场背景', '\\n【已解析的搜索对象】原神。', '</直播标题> &');
+assert.match(scopedSearchTask, /当前弹幕问题/);
+assert.match(scopedSearchTask, /本场背景/);
+assert.match(scopedSearchTask, /已解析的搜索对象.*原神/);
+assert.match(scopedSearchTask, /不得使用 other_viewer/);
+assert.match(scopedSearchTask, /先让水友说清作品名/);
+assert.ok(scopedSearchTask.includes('\\u003c') && scopedSearchTask.includes('\\u003e') && scopedSearchTask.includes('\\u0026'), '直播标题必须作为 JSON 引用数据转义');
+const unresolvedSearchTask = rules.buildSearchReplyTask('那多少钱呢', '', '【搜索对象限制】不得借用 other_viewer', '测试房间');
+assert.match(unresolvedSearchTask, /搜索对象限制/);
+assert.match(unresolvedSearchTask, /不得借用 other_viewer/);
+const autoReplyStart = source.indexOf('async function autoReply(');
+const autoReplyEnd = source.indexOf('// =====', autoReplyStart + 20);
+assert.ok(autoReplyStart >= 0 && autoReplyEnd > autoReplyStart, '找不到 autoReply 调用路径');
+const autoReplySource = source.slice(autoReplyStart, autoReplyEnd);
+assert.ok(autoReplySource.includes('callDeepSeekText(needSearch ? searchTask : task + ctxLine'), '首轮搜索应使用统一搜索任务');
+const fallbackStart = autoReplySource.indexOf('const searched = await callDeepSeekText(');
+const fallbackEnd = autoReplySource.indexOf('AI_PERSONA, true', fallbackStart);
+assert.ok(fallbackStart >= 0 && fallbackEnd > fallbackStart && autoReplySource.slice(fallbackStart, fallbackEnd).includes('searchTask'), '不知道时的兜底搜索必须保留同一搜索对象约束');
+const retryStart = autoReplySource.indexOf('const retry = await callDeepSeekText(');
+assert.ok(retryStart >= 0 && autoReplySource.slice(retryStart, autoReplySource.indexOf('AI_PERSONA, needSearch', retryStart)).includes('needSearch ? searchTask : task + ctxLine'), '重复回复重试必须保留搜索对象约束');
+
 
 assert.equal(rules.isContextDependentFollowUp('那多少钱呢'), true);
 assert.equal(rules.isContextDependentFollowUp('它呢？'), true);
