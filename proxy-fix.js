@@ -3193,9 +3193,18 @@ const recentDanmu = new Map();
 function isDuplicate(uid, text) {
   const key = `${uid}|${text}`;
   const now = Date.now();
-  const last = getRecentMapValue(recentDanmu, key, RECENT_DANMU_DUPLICATE_WINDOW_MS, now);
-  if (last !== undefined) return true;
-  setRecentMapValue(recentDanmu, key, now, RECENT_DANMU_TTL_MS, RECENT_DANMU_MAX, now);
+  const last = recentDanmu.get(key);
+  if (last !== undefined && now - last < RECENT_DANMU_DUPLICATE_WINDOW_MS) {
+    recentDanmu.delete(key);
+    recentDanmu.set(key, last);
+    return true;
+  }
+  if (last !== undefined) recentDanmu.delete(key);
+  for (const [existingKey, at] of recentDanmu) {
+    if (!Number.isFinite(at) || now - at >= RECENT_DANMU_TTL_MS) recentDanmu.delete(existingKey);
+  }
+  recentDanmu.set(key, now);
+  while (recentDanmu.size > RECENT_DANMU_MAX) recentDanmu.delete(recentDanmu.keys().next().value);
   return false;
 }
 
