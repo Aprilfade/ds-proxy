@@ -3184,15 +3184,27 @@ function onRoomBlock(json) {
   } catch (e) { /* 忽略 */ }
 }
 
-// 同一 uid 同一句话 15 秒内只处理一次
+// 同一 uid 同一句话 15 秒内只处理一次；缓存同时受 TTL 与硬容量约束。
 const recentDanmu = new Map();
+const RECENT_DANMU_TTL_MS = 60000;
+const RECENT_DANMU_DUPLICATE_WINDOW_MS = 15000;
+const RECENT_DANMU_MAX = 5000;
+
 function isDuplicate(uid, text) {
   const key = `${uid}|${text}`;
   const now = Date.now();
   const last = recentDanmu.get(key);
-  if (last && now - last < 15000) return true;
+  if (last !== undefined && now - last < RECENT_DANMU_DUPLICATE_WINDOW_MS) {
+    recentDanmu.delete(key);
+    recentDanmu.set(key, last);
+    return true;
+  }
+  if (last !== undefined) recentDanmu.delete(key);
+  for (const [existingKey, at] of recentDanmu) {
+    if (!Number.isFinite(at) || now - at >= RECENT_DANMU_TTL_MS) recentDanmu.delete(existingKey);
+  }
   recentDanmu.set(key, now);
-  if (recentDanmu.size > 500) { for (const [k, t] of recentDanmu) if (now - t > 60000) recentDanmu.delete(k); }
+  while (recentDanmu.size > RECENT_DANMU_MAX) recentDanmu.delete(recentDanmu.keys().next().value);
   return false;
 }
 
