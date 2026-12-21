@@ -5305,13 +5305,7 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label" title="命中违禁词后再让 AI 判一次，减少误杀">
         <span>AI复核</span>
-        <span class="switch-state" ari<section class="runtime-status" aria-label="系统连接状态" aria-live="polite">
-  <span class="status-pill" id="statusBiliWatch" data-state="pending"><i class="status-dot"></i>直播间监听 <b>检查中</b></span>
-  <span class="status-pill" id="statusBiliRole" data-state="pending"><i class="status-dot"></i>B站权限 <b>检查中</b></span>
-  <span class="status-pill" id="statusPanelStream" data-state="pending"><i class="status-dot"></i>面板实时通道 <b>连接中</b></span>
-  <span class="status-pill" id="statusBiliCookie" data-state="pending"><i class="status-dot"></i>B站 Cookie <b>检查中</b></span>
-</section>
-a-hidden="true">已关闭</span>
+        <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleAiReview">
           <span class="slider"></span>
@@ -5329,8 +5323,7 @@ a-hidden="true">已关闭</span>
       <section class="control-group" aria-label="监听与记录">
         <h2 class="control-group-title">监听与记录</h2>
       <label class="switch-label">
-   
-<div id="settingsFeedback" class="settings-feedback" role="status" aria-live="polite" aria-atomic="true"></div>     <span>全量弹幕</span>
+        <span>全量弹幕</span>
         <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleWatch">
@@ -5346,9 +5339,16 @@ a-hidden="true">已关闭</span>
         </div>
       </label>
       </section>
+      <div id="settingsFeedback" class="settings-feedback" role="status" aria-live="polite" aria-atomic="true"></div>
     </div>  </div>
   <div class="status" id="conn">实时连接中</div>
 </header>
+<section class="runtime-status" aria-label="系统连接状态" aria-live="polite">
+  <span class="status-pill" id="statusBiliWatch" data-state="pending"><i class="status-dot"></i>直播间监听 <b>检查中</b></span>
+  <span class="status-pill" id="statusBiliRole" data-state="pending"><i class="status-dot"></i>B站权限 <b>检查中</b></span>
+  <span class="status-pill" id="statusPanelStream" data-state="pending"><i class="status-dot"></i>面板实时通道 <b>连接中</b></span>
+  <span class="status-pill" id="statusBiliCookie" data-state="pending"><i class="status-dot"></i>B站 Cookie <b>检查中</b></span>
+</section>
 <section class="hud-deck" aria-label="实时遥测概览"><div class="hud-wing"><div class="hud-stat"><small>01 / 已收弹幕</small><strong id="hudDanmu">0</strong></div><div class="hud-stat"><small>02 / AI 回复</small><strong id="hudAi">0</strong></div></div><div class="hud-core"><i class="hud-ring" aria-hidden="true"></i><i class="hud-ring" aria-hidden="true"></i><i class="hud-ring" aria-hidden="true"></i><div class="hud-core-label">NEURAL<strong>CORE</strong>CONTROL</div></div><div class="hud-wing"><div class="hud-stat"><small>03 / 直播状态</small><strong id="hudLive">--</strong></div><div class="hud-stat"><small>04 / 待解禁</small><strong id="hudPending">0</strong></div></div></section>
 <section class="telemetry-panel" aria-label="实时增量趋势"><div class="telemetry-head"><h2>实时信号 / TELEMETRY</h2><div class="telemetry-legend"><span>● 弹幕 <b id="trendDanmu">--</b></span><span>● AI 回复 <b id="trendAi">--</b></span></div></div><svg viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="最近采样的弹幕和 AI 回复增量"><g stroke="#4b7590" opacity=".35"><path d="M0 10H600 M0 35H600 M0 60H600 M0 85H600 M0 110H600"/></g><polyline id="trendDanmuLine" stroke="#6af4ff"/><polyline id="trendAiLine" stroke="#d0a4ff"/></svg><small id="trendNote">等待首次有效采样 · 每 5 秒采样，最多 60 个点</small></section>
 <main class="command-grid">
