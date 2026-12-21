@@ -29,6 +29,7 @@ const { resolveMineDir } = require('./scripts/mine-dir');
 const { fetchBufferWithTimeout } = require('./scripts/fetch-buffer-timeout');
 const { writeCheckpoint, readCheckpoint, removeCheckpoint, recordViolationStats, recordSessionUsage, createEmptySessionUsage } = require('./session-checkpoint');
 const { createReportRetryController } = require('./report-retry');
+const { createPendingUnbanPersistence } = require('./pending-unban-persistence');
 const { persistCheckpointWithRetry } = require('./shutdown-checkpoint');
 
 // 集成测试模式：只在独立测试进程启用，禁止读取/写入运行时文件或访问外部服务。
@@ -1719,9 +1720,13 @@ function writeFileAtomically(filePath, content) {
   }
 }
 
+const pendingUnbanPersistence = createPendingUnbanPersistence({
+  write: () => writeFileAtomically(BAN_STATE_FILE, JSON.stringify(pendingUnbans, null, 2)),
+  isClosing: () => shutdownRequested,
+  onError: error => pushLog('error', `[场控] 保存解禁队列失败，将重试: ${error.message}`)
+});
 function savePendingUnbans() {
-  try { writeFileAtomically(BAN_STATE_FILE, JSON.stringify(pendingUnbans, null, 2)); }
-  catch (e) { pushLog('error', `[场控] 保存解禁队列失败: ${e.message}`); }
+  return pendingUnbanPersistence.save();
 }
 
 async function fetchSilentPage(ps) {
@@ -7273,6 +7278,7 @@ if (HTTPS_PORT > 0 && fs.existsSync(CERT_PATH)) {
 function shutdown(signal) {
   if (shutdownPromise) return shutdownPromise;
   shutdownRequested = true;
+  pendingUnbanPersistence.cancel();
   cancelScheduledUnbansOnShutdown();
   if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
   sessionCheckpointTimer = null;
@@ -7334,6 +7340,10 @@ function shutdown(signal) {
     // 解禁 POST 可能正在等待 B 站响应；先等它完成并持久化结果，再关闭服务。
     // 超时则继续安全退出，未确认记录仍保留在本地队列供重启恢复。
     await waitForUnbansInFlightOnShutdown();
+    if (!pendingUnbanPersistence.flush(3)) {
+      console.error('[系统] 待解禁队列最终写盘失败；旧文件已保留，进程将以非零状态退出');
+      process.exitCode = 1;
+    }
 
     if (usageDirty) saveUsage();
 
