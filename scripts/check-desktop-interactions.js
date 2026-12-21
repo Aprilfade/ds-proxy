@@ -492,7 +492,7 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
       const button = page.locator('#genBtn');
       const first = button.click();
       stage = '等待生成按钮锁定';
-      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === true, { timeout: 8000 });
+      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === true, undefined, { timeout: 8000 });
       stage = '等待生成 API 请求';
       await Promise.race([firstRouteStarted, new Promise((_, reject) => setTimeout(() => reject(new Error('生成 API 路由未命中')), 8000))]);
       assert.equal(await button.innerText(), '生成中...');
@@ -500,18 +500,18 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
       releaseFirst();
       await first;
       stage = '等待首次生成按钮恢复';
-      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === false, { timeout: 8000 });
+      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === false, undefined, { timeout: 8000 });
       stage = '确认首次生成成功反馈';
       assert.match(await page.locator('#hint').innerText(), /生成成功/);
       stage = '重复生成返回已有报告';
       await button.click();
-      await page.waitForFunction(() => document.getElementById('hint').textContent.includes('原报告'), { timeout: 8000 });
+      await page.waitForFunction(() => document.getElementById('hint').textContent.includes('原报告'), undefined, { timeout: 8000 });
       stage = 'HTTP 失败恢复';
       await button.click();
-      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === false && document.getElementById('hint').textContent.includes('存档为空'), { timeout: 8000 });
+      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === false && document.getElementById('hint').textContent.includes('存档为空'), undefined, { timeout: 8000 });
       stage = '网络失败恢复';
       await button.click();
-      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === false && document.getElementById('hint').textContent.includes('网络'), { timeout: 8000 });
+      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === false && document.getElementById('hint').textContent.includes('网络'), undefined, { timeout: 8000 });
       assert.equal(postCount, 4);
       console.log('通过 交互 /reports 生成：请求锁、防重复报告、HTTP 错误与网络失败恢复（API 已拦截）');
     } catch (error) {
