@@ -100,9 +100,54 @@ async function checkDashboardLogWorkbench(browser, baseUrl, failures) {
   }
 }
 
+async function checkDashboardRuntimeStatuses(browser, baseUrl, failures) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  let watchCalls = 0;
+  let streamCalls = 0;
+  await page.route('**/api/danmu-watch', route => {
+    watchCalls++;
+    const disabled = watchCalls > 1;
+    return route.fulfill({ json: {
+      enabled: !disabled, connected: !disabled, realRoomId: '10001',
+      liveStatus: 1, danmuCount: 12, scExempt: 0,
+      loginMode: disabled ? 'login' : 'anon',
+      lastError: disabled ? '监听已暂停' : '',
+      lastDanmu: '测试弹幕', aiReply: { sent: 2, lastReply: '测试回复' }
+    } });
+  });
+  await page.route('**/api/health', route => route.fulfill({ json: {
+    cookie: { ok: false, msg: '模拟凭据失效' }, panel: { password: true }, uptime: 10
+  } }));
+  await page.route('**/events', route => {
+    streamCalls++;
+    return route.abort();
+  });
+  try {
+    await page.goto(baseUrl + '/dashboard', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.querySelector('#statusBiliWatch b')?.textContent === '已连接');
+    await page.waitForFunction(() => document.querySelector('#statusBiliCookie b')?.textContent === '已失效');
+    assert.equal(await page.locator('#statusBiliRole b').innerText(), '游客身份');
+    assert.equal(await page.locator('#statusBiliRole').getAttribute('data-state'), 'warn');
+    assert.equal(await page.locator('#statusBiliCookie').getAttribute('data-state'), 'bad');
+    await page.waitForFunction(() => document.querySelector('#statusPanelStream')?.dataset.state === 'warn', { timeout: 10000 });
+    await page.waitForFunction(() => document.querySelector('#statusBiliWatch b')?.textContent === '监听已关闭', { timeout: 10000 });
+    assert.equal(await page.locator('#statusBiliWatch').getAttribute('data-state'), 'bad');
+    assert.equal(await page.locator('#statusBiliRole b').innerText(), '房管身份');
+    assert.equal(await page.locator('#statusBiliRole').getAttribute('data-state'), 'ok');
+    assert.ok(streamCalls >= 1, 'SSE 应启动并进入断线反馈状态');
+    console.log('通过 交互 /dashboard 运行状态：B站监听、游客/房管权限、SSE 断线反馈与 Cookie 失效分离呈现');
+  } catch (error) {
+    failures.push('交互 /dashboard 运行状态：' + error.message);
+  } finally {
+    await context.close();
+  }
+}
+
 async function runDesktopInteractionChecks(browser, baseUrl, failures) {
   await checkDashboardFeatureControls(browser, baseUrl, failures);
   await checkDashboardLogWorkbench(browser, baseUrl, failures);
+  await checkDashboardRuntimeStatuses(browser, baseUrl, failures);
   // 词库：模拟 API，验证搜索过滤和批量导入请求体，不写真实词库。
   {
     const context = await browser.newContext();
