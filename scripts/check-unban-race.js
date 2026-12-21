@@ -51,6 +51,7 @@ const outcome = new vm.Script(source.slice(outcomeStart, outcomeEnd) +
     savePendingUnbans: () => { saves++; },
     armUnban: item => armed.push({ ...item }),
     pushLog: () => {},
+    shutdownRequested: false,
     Date
   });
 const uncertain = { ...pending[0] };
