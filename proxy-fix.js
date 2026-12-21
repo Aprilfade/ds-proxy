@@ -5319,23 +5319,55 @@ a-hidden="true">已关闭</span>
   toggleDanmuLog.addEventListener('change', () => updateSettings('enableDanmuLog', toggleDanmuLog.checked, toggleDanmuLog));
 
   // 切换监听房间
+  let roomOperationPending = false;
+
+  function setRoomOperationPending(pending) {
+    roomOperationPending = pending;
+    const button = document.getElementById('roomBtn');
+    if (button) button.disabled = pending;
+    const input = document.getElementById('roomInput');
+    if (input) input.disabled = pending;
+    const chips = document.getElementById('roomChips');
+    if (chips) {
+      chips.style.pointerEvents = pending ? 'none' : '';
+      chips.style.opacity = pending ? '0.6' : '';
+      chips.setAttribute('aria-busy', pending ? 'true' : 'false');
+    }
+  }
+
+  async function postRoomSettings(payload) {
+    const response = await fetch('/api/settings', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload)
+    });
+    let data = {};
+    try { data = await response.json(); } catch (e) {}
+    if (!response.ok || !data.success) {
+      throw new Error(data.error || ('HTTP ' + response.status));
+    }
+    if (!Array.isArray(data.roomHistory)) {
+      throw new Error('服务端未返回有效的房间历史，无法确认操作结果');
+    }
+    return data;
+  }
+
   async function doSwitchRoom(v) {
     v = String(v || '').trim();
     if (!v) return alert('先填房间号');
+    if (roomOperationPending) return;
     if (!confirm('确定把监听切到房间 ' + v + ' 吗？会断开当前房间')) return;
+    setRoomOperationPending(true);
     try {
-      const r = await fetch('/api/settings', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ roomId: v })
-      });
-      const d = await r.json();
-      if (d.success) {
-        alert('已切到房间 ' + v + '（真实房间号 ' + (d.realRoomId || '?') + '）');
-        refreshWatch();
-        loadSettings();
-      } else {
-        alert('切换失败：' + (d.error || ''));
-      }
-    } catch (e) { alert('切换失败：' + e.message); }
+      const data = await postRoomSettings({ roomId: v });
+      renderRoomChips(data.roomHistory, data.roomId);
+      alert('已切到房间 ' + v + '（真实房间号 ' + (data.realRoomId || '?') + '）');
+      refreshWatch();
+      loadSettings();
+    } catch (error) {
+      alert('切换失败，当前房间状态未确认：' + (error.message || '网络错误'));
+    } finally {
+      setRoomOperationPending(false);
+    }
   }
 
   document.getElementById('roomBtn').addEventListener('click', () => {
@@ -5358,41 +5390,49 @@ a-hidden="true">已关闭</span>
       x.className = 'room-x';
       x.textContent = '✕';
       x.title = '从历史里删除（不会断开当前房间）';
-      x.onclick = (ev) => { ev.stopPropagation(); removeRoomFromHistory(item.id); };
+      x.onclick = (event) => {
+        event.stopPropagation();
+        removeRoomFromHistory(item.id);
+      };
       chip.appendChild(x);
-
       chip.onclick = () => doSwitchRoom(item.id);
       box.appendChild(chip);
     });
 
     if ((list || []).length > 0) {
-      const clr = document.createElement('span');
-      clr.className = 'room-chip clear';
-      clr.textContent = '清空历史';
-      clr.onclick = clearRoomHistory;
-      box.appendChild(clr);
+      const clear = document.createElement('span');
+      clear.className = 'room-chip clear';
+      clear.textContent = '清空历史';
+      clear.onclick = clearRoomHistory;
+      box.appendChild(clear);
     }
   }
 
   async function removeRoomFromHistory(id) {
+    if (roomOperationPending) return;
+    setRoomOperationPending(true);
     try {
-      const r = await fetch('/api/settings', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ removeRoom: id })
-      });
-      const d = await r.json();
-      if (d.success) renderRoomChips(d.roomHistory, d.roomId);
-    } catch (e) { alert('删除失败：' + e.message); }
+      const data = await postRoomSettings({ removeRoom: id });
+      renderRoomChips(data.roomHistory, data.roomId);
+    } catch (error) {
+      alert('删除房间历史失败，原列表已保留：' + (error.message || '网络错误'));
+    } finally {
+      setRoomOperationPending(false);
+    }
   }
 
   async function clearRoomHistory() {
+    if (roomOperationPending) return;
     if (!confirm('清空所有房间历史？')) return;
+    setRoomOperationPending(true);
     try {
-      const r = await fetch('/api/settings', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ clearRooms: true })
-      });
-      const d = await r.json();
-      if (d.success) renderRoomChips(d.roomHistory, d.roomId);
-    } catch (e) { alert('清空失败：' + e.message); }
+      const data = await postRoomSettings({ clearRooms: true });
+      renderRoomChips(data.roomHistory, data.roomId);
+    } catch (error) {
+      alert('清空房间历史失败，原列表已保留：' + (error.message || '网络错误'));
+    } finally {
+      setRoomOperationPending(false);
+    }
   }
 
   async function refreshViolations() {

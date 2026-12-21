@@ -255,12 +255,90 @@ async function checkDashboardTestBanFeedback(browser, baseUrl, failures) {
   }
 }
 
+async function checkDashboardRoomManagementFeedback(browser, baseUrl, failures) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  let writes = 0;
+  let roomHistory = [{ id: '10001', name: '当前房间' }, { id: '10002', name: '历史房间' }];
+  await page.route('**/api/**', async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/settings' && route.request().method() === 'POST') {
+      writes++;
+      if (writes === 1) return route.fulfill({ status: 500, json: { success: false, error: '模拟切换失败' } });
+      if (writes === 2) return route.abort('failed');
+      if (writes === 3) return route.fulfill({ json: { success: true, roomId: '10001', roomHistory } });
+      if (writes === 4) return route.fulfill({ status: 500, json: { success: false, error: '模拟删除失败' } });
+      if (writes === 5) return route.fulfill({ json: { success: true, roomId: '10001', roomHistory: [{ id: '10001', name: '当前房间' }] } });
+      if (writes === 6) return route.fulfill({ json: { success: true, roomId: '10001', roomHistory: [] } });
+    }
+    if (url.pathname === '/api/settings') return route.fulfill({ json: {
+      enableAutoBan: false, enableWarning: false, enableDanmuWatch: true,
+      enableAiReplyAll: false, enableKeywordReply: false, enableLadder: false,
+      enableIdleChat: false, enableReplyVeteran: false, enableReplyBoss: false,
+      enableAttackGuard: false, enableLiveLearn: false, enableAiReview: false,
+      enableUnbanNotice: false, enableDanmuLog: false,
+      ladderMinutes: [0, 10, 60, 1440], attackLadderMinutes: [0, 10, 60, 1440],
+      roomId: '10001', roomHistory
+    } });
+    if (url.pathname === '/api/danmu-watch') return route.fulfill({ json: { enabled: true, connected: true, loginMode: 'login', liveStatus: 1, danmuCount: 0 } });
+    if (url.pathname === '/api/health') return route.fulfill({ json: { cookie: { ok: true }, panel: { password: false }, uptime: 10 } });
+    if (url.pathname === '/api/bans') return route.fulfill({ json: { pending: [], records: [] } });
+    if (url.pathname === '/api/violations') return route.fulfill({ json: { list: [] } });
+    if (url.pathname === '/api/usage') return route.fulfill({ json: {} });
+    if (url.pathname === '/api/words') return route.fulfill({ json: { words: [] } });
+    return route.fulfill({ json: {} });
+  });
+  await page.route('**/events', route => route.abort());
+  page.on('dialog', dialog => dialog.accept());
+  try {
+    await page.goto(baseUrl + '/dashboard', { waitUntil: 'domcontentloaded' });
+    await page.locator('#roomBtn').waitFor({ state: 'attached' });
+    const button = page.locator('#roomBtn');
+    const input = page.locator('#roomInput');
+    await input.fill('10003');
+    const first = button.click();
+    await page.waitForFunction(() => document.getElementById('roomBtn')?.disabled === true);
+    await first;
+    await page.waitForFunction(() => document.getElementById('roomBtn')?.disabled === false);
+    assert.equal(await button.isDisabled(), false, '切换失败后按钮必须恢复');
+    assert.equal(await input.isDisabled(), false, '切换失败后输入框必须恢复');
+    assert.equal(await page.locator('#roomChips .room-chip:not(.clear)').count(), 2, '切换失败不能清空历史列表');
+
+    await button.click();
+    await page.waitForFunction(() => document.getElementById('roomBtn')?.disabled === false);
+    assert.equal(await button.isDisabled(), false, '网络失败后按钮必须恢复');
+    assert.equal(await page.locator('#roomChips .room-chip:not(.clear)').count(), 2);
+
+    await button.click();
+    await page.waitForFunction(() => document.getElementById('roomBtn')?.disabled === false);
+    assert.equal(await page.locator('#roomChips .room-chip:not(.clear)').count(), 2);
+
+    await page.locator('#roomChips .room-x').last().click();
+    await page.waitForFunction(() => document.getElementById('roomChips')?.getAttribute('aria-busy') === 'false');
+    assert.equal(await page.locator('#roomChips .room-chip:not(.clear)').count(), 2, '删除失败应保留原列表');
+    await page.locator('#roomChips .room-x').last().click();
+    await page.waitForFunction(() => document.getElementById('roomChips')?.getAttribute('aria-busy') === 'false' && document.querySelectorAll('#roomChips .room-chip:not(.clear)').length === 1);
+    assert.equal(await page.locator('#roomChips .room-chip:not(.clear)').count(), 1, '删除成功应更新列表');
+
+    await page.locator('#roomChips .room-chip.clear').click();
+    await page.waitForFunction(() => document.getElementById('roomChips')?.getAttribute('aria-busy') === 'false' && document.querySelectorAll('#roomChips .room-chip:not(.clear)').length === 0);
+    assert.equal(await page.locator('#roomChips .room-chip:not(.clear)').count(), 0, '清空成功应移除历史列表');
+    assert.equal(writes, 6);
+    console.log('通过 交互 /dashboard 房间管理：请求锁定、切换 HTTP/网络失败、删除失败保留、删除与清空成功');
+  } catch (error) {
+    failures.push('交互 /dashboard 房间管理：' + error.message);
+  } finally {
+    await context.close();
+  }
+}
+
 async function runDesktopInteractionChecks(browser, baseUrl, failures) {
   await checkDashboardFeatureControls(browser, baseUrl, failures);
   await checkDashboardLogWorkbench(browser, baseUrl, failures);
   await checkDashboardRuntimeStatuses(browser, baseUrl, failures);
   await checkDashboardSettingsSaveFeedback(browser, baseUrl, failures);
   await checkDashboardTestBanFeedback(browser, baseUrl, failures);
+  await checkDashboardRoomManagementFeedback(browser, baseUrl, failures);
   // 词库：模拟 API，验证搜索过滤和批量导入请求体，不写真实词库。
   {
     const context = await browser.newContext();
