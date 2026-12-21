@@ -35,7 +35,7 @@ const code = source.slice(start, end);
   assert.equal(queue.enqueueAdminTask('禁言', async () => executed.push('ban-1'), true), true);
   assert.equal(queue.enqueueAdminTask('护主禁言', async () => executed.push('ban-2'), true), true);
   assert.equal(queue.adminQueue.length, 102, '关键场控任务不得因互动队列满而丢弃');
-  assert.deepEqual(queue.adminQueue.slice(0, 2).map(x => x.label), ['禁言', '护主禁言'],
+  assert.equal(queue.adminQueue.slice(0, 2).map(x => x.label).join(','), '禁言,护主禁言',
     '关键场控任务应 FIFO 排队');
   assert.equal(queue.adminQueue[0].critical, true);
 
