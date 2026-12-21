@@ -27,6 +27,7 @@ const { truncateLogIfNeeded } = require('./scripts/log-rotation');
 const { sanitizeSensitiveText } = require('./scripts/sanitize-log');
 const { resolveMineDir } = require('./scripts/mine-dir');
 const { fetchBufferWithTimeout } = require('./scripts/fetch-buffer-timeout');
+const { writeCheckpoint, readCheckpoint, removeCheckpoint } = require('./session-checkpoint');
 
 // 集成测试模式：只在独立测试进程启用，禁止读取/写入运行时文件或访问外部服务。
 const UI_INTEGRATION_TEST = process.env.UI_INTEGRATION_TEST === '1';
@@ -739,6 +740,42 @@ function pushFeed(entry) {
 // ====== 场次统计（复盘报告用） ======
 const REPORTS_DIR = path.join(__dirname, 'reports');
 let sessionStats = null;
+let sessionCheckpointTimer = null;
+const checkpointBlockedRooms = new Set();
+function sessionCheckpointSnapshot(stats) {
+  return { version: 1, roomId: String(stats.roomId), savedAt: Date.now(), stats: {
+    ...stats, userCounts: [...stats.userCounts.entries()], words: [...stats.words.entries()], hours: stats.hours.slice()
+  }};
+}
+function persistSessionCheckpoint(stats = sessionStats) {
+  if (!stats || !stats.roomId || checkpointBlockedRooms.has(String(stats.roomId))) return false;
+  try { writeCheckpoint(REPORTS_DIR, sessionCheckpointSnapshot(stats)); return true; }
+  catch (error) { pushLog('error', `[复盘] 场次检查点保存失败（房间 ${stats.roomId}）：${error.message}`); return false; }
+}
+function scheduleSessionCheckpoint() {
+  if (!sessionStats || checkpointBlockedRooms.has(String(sessionStats.roomId)) || sessionCheckpointTimer) return;
+  const target = sessionStats;
+  sessionCheckpointTimer = setTimeout(() => {
+    sessionCheckpointTimer = null;
+    if (sessionStats === target) persistSessionCheckpoint(target);
+  }, 2000);
+  if (sessionCheckpointTimer.unref) sessionCheckpointTimer.unref();
+}
+function restoreSessionCheckpoint() {
+  const roomId = String(ROOM_ID);
+  try {
+    const checkpoint = readCheckpoint(REPORTS_DIR, roomId);
+    if (!checkpoint) return;
+    const s = checkpoint.stats;
+    sessionStats = { ...s, userCounts: new Map(s.userCounts), words: new Map(s.words), hours: s.hours.slice() };
+    pushLog('req', `[复盘] 已恢复房间 ${roomId} 的未完成场次：弹幕 ${s.danmu} 条 / ${s.userCounts.size} 人`);
+  } catch (error) {
+    checkpointBlockedRooms.add(roomId);
+    pushLog('error', `[复盘] 房间 ${roomId} 的检查点无法恢复，已保留原文件且禁止自动覆盖：${error.message}`);
+  }
+}
+
+restoreSessionCheckpoint();
 
 function newSessionStats() {
   return {
@@ -772,14 +809,26 @@ function sessionTick(e) {
     for (const seg of cn) {
       for (let i = 0; i + 2 <= seg.length; i++) {
         const w = seg.slice(i, i + 2);
-        if (s.words.has(w)) {
-          s.words.set(w, s.words.get(w) + 1);
-        } else if (s.words.size < 5000) {
-          s.words.set(w, 1);
-        }
+        if (s.words.has(w)) s.words.set(w, s.words.get(w) + 1);
+        else if (s.words.size < 5000) s.words.set(w, 1);
       }
     }
   }
+  if (typeof scheduleSessionCheckpoint === 'function') scheduleSessionCheckpoint();
+}
+
+function findFinalizedSession(sessionKey) {
+  try {
+    if (!fs.existsSync(REPORTS_DIR)) return null;
+    for (const name of fs.readdirSync(REPORTS_DIR)) {
+      if (!/^report-[\d-]+\.json$/.test(name)) continue;
+      try {
+        const report = JSON.parse(fs.readFileSync(path.join(REPORTS_DIR, name), 'utf8'));
+        if (report && report.sessionKey === sessionKey) return report;
+      } catch (_) {}
+    }
+  } catch (error) { pushLog('error', `[复盘] 检查已发布报告失败：${error.message}`); }
+  return null;
 }
 
 function finalizeSessionStats(reason) {
@@ -790,6 +839,17 @@ function finalizeSessionStats(reason) {
     return null;
   }
   const end = Date.now();
+  const sessionKey = String(s.roomId) + ':' + String(s.startAt);
+  const existingReport = findFinalizedSession(sessionKey);
+  if (existingReport) {
+    try { removeCheckpoint(REPORTS_DIR, s.roomId); } catch (error) {
+      pushLog('error', `[复盘] 已存在报告，但检查点清理失败：${error.message}`);
+    }
+    if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
+    sessionCheckpointTimer = null;
+    sessionStats = null;
+    return existingReport;
+  }
   const topUsers = [...s.userCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(x => ({ name: x[0], count: x[1] }));
   const stop = new Set(['这个', '那个', '什么', '就是', '不是', '可以', '没有', '我们', '你们', '他们', '一个', '现在', '真的', '还是', '然后', '所以', '但是', '自己', '已经', '知道', '感觉', '有点']);
   const topWords = [...s.words.entries()]
@@ -799,6 +859,7 @@ function finalizeSessionStats(reason) {
 
   const report = {
     id: new Date(end).toISOString().replace(/[-:T]/g, '').slice(0, 14),
+    sessionKey,
     roomId: s.roomId,
     roomTitle: s.roomTitle,
     anchorUid: s.anchorUid,
@@ -823,6 +884,11 @@ function finalizeSessionStats(reason) {
   if (!saveReport(report)) {
     throw new Error('报告计算完成，但写入磁盘失败；请检查 reports 目录权限和磁盘空间');
   }
+  try { removeCheckpoint(REPORTS_DIR, s.roomId); } catch (error) {
+    pushLog('error', `[复盘] 报告已发布，但检查点清理失败（下次启动会按 sessionKey 去重）：${error.message}`);
+  }
+  if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
+  sessionCheckpointTimer = null;
   pushLog('req', `[复盘] 场次报告已生成：弹幕 ${report.danmu} 条 / ${report.users} 人 / 流水 ￥${report.income} / 违规 ${report.violations.total}（${report.reason || '手动'}）`);
   sessionUsage = { calls: 0, in: 0, out: 0 };
   sessionStats = newSessionStats();
@@ -3655,6 +3721,10 @@ async function switchRoom(newRoomId) {
   const switchGeneration = ++roomGeneration;
   connectAttemptSeq++; // 立即使尚未完成的旧连接准备流程失效
   ROOM_ID = id;
+  sessionStats = null;
+  if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
+  sessionCheckpointTimer = null;
+  restoreSessionCheckpoint();
   saveConfig({ roomId: id });
 
   // 断开旧连接
@@ -7075,6 +7145,9 @@ function shutdown(signal) {
   if (shutdownPromise) return shutdownPromise;
   shutdownRequested = true;
   cancelScheduledUnbansOnShutdown();
+  if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
+  sessionCheckpointTimer = null;
+  persistSessionCheckpoint();
   shutdownPromise = (async () => {
     console.log(`[系统] 收到 ${signal}，正在安全退出...`);
     wsState.enabled = false;
