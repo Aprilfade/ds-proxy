@@ -299,23 +299,29 @@ async function checkDashboardRoomManagementFeedback(browser, baseUrl, failures) 
     const first = button.click();
     await page.waitForFunction(() => document.getElementById('roomBtn')?.disabled === true);
     await first;
+    await page.waitForFunction(() => document.getElementById('roomBtn')?.disabled === false);
     assert.equal(await button.isDisabled(), false, '切换失败后按钮必须恢复');
     assert.equal(await input.isDisabled(), false, '切换失败后输入框必须恢复');
     assert.equal(await page.locator('#roomChips .room-chip').count(), 2, '切换失败不能清空历史列表');
 
     await button.click();
+    await page.waitForFunction(() => document.getElementById('roomBtn')?.disabled === false);
     assert.equal(await button.isDisabled(), false, '网络失败后按钮必须恢复');
     assert.equal(await page.locator('#roomChips .room-chip').count(), 2);
 
     await button.click();
+    await page.waitForFunction(() => document.getElementById('roomBtn')?.disabled === false);
     assert.equal(await page.locator('#roomChips .room-chip').count(), 2);
 
     await page.locator('#roomChips .room-x').last().click();
+    await page.waitForFunction(() => document.getElementById('roomChips')?.getAttribute('aria-busy') === 'false');
     assert.equal(await page.locator('#roomChips .room-chip').count(), 2, '删除失败应保留原列表');
     await page.locator('#roomChips .room-x').last().click();
+    await page.waitForFunction(() => document.getElementById('roomChips')?.getAttribute('aria-busy') === 'false' && document.querySelectorAll('#roomChips .room-chip').length === 1);
     assert.equal(await page.locator('#roomChips .room-chip').count(), 1, '删除成功应更新列表');
 
     await page.locator('#roomChips .room-chip.clear').click();
+    await page.waitForFunction(() => document.getElementById('roomChips')?.getAttribute('aria-busy') === 'false' && document.querySelectorAll('#roomChips .room-chip').length === 0);
     assert.equal(await page.locator('#roomChips .room-chip').count(), 0, '清空成功应移除历史列表');
     assert.equal(writes, 6);
     console.log('通过 交互 /dashboard 房间管理：请求锁定、切换 HTTP/网络失败、删除失败保留、删除与清空成功');
