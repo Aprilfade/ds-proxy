@@ -251,3 +251,32 @@ const latestIdFallback = selectLatestSilentRecord([
 ], 'uid-10');
 assert.equal(latestIdFallback.id, 101, 'ctime 缺失时应使用更大的记录 ID 作为回退');
 console.log('✓ 多条禁言记录：同一 uid 优先选择最新 ctime，缺失时按 ID 回退通过');
+
+const manualLookupStart = source.indexOf('function findPendingUnbanForManual');
+const manualLookupEnd = source.indexOf('// 手动解禁：传 tuid', manualLookupStart);
+assert.ok(manualLookupStart >= 0 && manualLookupEnd > manualLookupStart,
+  '找不到手动解禁待处理记录精确匹配函数');
+const findPendingUnbanForManual = new vm.Script(
+  source.slice(manualLookupStart, manualLookupEnd) +
+  '\n;({ findPendingUnbanForManual })'
+).runInNewContext({}).findPendingUnbanForManual;
+const sameUidPending = [
+  { recordId: 'older-record', tuid: 'uid-same', uname: '旧记录' },
+  { recordId: 'selected-record', tuid: 'uid-same', uname: '选中记录' },
+];
+assert.equal(
+  findPendingUnbanForManual(sameUidPending, 'uid-same', 'selected-record').recordId,
+  'selected-record',
+  '同时提供 tuid 与 recordId 时必须精确匹配选中的记录，不能先命中同 uid 的旧记录'
+);
+assert.equal(
+  findPendingUnbanForManual(sameUidPending, 'uid-same', '').recordId,
+  'older-record',
+  '仅提供 tuid 时保留兼容回退行为'
+);
+assert.equal(
+  findPendingUnbanForManual(sameUidPending, 'uid-same', 'missing-record'),
+  null,
+  '提供了不存在的 recordId 时不得静默回退到同 uid 的其他记录'
+);
+console.log('✓ 手动解禁：recordId 精确匹配优先、仅 uid 回退及错误 ID 不串记录通过');
