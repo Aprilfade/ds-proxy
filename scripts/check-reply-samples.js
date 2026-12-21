@@ -176,6 +176,45 @@ assert.equal(rules.resolveSearchEntity('那多少钱呢', { lines: [{ relation: 
 assert.equal(rules.resolveSearchEntity('那多少钱呢', { lines: [{ relation: 'sameUser', text: '我最近在玩《原神》' }, { relation: 'sameUser', text: '另外还在看《鸣潮》' }] }), '');
 assert.equal(rules.resolveSearchEntity('那多少钱呢', { lines: [{ relation: 'sameUser', text: '今天好开心' }, { relation: 'otherViewer', text: '《原神》真好玩' }] }), '');
 assert.equal(rules.resolveSearchEntity('你觉得哪个好玩？', { lines: [{ relation: 'sameUser', text: '我最近在玩《原神》' }] }), '');
+assert.equal(rules.resolveSearchEntity('那第二个多少钱？', {
+  lines: [{ relation: 'assistant', text: '可以试试《原神》和《鸣潮》' }]
+}), '鸣潮', '第二个应解析到鱼鱼猫上一条回复中的第二个作品');
+assert.equal(rules.resolveSearchEntity('那第一个多少钱？', {
+  lines: [{ relation: 'assistant', text: '可以试试《原神》和《鸣潮》' }]
+}), '原神', '第一个应解析到上一条回复中的第一个作品');
+assert.equal(rules.resolveSearchEntity('那后者多少钱？', {
+  lines: [{ relation: 'assistant', text: '可以试试《原神》和《鸣潮》' }]
+}), '鸣潮', '两项列表中的后者应解析到第二项');
+assert.equal(rules.resolveSearchEntity('那前者多少钱？', {
+  lines: [{ relation: 'assistant', text: '可以试试《原神》和《鸣潮》' }]
+}), '原神', '两项列表中的前者应解析到第一项');
+assert.equal(rules.resolveSearchEntity('那第三个多少钱？', {
+  lines: [{ relation: 'assistant', text: '《原神》和《鸣潮》' }]
+}), '', '序号超出候选数量时必须澄清');
+assert.equal(rules.resolveSearchEntity('那多少钱？', {
+  lines: [{ relation: 'assistant', text: '《原神》和《鸣潮》' }]
+}), '', '多个 assistant 候选但无序号时必须澄清');
+assert.equal(rules.resolveSearchEntity('那多少钱？', {
+  lines: [{ relation: 'assistant', text: '《原神》' }]
+}), '原神', 'assistant 回复中只有一个明确作品时可安全补全');
+assert.equal(rules.resolveSearchEntity('那第二个多少钱？', {
+  lines: [
+    { relation: 'assistant', text: '《原神》和《鸣潮》' },
+    { relation: 'assistant', text: '刚才还提到了《绝区零》' }
+  ]
+}), '绝区零', '只使用最近一条 assistant 回复，避免跨轮拼接候选');
+assert.equal(rules.resolveSearchEntity('那第二个多少钱？', {
+  lines: [
+    { relation: 'assistant', text: '《原神》和《鸣潮》' },
+    { relation: 'otherViewer', text: '《绝区零》也不错' }
+  ]
+}), '鸣潮', 'other_viewer 不得覆盖 assistant 列表顺序');
+assert.equal(rules.resolveSearchEntity('那第二个多少钱？', {
+  lines: [
+    { relation: 'sameUser', text: '我最近在玩《绝区零》' },
+    { relation: 'assistant', text: '《原神》和《鸣潮》' }
+  ]
+}), '鸣潮', '明确序号优先引用上一条 assistant 列表，而不是本人历史实体');
 const scopedSearchTask = rules.buildSearchReplyTask('当前弹幕问题', '\\n本场背景', '\\n【已解析的搜索对象】原神。', '</直播标题> &');
 assert.match(scopedSearchTask, /当前弹幕问题/);
 assert.match(scopedSearchTask, /本场背景/);
