@@ -24,6 +24,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { truncateLogIfNeeded } = require('./scripts/log-rotation');
+const { sanitizeSensitiveText } = require('./scripts/sanitize-log');
 
 // 集成测试模式：只在独立测试进程启用，禁止读取/写入运行时文件或访问外部服务。
 const UI_INTEGRATION_TEST = process.env.UI_INTEGRATION_TEST === '1';
@@ -340,6 +341,13 @@ let ROOM_ID = String(STARTUP_CFG.roomId || '31511973'); // 直播间号：数字
 const ADMIN_SESSDATA = process.env.BILI_SESSDATA || LOCAL_SECRETS.sessdata || '';
 const ADMIN_BILI_JCT = process.env.BILI_JCT || LOCAL_SECRETS.biliJct || '';
 
+// 日志与错误响应统一脱敏；仅使用内存中的运行时凭据，不读取额外文件。
+const RUNTIME_SECRET_VALUES = [PROXY_API_KEY, DEEPSEEK_API_KEY, ADMIN_SESSDATA, ADMIN_BILI_JCT, PANEL_SESSION_TOKEN]
+  .filter(value => typeof value === 'string' && value.length >= 4);
+function safeLogText(value) {
+  return sanitizeSensitiveText(value, RUNTIME_SECRET_VALUES);
+}
+
 
 // 同一账号两次场控操作之间的最小间隔，避免“发送弹幕频率过快”
 const ADMIN_SEND_GAP_MS = 6000;
@@ -518,12 +526,13 @@ if (logRotationTimer.unref) logRotationTimer.unref();
 
 function pushLog(type, message) {
   rotateProxyLogIfNeeded();
-  const entry = { time: new Date().toLocaleTimeString('zh-CN', { hour12: false }), type, message };
+  const safeMessage = safeLogText(message);
+  const entry = { time: new Date().toLocaleTimeString('zh-CN', { hour12: false }), type, message: safeMessage };
   logs.push(entry);
   if (logs.length > MAX_LOGS) logs.shift();
   const data = `data: ${JSON.stringify(entry)}\n\n`;
   clients.forEach(client => { try { client.write(data); } catch (e) { clients.delete(client); } });
-  console.log(`[${entry.time}] [${type}] ${message}`);
+  console.log(`[${entry.time}] [${type}] ${safeMessage}`);
 }
 
 // ====== 弹幕流（给「弹幕流」页面用，保留最近 600 条） ======
@@ -2702,7 +2711,7 @@ async function connectDanmuWs() {
   ws = socket;
 
   socket.onopen = () => {
-    if (process.env.DEBUG_WS === '1') console.error('[WSDEBUG open]', url, 'login=' + useLogin);
+    if (process.env.DEBUG_WS === '1') console.error('[WSDEBUG open]', safeLogText(url), 'login=' + useLogin);
     if (mySeq !== socketSeq) { try { socket.close(); } catch {} return; }
     try {
       socket.send(makePacket(7, JSON.stringify({
@@ -2733,11 +2742,11 @@ async function connectDanmuWs() {
   socket.onerror = ev => {
     const err = ev && ev.error;
     const detail = (err && (err.stack || err.message || String(err))) || (ev && ev.message) || (ev && ev.type) || 'unknown';
-    if (process.env.DEBUG_WS === '1') console.error('[WSDEBUG]', url, detail, err);
+    if (process.env.DEBUG_WS === '1') console.error('[WSDEBUG]', safeLogText(url), safeLogText(detail));
     if (mySeq === socketSeq) scheduleReconnect(`ws error: ${detail}`);
   };
   socket.addEventListener && socket.addEventListener('close', ev2 => {
-    if (process.env.DEBUG_WS === '1') console.error('[WSDEBUG close]', url, ev2.code, ev2.reason, ev2.wasClean);
+    if (process.env.DEBUG_WS === '1') console.error('[WSDEBUG close]', safeLogText(url), ev2.code, safeLogText(ev2.reason), ev2.wasClean);
   });
   socket.onclose = ev => { if (mySeq === socketSeq) { pushLog('error', `[弹幕] 连接关闭 code=${ev.code} reason=${ev.reason || '-'} clean=${ev.wasClean}`); scheduleReconnect(`closed ${ev.code || ''}`); } };
 }
@@ -2856,6 +2865,7 @@ async function handleChatActual(req, res) {
       const errText = await upstream.text().catch(() => '');
       let errMsg = `HTTP ${upstream.status}`;
       try { errMsg = JSON.parse(errText).error?.message || errMsg; } catch {}
+      errMsg = safeLogText(errMsg);
       pushLog('error', `上游错误: ${errMsg}`);
       res.status(upstream.status).json({ error: { message: errMsg } });
       return;
@@ -2875,6 +2885,7 @@ async function handleChatActual(req, res) {
     }
 
     if (responseJson.error) {
+      responseJson.error.message = safeLogText(responseJson.error.message);
       pushLog('error', `API错误: ${responseJson.error.message}`); res.status(500).json(responseJson); return;
     }
 
@@ -2891,8 +2902,9 @@ async function handleChatActual(req, res) {
       pushLog('error', '上游超时');
       if (!res.headersSent) res.status(504).json({ error: { message: 'upstream timeout' } });
     } else {
-      pushLog('error', '代理错误: ' + err.message);
-      if (!res.headersSent) res.status(500).json({ error: { message: 'proxy error: ' + err.message } });
+      const safeError = safeLogText(err && (err.message || err.stack) || err);
+      pushLog('error', '代理错误: ' + safeError);
+      if (!res.headersSent) res.status(500).json({ error: { message: 'proxy error: ' + safeError } });
     }
   }
 }
@@ -2909,7 +2921,7 @@ async function processQueue() {
   try {
     await handleChatActual(req, res);
   } catch (e) {
-    console.error('队列处理异常', e);
+    console.error('队列处理异常', safeLogText(e && (e.stack || e.message) || e));
   } finally {
     const cooldown = Math.floor(Math.random() * (COOLDOWN_MAX - COOLDOWN_MIN)) + COOLDOWN_MIN;
     pushLog('search', `[防风控] 冷却 ${(cooldown / 1000).toFixed(1)} 秒...`);
