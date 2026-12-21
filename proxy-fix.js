@@ -1433,6 +1433,7 @@ async function unbanByRecord(item, reason = 'auto') {
     }, BILI_REQUEST_TIMEOUT_MS);
     const j = parseBiliJson(buffer);
     if (j.code === 0) {
+      succeeded = true;
       pushLog('req', reason === 'manual'
         ? `[场控] 手动解禁 ${item.uname}${item.tuid ? '（' + item.tuid + '）' : ''}`
         : `[场控] 已自动解禁 ${item.uname}（到点解禁）`);
