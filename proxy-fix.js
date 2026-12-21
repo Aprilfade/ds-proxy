@@ -1438,7 +1438,7 @@ function normalizePendingUnbans(items, now = Date.now(), defaultDurationMs = BAN
 function loadPendingUnbans() {
   try {
     if (fs.existsSync(BAN_STATE_FILE)) {
-      const raw = fs.readFileSync(BAN_STATE_FILE, 'utf8').replace(/^\\uFEFF/, '');
+      const raw = fs.readFileSync(BAN_STATE_FILE, 'utf8').replace(/^\uFEFF/, '');
       const arr = JSON.parse(raw);
       if (!Array.isArray(arr)) {
         pushLog('error', '[场控] 解禁队列格式无效：根节点必须是数组');
