@@ -365,4 +365,107 @@ assert.match(manualRouteSource,
   '手动解禁 API 只有确认成功后才能返回 ok=true');
 console.log('✓ 手动解禁结果：成功返回 true，失败/超时/重复请求返回 false，API 不再误报成功');
 
+
+
+const inspectStart = source.indexOf('async function inspectSilentRecordById');
+const inspectEnd = source.indexOf('async function findSilentRecordById', inspectStart);
+assert.ok(inspectStart >= 0 && inspectEnd > inspectStart,
+  '找不到完整禁言列表核验函数');
+const inspectSource = source.slice(inspectStart, inspectEnd);
+async function inspectWithPages(pages, failureAt = 0) {
+  const calls = [];
+  const inspect = new vm.Script(inspectSource + '\n;({ inspectSilentRecordById })')
+    .runInNewContext({
+      fetchSilentPage: async pageNo => {
+        calls.push(pageNo);
+        if (pageNo === failureAt) throw new Error('simulated list timeout');
+        return pages[pageNo - 1];
+      }
+    }).inspectSilentRecordById;
+  return { result: await inspect('record-target'), calls };
+}
+const absentRecordScan = await inspectWithPages([
+  { code: 0, data: { total_page: 2, data: [{ id: 'older' }] } },
+  { code: 0, data: { total_page: 2, data: [{ id: 'newer' }] } }
+]);
+assert.deepEqual(absentRecordScan.result, { complete: true, record: null },
+  '遍历全部页面后确认 recordId 不存在，才允许判定已解禁');
+assert.deepEqual(absentRecordScan.calls, [1, 2],
+  '完整核验必须遍历服务端声明的所有页面');
+const foundRecordScan = await inspectWithPages([
+  { code: 0, data: { total_page: 2, data: [{ id: 'record-target' }] } },
+  { code: 0, data: { total_page: 2, data: [] } }
+]);
+assert.equal(foundRecordScan.result.complete, true);
+assert.equal(foundRecordScan.result.record.id, 'record-target',
+  '记录仍在禁言列表中时不得判定已解禁');
+const tooManyPagesScan = await inspectWithPages([
+  { code: 0, data: { total_page: 7, data: [] } }
+]);
+assert.equal(tooManyPagesScan.result.complete, false,
+  '超过安全分页上限时不得将未查到记录误判为已解禁');
+const malformedScan = await inspectWithPages([
+  { code: 0, data: { total_page: 1, data: 'not-an-array' } }
+]);
+assert.equal(malformedScan.result.complete, false,
+  '响应结构不完整时不得判定记录不存在');
+const failedPageScan = await inspectWithPages([
+  { code: 0, data: { total_page: 2, data: [] } },
+  { code: -1, message: 'list failed', data: { total_page: 2, data: [] } }
+]);
+assert.equal(failedPageScan.result.complete, false,
+  '任一分页失败时不得判定记录不存在');
+console.log('✓ 解禁状态核验：完整分页确认缺失、保留记录、超页/坏响应/请求失败均安全通过');
+
+const retryFunctionStart = source.indexOf('async function unbanByRecord');
+const retryFunctionEnd = source.indexOf('function armUnban', retryFunctionStart);
+const retryFunctionSource = source.slice(retryFunctionStart, retryFunctionEnd);
+async function runReconciledRetry(status) {
+  const requests = [];
+  const persisted = [];
+  const finished = [];
+  const sandbox = {
+    beginUnban: () => true,
+    pushLog: () => {},
+    inspectSilentRecordById: async () => status,
+    finishUnban: (recordId, succeeded) => finished.push({ recordId, succeeded }),
+    persistUnbanOutcome: (item, succeeded) => persisted.push({ recordId: item.recordId, succeeded }),
+    fetchBufferWithTimeout: async () => {
+      requests.push('POST');
+      return { buffer: { code: 0 } };
+    },
+    parseBiliJson: value => value,
+    URLSearchParams,
+    ROOM_ID: 'test-room',
+    ADMIN_BILI_JCT: 'test-csrf',
+    ADMIN_SESSDATA: 'test-session',
+    BILI_UA: 'test-agent',
+    BILI_REQUEST_TIMEOUT_MS: 1000,
+    enableUnbanNotice: false
+  };
+  const unbanByRecord = new vm.Script(retryFunctionSource + '\n;({ unbanByRecord })')
+    .runInNewContext(sandbox).unbanByRecord;
+  const result = await unbanByRecord({
+    recordId: 'record-target', tuid: 'uid-1', uname: '测试用户', retryCount: 1
+  }, 'auto');
+  return { result, requests, persisted, finished };
+}
+const reconciled = await runReconciledRetry({ complete: true, record: null });
+assert.equal(reconciled.result, true,
+  '完整列表确认记录已不存在时，重试应按已解禁完成');
+assert.deepEqual(reconciled.requests, [],
+  '已确认记录不存在时不得再发送重复解禁 POST');
+assert.deepEqual(reconciled.persisted, [
+  { recordId: 'record-target', succeeded: true }
+], '已核实完成后必须清除原待解禁记录');
+const stillBanned = await runReconciledRetry({ complete: true, record: { id: 'record-target' } });
+assert.equal(stillBanned.result, true);
+assert.deepEqual(stillBanned.requests, ['POST'],
+  '记录仍在禁言列表中时应继续对同一 recordId 执行解禁');
+const uncertainStatus = await runReconciledRetry({ complete: false, record: null, reason: 'page cap' });
+assert.equal(uncertainStatus.result, true);
+assert.deepEqual(uncertainStatus.requests, ['POST'],
+  '列表核验不完整时不得误判成功，应继续尝试原 recordId');
+console.log('✓ 不确定解禁重试：已确认消失时跳过重复 POST，仍禁言/状态不完整时保留原操作路径');
+
 })().catch(error => { console.error(error); process.exitCode = 1; });
