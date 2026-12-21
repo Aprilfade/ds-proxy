@@ -27,7 +27,7 @@ const { truncateLogIfNeeded } = require('./scripts/log-rotation');
 const { sanitizeSensitiveText } = require('./scripts/sanitize-log');
 const { resolveMineDir } = require('./scripts/mine-dir');
 const { fetchBufferWithTimeout } = require('./scripts/fetch-buffer-timeout');
-const { writeCheckpoint, readCheckpoint, removeCheckpoint, recordViolationStats, recordSessionUsage } = require('./session-checkpoint');
+const { writeCheckpoint, readCheckpoint, removeCheckpoint, recordViolationStats, recordSessionUsage, createEmptySessionUsage } = require('./session-checkpoint');
 
 // 集成测试模式：只在独立测试进程启用，禁止读取/写入运行时文件或访问外部服务。
 const UI_INTEGRATION_TEST = process.env.UI_INTEGRATION_TEST === '1';
@@ -848,6 +848,7 @@ function finalizeSessionStats(reason) {
     if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
     sessionCheckpointTimer = null;
     sessionStats = null;
+    sessionUsage = createEmptySessionUsage();
     return existingReport;
   }
   const topUsers = [...s.userCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(x => ({ name: x[0], count: x[1] }));
@@ -890,7 +891,7 @@ function finalizeSessionStats(reason) {
   if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
   sessionCheckpointTimer = null;
   pushLog('req', `[复盘] 场次报告已生成：弹幕 ${report.danmu} 条 / ${report.users} 人 / 流水 ￥${report.income} / 违规 ${report.violations.total}（${report.reason || '手动'}）`);
-  sessionUsage = { calls: 0, in: 0, out: 0 };
+  sessionUsage = createEmptySessionUsage();
   sessionStats = newSessionStats();
   return report;
 }
