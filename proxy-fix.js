@@ -2223,7 +2223,7 @@ async function autoReply(uid, uname, text, medalLevel = 0, medalName = '', isKey
     // 防复读：和最近 20 条太像就重说一次，还重复就跳过
     if (isRepeatReply(reply)) {
       pushLog('req', '[AI] 回复和最近说过的话重复，换一种说法重试');
-      const retry = await callDeepSeekText((needSearch ? searchTask : task + ctxLine) + '\n【注意】你刚才已经说过类似的话了，这次必须换一个完全不同的说法。', AI_PERSONA, needSearch, replyPolicy);
+      const retry = await callDeepSeekText(requestTask + '\\n【注意】你刚才已经说过类似的话了，这次必须换一个完全不同的说法。', AI_PERSONA, forceSearch, replyPolicy);
       reply = retry.text;
       if (isRepeatReply(reply)) {
         aiReplyState.skipped += 1;
