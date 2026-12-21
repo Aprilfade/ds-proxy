@@ -125,7 +125,7 @@ function error(code, message) {
       pushLog() {},
       ...overrides
     };
-    vm.runInNewContext(restoreSource + '\\nthis.restoreSessionCheckpoint = restoreSessionCheckpoint;', sandbox);
+    vm.runInNewContext(restoreSource + '\nthis.restoreSessionCheckpoint = restoreSessionCheckpoint;', sandbox);
     sandbox.restoreSessionCheckpoint();
     return { sandbox, blocked };
   }
