@@ -992,6 +992,7 @@ async function pipeStreamToChat(upstream, res, requestId) {
 // 场控实现（警告 / 禁言1小时）
 // ==================================================================
 const BILI_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+const BILI_REQUEST_TIMEOUT_MS = 12000;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ===== 归一化匹配：全角/空格/标点/大小写/形近字都先抹平，再比词库 =====
@@ -1208,6 +1209,10 @@ if (echoWatchTimer.unref) echoWatchTimer.unref();
 
 const sendStats = { ok: 0, fail: 0, silent: 0, lastCode: 0, lastFailText: '' };
 
+function parseBiliJson(buffer) {
+  try { return JSON.parse(buffer.toString('utf8')); } catch (e) { return {}; }
+}
+
 async function sendDanmaku(text, replyUid) {
   if (DRY_RUN) { pushLog('req', `[演练] 本应发送弹幕: ${text}${replyUid ? `（@uid ${replyUid}）` : ''}`); return true; }
   const params = new URLSearchParams({
@@ -1218,7 +1223,7 @@ async function sendDanmaku(text, replyUid) {
   if (replyUid && String(replyUid) !== '0') {
     params.set('reply_mid', String(replyUid));
   }
-  const res = await fetch('https://api.live.bilibili.com/msg/send', {
+  const { buffer } = await fetchBufferWithTimeout('https://api.live.bilibili.com/msg/send', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -1227,20 +1232,20 @@ async function sendDanmaku(text, replyUid) {
       'Cookie': `SESSDATA=${ADMIN_SESSDATA}; bili_jct=${ADMIN_BILI_JCT};`
     },
     body: params.toString()
-  });
-  let data = await res.json().catch(() => ({}));
+  }, BILI_REQUEST_TIMEOUT_MS);
+  let data = parseBiliJson(buffer);
 
   // 10030 = 发送频率过快，等一会儿再试一次（B 站对房管号也限频）
   if (data.code === 10030) {
     pushLog('req', '[弹幕] 被限频(10030)，等 15 秒后重试一次');
     await sleep(15000);
     try {
-      const again = await fetch('https://api.live.bilibili.com/msg/send', {
+      const { buffer: retryBuffer } = await fetchBufferWithTimeout('https://api.live.bilibili.com/msg/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': BILI_UA, 'Referer': `https://live.bilibili.com/${ROOM_ID}`, 'Cookie': `SESSDATA=${ADMIN_SESSDATA}; bili_jct=${ADMIN_BILI_JCT};` },
         body: params.toString()
-      });
-      data = await again.json().catch(() => ({}));
+      }, BILI_REQUEST_TIMEOUT_MS);
+      data = parseBiliJson(retryBuffer);
     } catch (e) { /* 保持原结果 */ }
   }
   if (data.code === 0) { sendStats.ok++; markEchoSent(text); return true; }
@@ -1286,7 +1291,7 @@ async function banUser1Hour(uid, uname, msgContent, durationMs = BAN_DURATION_MS
     room_id: ROOM_ID, tuid: String(uid), msg: String(msgContent || '违规发言').slice(0, 40),
     mobile_app: 'web', hour: '1', csrf_token: ADMIN_BILI_JCT, csrf: ADMIN_BILI_JCT, visit_id: ''
   });
-  const res = await fetch('https://api.live.bilibili.com/xlive/web-ucenter/v1/banned/AddSilentUser', {
+  const { buffer } = await fetchBufferWithTimeout('https://api.live.bilibili.com/xlive/web-ucenter/v1/banned/AddSilentUser', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -1295,8 +1300,8 @@ async function banUser1Hour(uid, uname, msgContent, durationMs = BAN_DURATION_MS
       'Cookie': `SESSDATA=${ADMIN_SESSDATA}; bili_jct=${ADMIN_BILI_JCT};`
     },
     body: params.toString()
-  });
-  const data = await res.json().catch(() => ({}));
+  }, BILI_REQUEST_TIMEOUT_MS);
+  const data = parseBiliJson(buffer);
   if (data.code === 0) {
     const permanent = !durationMs || durationMs <= 0;
     pushLog('req', permanent ? `[场控] 成功永久禁言 ${uname} (${uid})` : `[场控] 成功禁言 ${uname} (${uid})，${formatDuration(durationMs)}后自动解禁`);
@@ -1355,7 +1360,7 @@ async function fetchSilentPage(ps) {
   const params = new URLSearchParams({
     room_id: ROOM_ID, ps: String(ps), csrf: ADMIN_BILI_JCT, csrf_token: ADMIN_BILI_JCT, visit_id: ''
   });
-  const res = await fetch('https://api.live.bilibili.com/xlive/web-ucenter/v1/banned/GetSilentUserList', {
+  const { buffer } = await fetchBufferWithTimeout('https://api.live.bilibili.com/xlive/web-ucenter/v1/banned/GetSilentUserList', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -1364,8 +1369,8 @@ async function fetchSilentPage(ps) {
       'Cookie': `SESSDATA=${ADMIN_SESSDATA}; bili_jct=${ADMIN_BILI_JCT};`
     },
     body: params.toString()
-  });
-  return res.json();
+  }, BILI_REQUEST_TIMEOUT_MS);
+  return parseBiliJson(buffer);
 }
 
 async function findSilentRecordBy(matchFn) {
@@ -1393,7 +1398,7 @@ async function unbanByRecord(item, reason = 'auto') {
     const params = new URLSearchParams({
       roomid: item.roomId || ROOM_ID, id: String(item.recordId), csrf: ADMIN_BILI_JCT, csrf_token: ADMIN_BILI_JCT, visit_id: ''
     });
-    const res = await fetch('https://api.live.bilibili.com/banned_service/v1/Silent/del_room_block_user', {
+    const { buffer } = await fetchBufferWithTimeout('https://api.live.bilibili.com/banned_service/v1/Silent/del_room_block_user', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
@@ -1402,8 +1407,8 @@ async function unbanByRecord(item, reason = 'auto') {
         'Cookie': `SESSDATA=${ADMIN_SESSDATA}; bili_jct=${ADMIN_BILI_JCT};`
       },
       body: params.toString()
-    });
-    const j = await res.json().catch(() => ({}));
+    }, BILI_REQUEST_TIMEOUT_MS);
+    const j = parseBiliJson(buffer);
     if (j.code === 0) {
       pushLog('req', reason === 'manual'
         ? `[场控] 手动解禁 ${item.uname}${item.tuid ? '（' + item.tuid + '）' : ''}`
