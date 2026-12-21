@@ -2042,7 +2042,7 @@ function extractExplicitSearchEntities(value) {
   const entities = [];
   const patterns = [
     /《([^》]{1,30})》/g,
-    /(?:游戏|作品|动画|番剧|电影|系列)(?:叫|是|名为|名称是)\s*([^，。！？、\s]{2,20})/g
+    /(?:游戏|作品|动画|番剧|电影|系列)(?:叫|是|名为|名称是)\s*(?!《)([^，。！？、\s]{2,20})/g
   ];
   for (const pattern of patterns) {
     let match;
