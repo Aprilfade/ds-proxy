@@ -798,13 +798,17 @@ function restoreSessionCheckpoint() {
   const roomId = String(ROOM_ID);
   try {
     const checkpoint = readCheckpoint(REPORTS_DIR, roomId);
-    if (!checkpoint) return;
+    if (!checkpoint) {
+      checkpointBlockedRooms.delete(roomId);
+      return;
+    }
     const s = checkpoint.stats;
     const sessionKey = roomId + ':' + String(s.startAt);
     const finalizedReport = findFinalizedSession(sessionKey);
     if (finalizedReport) {
       try {
         removeCheckpoint(REPORTS_DIR, roomId);
+        checkpointBlockedRooms.delete(roomId);
         pushLog('req', `[复盘] 房间 ${roomId} 的检查点对应报告已发布，启动时已清理残留检查点`);
       } catch (cleanupError) {
         checkpointBlockedRooms.add(roomId);
@@ -814,6 +818,7 @@ function restoreSessionCheckpoint() {
     }
     sessionStats = { ...s, userCounts: new Map(s.userCounts), words: new Map(s.words), hours: s.hours.slice() };
     sessionUsage = { ...checkpoint.usage };
+    checkpointBlockedRooms.delete(roomId);
     pushLog('req', `[复盘] 已恢复房间 ${roomId} 的未完成场次：弹幕 ${s.danmu} 条 / ${s.userCounts.size} 人`);
   } catch (error) {
     checkpointBlockedRooms.add(roomId);
