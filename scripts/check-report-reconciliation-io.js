@@ -68,9 +68,9 @@ function error(code, message) {
 // 单个 JSON 损坏仍按既有策略跳过，其他报告继续扫描。
 {
   const finder = createFinder({
-    readdirSync() { return ['report-broken.json', 'report-valid.json']; },
+    readdirSync() { return ['report-20261222120000.json', 'report-20261222120001.json']; },
     readFileSync(file) {
-      return file.endsWith('report-broken.json')
+      return file.endsWith('report-20261222120000.json')
         ? '{broken'
         : JSON.stringify({ sessionKey: 'room:1', id: 'valid' });
     }
