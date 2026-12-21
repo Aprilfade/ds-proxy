@@ -1929,6 +1929,40 @@ function withMention(uname, text) {
   return prefix + body.slice(0, Math.max(0, MAX_DANMU_LENGTH - prefix.length));
 }
 
+const ASSISTANT_REPLY_HISTORY_TTL_MS = 3 * 60 * 1000;
+const ASSISTANT_REPLY_HISTORY_MAX = 2;
+const ASSISTANT_REPLY_HISTORY_USERS_MAX = 500;
+const assistantReplyHistory = new Map();
+
+function rememberAssistantReply(history, uid, text, now = Date.now()) {
+  const key = String(uid || '');
+  const value = String(text || '').trim();
+  if (!key || key === '0' || !value || !Number.isFinite(now)) return false;
+  const recent = (history.get(key) || []).filter(entry =>
+    entry && Number.isFinite(entry.t) && entry.t <= now &&
+    now - entry.t <= ASSISTANT_REPLY_HISTORY_TTL_MS && typeof entry.text === 'string'
+  );
+  recent.push({ text: value.slice(0, 40), t: now });
+  history.delete(key);
+  history.set(key, recent.slice(-ASSISTANT_REPLY_HISTORY_MAX));
+  while (history.size > ASSISTANT_REPLY_HISTORY_USERS_MAX) {
+    history.delete(history.keys().next().value);
+  }
+  return true;
+}
+
+function getRecentAssistantReplies(history, uid, now = Date.now()) {
+  const key = String(uid || '');
+  if (!key || key === '0' || !Number.isFinite(now)) return [];
+  const recent = (history.get(key) || []).filter(entry =>
+    entry && Number.isFinite(entry.t) && entry.t <= now &&
+    now - entry.t <= ASSISTANT_REPLY_HISTORY_TTL_MS && typeof entry.text === 'string'
+  );
+  if (recent.length) history.set(key, recent);
+  else history.delete(key);
+  return recent.slice(-ASSISTANT_REPLY_HISTORY_MAX);
+}
+
 function sendReplyChunks(text, uname, uid) {
   const chunks = cleanReplyText(text)
     .split('\n')
@@ -1952,11 +1986,16 @@ function sendReplyChunks(text, uname, uid) {
   out.forEach((c) => {
     enqueueAdminTask('AI回复', async () => {
       const ok = await sendDanmaku(c, canRealAt ? String(uid) : '');
-      if (ok) { pushLog('reply', '[AI] -> ' + c); return; }
+      if (ok) {
+        rememberAssistantReply(assistantReplyHistory, uid, c);
+        pushLog('reply', '[AI] -> ' + c);
+        return;
+      }
       const safe = sanitizeForSend(c);
       if (safe && safe !== c) {
         pushLog('req', `[弹幕] 被审核拦下，改写成安全版重试：${safe}`);
-        await sendDanmaku(safe, '');
+        const retryOk = await sendDanmaku(safe, '');
+        if (retryOk) rememberAssistantReply(assistantReplyHistory, uid, safe);
       }
     });
   });
@@ -1991,14 +2030,19 @@ function buildReplyContext(uid, uname, text) {
   }
 
   const lines = mine.concat(nearbyOthers)
-    .sort((a, b) => (a.t || 0) - (b.t || 0))
     .map(e => ({
       speaker: String(e.uname || '水友'),
       text: String(e.text).slice(0, 40),
-      relation: String(e.uid || '') === String(uid || '') ? 'sameUser' : 'otherViewer'
+      relation: String(e.uid || '') === String(uid || '') ? 'sameUser' : 'otherViewer',
+      t: e.t || 0
     }));
+  for (const entry of getRecentAssistantReplies(assistantReplyHistory, uid, now)) {
+    lines.push({ speaker: '鱼鱼猫', text: entry.text, relation: 'assistant', t: entry.t });
+  }
+  lines.sort((a, b) => a.t - b.t);
+  const contextLines = lines.map(({ speaker, text, relation }) => ({ speaker, text, relation }));
 
-  return { sameUser: recentMine.length > 0, lines };
+  return { sameUser: recentMine.length > 0, lines: contextLines };
 }
 
 // ===== 粉丝档位：老板 / 老粉 / 普通粉 =====
@@ -2078,13 +2122,17 @@ function buildReplyContinuityHint(text, context) {
   if (!isContextDependentFollowUp(text)) return '';
   const lines = context && Array.isArray(context.lines) ? context.lines : [];
   const hasSameUser = lines.some(entry => entry && entry.relation === 'sameUser');
+  const hasAssistant = lines.some(entry => entry && entry.relation === 'assistant');
   if (hasSameUser) {
-    return '\n【连续对话追问】当前弹幕可能省略了对象或主语。优先从 same_user 的近期发言补全指代；other_viewer 只能作为公共背景，不能替代当前发言者的个人经历或问题。若仍有多个可能对象，先简短询问澄清，不要猜。';
+    return '\n【连续对话追问】优先从 same_user 的近期发言补全本人经历和问题；若出现 assistant，可用鱼鱼猫近期已发送回复理解“你刚才说的”等对话指代，但它不是事实来源，事实仍须查证。other_viewer 只能作为公共背景，不能替代当前发言者的个人经历。若仍有多个可能对象，先简短询问澄清，不要猜。';
+  }
+  if (hasAssistant) {
+    return '\n【连续对话追问】可用鱼鱼猫（assistant）的近期已发送回复理解“你刚才说的”等指代；assistant 内容只是对话历史，不代表事实已核实，事实问题仍须查证。other_viewer 只能作为公共背景，不能替代当前发言者的个人经历。若指代仍不明确，先简短询问澄清。';
   }
   if (!lines.length) {
     return '\n【连续对话追问】当前弹幕可能省略了对象或主语，但没有可用的近期上下文。先简短询问澄清，不要猜测对象。';
   }
-  return '\n【连续对话追问】当前弹幕可能省略了对象或主语，但上下文没有明确的 same_user 发言。不得从 other_viewer 推断当前发言者所指对象；先简短询问澄清，不要猜。';
+  return '\n【连续对话追问】当前弹幕可能省略了对象或主语，但上下文没有明确的 same_user 发言或 assistant 回复。不得从 other_viewer 推断当前发言者所指对象；先简短询问澄清，不要猜。';
 }
 
 const LEARN_INTERVAL_MS = Number(STARTUP_CFG.learnIntervalMin || 5) * 60 * 1000;
@@ -2129,7 +2177,11 @@ function quotePromptData(value) {
 
 function serializeReplyContextEntry(entry) {
   const payload = {
-    relation: entry && entry.relation === 'sameUser' ? 'same_user' : 'other_viewer',
+    relation: entry && entry.relation === 'sameUser'
+      ? 'same_user'
+      : entry && entry.relation === 'assistant'
+        ? 'assistant'
+        : 'other_viewer',
     speaker: String(entry && entry.speaker || '水友').slice(0, 24),
     text: String(entry && entry.text || '').slice(0, 40)
   };
@@ -2141,7 +2193,7 @@ function serializeReplyContextEntry(entry) {
 
 function buildReplyPolicyPrompt(tier, medalLevel, guardLevel) {
   const tierHint = tierStyle(tier, medalLevel, guardLevel);
-  const contextHint = '上下文可能同时包含这位水友和其他观众的近期发言；必须逐条依据 JSON 中的 relation 和 speaker 区分本人（same_user）与其他观众（other_viewer）。只有 same_user 可作为本人经历或省略指代的证据；other_viewer 仅作公共话题背景，不得移植其身份、经历或个人观点。';
+  const contextHint = '上下文可能包含本人（same_user）、其他观众（other_viewer）和鱼鱼猫已发送回复（assistant）。same_user 可作为本人经历或省略指代的证据；other_viewer 仅作公共话题背景，不得移植其身份、经历或个人观点；assistant 仅用于理解对话指代，不是事实来源，事实仍须独立查证。必须逐条依据 JSON 中的 relation 和 speaker 区分来源。';
   return [
     '【本轮回复规则】',
     '1. 回复优先级：先准确回应当前弹幕；明确问题先给答案，再补必要信息；分享先接情绪；玩笑自然接梗。不要换句话复述问题。',
