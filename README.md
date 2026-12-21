@@ -52,6 +52,7 @@ node proxy-fix.js
 | `DEEPSEEK_API_KEY` | 不设则读 `secrets.json` 的 `deepseekApiKey` |
 | `PROXY_API_KEY` | OpenAI 兼容接口（`/v1/chat/completions`、`/chat/completions`）必需的独立 Bearer 密钥；未配置时接口返回 503 |
 | `BILI_SESSDATA` / `BILI_JCT` | 不设则读 `secrets.json` 的 `sessdata` / `biliJct` |
+| `DANMU_LOG_DIR` | 可选：弹幕存档目录，默认项目目录下的 `logs`；建议指向有足够空间且可写的持久化目录 |
 | `PROXY_DRY_RUN=1` | 演练模式（不发弹幕/不禁言） |
 | `DEBUG_DANMU=1` | 仅在同时设置 `PROXY_DRY_RUN=1` 时注册 `/debug/*` 测试接口；实战模式下即使误设也不会开放 |
 | `CERT_PASS` | cert.pfx 口令，默认 `yuyumao` |

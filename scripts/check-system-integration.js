@@ -78,6 +78,7 @@ async function assertSseHeartbeat(route) {
       ...process.env,
       PORT: String(port),
       HTTPS_PORT: '0',
+      DANMU_LOG_DIR: process.execPath,
       PROXY_DRY_RUN: '1',
       UI_INTEGRATION_TEST: '1',
       DEBUG_DANMU: '1',
@@ -98,6 +99,22 @@ async function assertSseHeartbeat(route) {
     await assertSseHeartbeat('/events/danmu');
     await requestJson('/api/settings');
     console.log('✓ SSE：Dashboard 日志流与弹幕流响应头、心跳、客户端断开恢复通过');
+
+    // 存档目录故意指向当前 Node 可执行文件（不是目录），模拟异步 appendFile ENOTDIR。
+    await requestJson('/api/settings', {
+      enableDanmuLog: true,
+      enableAutoBan: false,
+      enableWarning: false,
+      enableAiReplyAll: false,
+      enableReplyVeteran: false,
+      enableReplyBoss: false,
+      enableDanmuWatch: false
+    });
+    await requestJson('/debug/danmu', { uid: '990099', uname: '存档写入失败测试', text: 'archive-write-failure' });
+    await waitUntil(async () => output.includes('[存档] 写入失败'), '存档异步写入失败没有产生可观测日志');
+    assert(output.includes('ENOTDIR') || output.includes('EISDIR'), '存档写入错误没有记录明确错误码');
+    await requestJson('/api/settings', { enableDanmuLog: false });
+    assert((await requestJson('/api/settings')).enableDanmuLog === false, '存档写入失败影响了主 API');
 
     // A. 词库 API -> 实时弹幕 -> 场控阶梯：只在内存改词库/违规记录，禁言走 DRY_RUN。
     await requestJson('/api/settings', {
