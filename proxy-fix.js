@@ -27,7 +27,7 @@ const { truncateLogIfNeeded } = require('./scripts/log-rotation');
 const { sanitizeSensitiveText } = require('./scripts/sanitize-log');
 const { resolveMineDir } = require('./scripts/mine-dir');
 const { fetchBufferWithTimeout } = require('./scripts/fetch-buffer-timeout');
-const { writeCheckpoint, readCheckpoint, removeCheckpoint } = require('./session-checkpoint');
+const { writeCheckpoint, readCheckpoint, removeCheckpoint, recordViolationStats } = require('./session-checkpoint');
 
 // 集成测试模式：只在独立测试进程启用，禁止读取/写入运行时文件或访问外部服务。
 const UI_INTEGRATION_TEST = process.env.UI_INTEGRATION_TEST === '1';
@@ -2039,8 +2039,7 @@ function handleViolation(identifier, uid, uname, content, source = 'gui', dry = 
   // 落档
   const rec = plan.rec;
   const ss = sessionStats || (sessionStats = newSessionStats());
-  ss.violations++;
-  if (step.hours || step.minutes) ss.bans++; else ss.warns++;
+  recordViolationStats(ss, step, scheduleSessionCheckpoint);
   rec.count = plan.count;
   rec.firstAt = rec.firstAt || now;
   rec.lastAt = now;
