@@ -1532,6 +1532,35 @@ async function findSilentRecordById(recordId) {
   return findSilentRecordBy(r => String(r.id) === String(recordId));
 }
 
+/**
+ * 仅在解禁结果不确定、准备重试时使用。
+ * 只有完整扫描了当前禁言列表，才能把“记录不存在”视为已解禁；
+ * 分页超出安全上限、接口失败或响应不完整时一律返回 incomplete，不能误判。
+ */
+async function inspectSilentRecordById(recordId) {
+  try {
+    const first = await fetchSilentPage(1);
+    if (first.code !== 0 || !first.data || !Array.isArray(first.data.data)) {
+      return { complete: false, record: null, reason: first.message || first.code || '禁言列表响应不完整' };
+    }
+    const totalPage = Number(first.data.total_page);
+    if (!Number.isInteger(totalPage) || totalPage < 1 || totalPage > 6) {
+      return { complete: false, record: null, reason: '禁言列表页数缺失或超过安全扫描上限' };
+    }
+    for (let ps = 1; ps <= totalPage; ps++) {
+      const page = ps === 1 ? first : await fetchSilentPage(ps);
+      if (page.code !== 0 || !page.data || !Array.isArray(page.data.data)) {
+        return { complete: false, record: null, reason: page.message || page.code || `第 ${ps} 页响应不完整` };
+      }
+      const record = page.data.data.find(item => String(item.id) === String(recordId));
+      if (record) return { complete: true, record };
+    }
+    return { complete: true, record: null };
+  } catch (error) {
+    return { complete: false, record: null, reason: error.message };
+  }
+}
+
 const MAX_UNBAN_TIMER_DELAY_MS = 2_147_483_647;
 const unbanTimers = new Map();
 const unbanInFlight = new Set();
@@ -1585,32 +1614,46 @@ async function unbanByRecord(item, reason = 'auto') {
   }
   let succeeded = false;
   try {
-    const params = new URLSearchParams({
-      roomid: item.roomId || ROOM_ID, id: String(item.recordId), csrf: ADMIN_BILI_JCT, csrf_token: ADMIN_BILI_JCT, visit_id: ''
-    });
-    const { buffer } = await fetchBufferWithTimeout('https://api.live.bilibili.com/banned_service/v1/Silent/del_room_block_user', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'User-Agent': BILI_UA,
-        'Referer': `https://live.bilibili.com/${ROOM_ID}`,
-        'Cookie': `SESSDATA=${ADMIN_SESSDATA}; bili_jct=${ADMIN_BILI_JCT};`
-      },
-      body: params.toString()
-    }, BILI_REQUEST_TIMEOUT_MS);
-    const j = parseBiliJson(buffer);
-    if (j.code === 0) {
-      succeeded = true;
-      pushLog('req', reason === 'manual'
-        ? `[场控] 手动解禁 ${item.uname}${item.tuid ? '（' + item.tuid + '）' : ''}`
-        : `[场控] 已自动解禁 ${item.uname}（到点解禁）`);
-      if (enableUnbanNotice) {
-        const atUid = item.tuid && String(item.tuid) !== '0' ? String(item.tuid) : '';
-        const text = buildUnbanText(item.uname, !!atUid);
-        enqueueAdminTask('解禁播报', () => sendDanmaku(text, atUid));
+    // 上次请求超时/失败后，B站可能已经执行成功但响应丢失。
+    // 重试前先核对原 recordId；只有完整扫描确认记录已不存在才视为已完成。
+    if (Number(item.retryCount) > 0) {
+      const status = await inspectSilentRecordById(item.recordId);
+      if (status.complete && !status.record) {
+        succeeded = true;
+        pushLog('req', `[场控] ${item.uname} 的禁言记录已不在 B 站列表中，按已解禁完成恢复（记录 ${String(item.recordId)}）`);
+      } else if (!status.complete) {
+        pushLog('error', `[场控] 无法确认解禁记录 ${String(item.recordId)} 的当前状态，将继续按原记录重试：${status.reason || '列表状态不完整'}`);
       }
-    } else {
-      pushLog('error', `[场控] ${reason === 'manual' ? '手动' : '自动'}解禁失败(${item.uname}): ${j.message || j.code}`);
+    }
+
+    if (!succeeded) {
+      const params = new URLSearchParams({
+        roomid: item.roomId || ROOM_ID, id: String(item.recordId), csrf: ADMIN_BILI_JCT, csrf_token: ADMIN_BILI_JCT, visit_id: ''
+      });
+      const { buffer } = await fetchBufferWithTimeout('https://api.live.bilibili.com/banned_service/v1/Silent/del_room_block_user', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': BILI_UA,
+          'Referer': `https://live.bilibili.com/${ROOM_ID}`,
+          'Cookie': `SESSDATA=${ADMIN_SESSDATA}; bili_jct=${ADMIN_BILI_JCT};`
+        },
+        body: params.toString()
+      }, BILI_REQUEST_TIMEOUT_MS);
+      const j = parseBiliJson(buffer);
+      if (j.code === 0) {
+        succeeded = true;
+        pushLog('req', reason === 'manual'
+          ? `[场控] 手动解禁 ${item.uname}${item.tuid ? '（' + item.tuid + '）' : ''}`
+          : `[场控] 已自动解禁 ${item.uname}（到点解禁）`);
+        if (enableUnbanNotice) {
+          const atUid = item.tuid && String(item.tuid) !== '0' ? String(item.tuid) : '';
+          const text = buildUnbanText(item.uname, !!atUid);
+          enqueueAdminTask('解禁播报', () => sendDanmaku(text, atUid));
+        }
+      } else {
+        pushLog('error', `[场控] ${reason === 'manual' ? '手动' : '自动'}解禁失败(${item.uname}): ${j.message || j.code}`);
+      }
     }
   } catch (e) {
     pushLog('error', `[场控] ${reason === 'manual' ? '手动' : '自动'}解禁异常(${item.uname}): ${e.message}`);
