@@ -144,10 +144,51 @@ async function checkDashboardRuntimeStatuses(browser, baseUrl, failures) {
   }
 }
 
+async function checkDashboardSettingsSaveFeedback(browser, baseUrl, failures) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  let saves = 0;
+  await page.route('**/api/settings', async route => {
+    if (route.request().method() === 'POST') {
+      saves++;
+      if (saves === 1) return route.fulfill({ status: 500, json: { success: false, error: '模拟保存失败' } });
+      return route.fulfill({ json: { success: true } });
+    }
+    return route.fulfill({ json: {
+      enableAutoBan: true, enableWarning: false, enableDanmuWatch: true,
+      enableAiReplyAll: true, enableKeywordReply: false, enableLadder: true,
+      enableIdleChat: false, enableReplyVeteran: true, enableReplyBoss: false,
+      enableAttackGuard: true, enableLiveLearn: false, enableAiReview: true,
+      enableUnbanNotice: false, enableDanmuLog: true,
+      ladderMinutes: [0, 10, 60, 1440], attackLadderMinutes: [0, 10, 60, 1440],
+      roomId: '10001', roomHistory: []
+    } });
+  });
+  try {
+    await page.goto(baseUrl + '/dashboard', { waitUntil: 'domcontentloaded' });
+    await page.locator('#toggleWarning').waitFor({ state: 'attached' });
+    await page.locator('#toggleWarning').locator('xpath=ancestor::label').click();
+    await page.waitForFunction(() => document.querySelector('#settingsFeedback')?.dataset.state === 'error');
+    assert.equal(await page.locator('#toggleWarning').isChecked(), false, '失败后开关必须回滚');
+    assert.equal(await page.locator('#toggleWarning').isDisabled(), false, '失败后开关必须恢复可操作');
+    assert.match(await page.locator('#settingsFeedback').innerText(), /模拟保存失败/);
+    await page.locator('#toggleWarning').locator('xpath=ancestor::label').click();
+    await page.waitForFunction(() => document.querySelector('#settingsFeedback')?.dataset.state === 'success');
+    assert.equal(await page.locator('#toggleWarning').isChecked(), true, '成功后开关应保留新状态');
+    assert.equal(saves, 2);
+    console.log('通过 交互 /dashboard 设置保存反馈：失败回滚、错误原因提示、成功确认与开关恢复');
+  } catch (error) {
+    failures.push('交互 /dashboard 设置保存反馈：' + error.message);
+  } finally {
+    await context.close();
+  }
+}
+
 async function runDesktopInteractionChecks(browser, baseUrl, failures) {
   await checkDashboardFeatureControls(browser, baseUrl, failures);
   await checkDashboardLogWorkbench(browser, baseUrl, failures);
   await checkDashboardRuntimeStatuses(browser, baseUrl, failures);
+  await checkDashboardSettingsSaveFeedback(browser, baseUrl, failures);
   // 词库：模拟 API，验证搜索过滤和批量导入请求体，不写真实词库。
   {
     const context = await browser.newContext();
