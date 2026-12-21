@@ -2127,8 +2127,8 @@ function handleViolation(identifier, uid, uname, content, source = 'gui', dry = 
 
   // 落档
   const rec = plan.rec;
-  const ss = sessionStats || (sessionStats = newSessionStats());
-  recordViolationStats(ss, step, scheduleSessionCheckpoint);
+  const ss = getSessionStatsForEvent();
+  if (ss) recordViolationStats(ss, step, scheduleSessionCheckpoint);
   rec.count = plan.count;
   rec.firstAt = rec.firstAt || now;
   rec.lastAt = now;
