@@ -67,6 +67,6 @@ assert.equal(pending.length, 0, '只有确认成功后才能删除待解禁记�
 assert.ok(saves >= 3, '每次结果都必须持久化');
 const unbanBody = source.slice(source.indexOf('async function unbanByRecord'), source.indexOf('async function scheduleUnban'));
 assert.match(unbanBody, /persistUnbanOutcome\(item, succeeded\)/, '解禁流程必须按请求结果持久化或重试');
-assert.doesNotMatch(unbanBody, /pendingUnbans = pendingUnbans\\.filter/, '解禁失败时不得无条件删除待处理记录');
+assert.doesNotMatch(unbanBody, /pendingUnbans = pendingUnbans\.filter/, '解禁失败时不得无条件删除待处理记录');
 
 console.log('✓ 解禁幂等：手动触发取消计时器、并发互斥、成功去重、失败可重试通过');
