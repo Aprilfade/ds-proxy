@@ -120,7 +120,7 @@ const normalizeStart = source.indexOf('function normalizePendingUnbans');
 const normalizeEnd = source.indexOf('function loadPendingUnbans', normalizeStart);
 assert.ok(normalizeStart >= 0 && normalizeEnd > normalizeStart, '找不到待解禁队列规范化函数');
 const normalize = new vm.Script(source.slice(normalizeStart, normalizeEnd) +
-  '\\n;({ normalizePendingUnbans })')
+  '\n;({ normalizePendingUnbans })')
   .runInNewContext({ Map, Date }).normalizePendingUnbans;
 const restored = normalize([
   { recordId: 1001, tuid: 7, uname: '旧昵称', unbanAt: 9000, retryCount: 1, roomId: '10' },
@@ -143,7 +143,7 @@ assert.equal(fallback[0].unbanAt, 65000, '无效解禁时间应使用明确的�
 assert.equal(fallback[0].retryCount, 0, '负数重试次数应归零');
 const normalizeLoadStart = source.indexOf('function loadPendingUnbans');
 const normalizeLoadEnd = source.indexOf('function writeFileAtomically', normalizeLoadStart);
-assert.match(source.slice(normalizeLoadStart, normalizeLoadEnd), /normalizePendingUnbans\\(arr\\)/,
+assert.match(source.slice(normalizeLoadStart, normalizeLoadEnd), /normalizePendingUnbans\(arr\)/,
   '启动恢复必须使用队列规范化函数');
 
 console.log('✓ 启动恢复：待解禁记录字段校验、recordId 去重、最早到期与最高重试次数保留通过');
