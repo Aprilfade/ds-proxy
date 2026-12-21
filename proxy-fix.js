@@ -2124,15 +2124,15 @@ function buildReplyContinuityHint(text, context) {
   const hasSameUser = lines.some(entry => entry && entry.relation === 'sameUser');
   const hasAssistant = lines.some(entry => entry && entry.relation === 'assistant');
   if (hasSameUser) {
-    return '\\n【连续对话追问】优先从 same_user 的近期发言补全本人经历和问题；若出现 assistant，可用鱼鱼猫近期已发送回复理解“你刚才说的”等对话指代，但它不是事实来源，事实仍须查证。other_viewer 只能作为公共背景，不能替代当前发言者的个人经历。若仍有多个可能对象，先简短询问澄清，不要猜。';
+    return '\n【连续对话追问】优先从 same_user 的近期发言补全本人经历和问题；若出现 assistant，可用鱼鱼猫近期已发送回复理解“你刚才说的”等对话指代，但它不是事实来源，事实仍须查证。other_viewer 只能作为公共背景，不能替代当前发言者的个人经历。若仍有多个可能对象，先简短询问澄清，不要猜。';
   }
   if (hasAssistant) {
-    return '\\n【连续对话追问】可用鱼鱼猫（assistant）的近期已发送回复理解“你刚才说的”等指代；assistant 内容只是对话历史，不代表事实已核实，事实问题仍须查证。other_viewer 只能作为公共背景，不能替代当前发言者的个人经历。若指代仍不明确，先简短询问澄清。';
+    return '\n【连续对话追问】可用鱼鱼猫（assistant）的近期已发送回复理解“你刚才说的”等指代；assistant 内容只是对话历史，不代表事实已核实，事实问题仍须查证。other_viewer 只能作为公共背景，不能替代当前发言者的个人经历。若指代仍不明确，先简短询问澄清。';
   }
   if (!lines.length) {
-    return '\\n【连续对话追问】当前弹幕可能省略了对象或主语，但没有可用的近期上下文。先简短询问澄清，不要猜测对象。';
+    return '\n【连续对话追问】当前弹幕可能省略了对象或主语，但没有可用的近期上下文。先简短询问澄清，不要猜测对象。';
   }
-  return '\\n【连续对话追问】当前弹幕可能省略了对象或主语，但上下文没有明确的 same_user 发言或 assistant 回复。不得从 other_viewer 推断当前发言者所指对象；先简短询问澄清，不要猜。';
+  return '\n【连续对话追问】当前弹幕可能省略了对象或主语，但上下文没有明确的 same_user 发言或 assistant 回复。不得从 other_viewer 推断当前发言者所指对象；先简短询问澄清，不要猜。';
 }
 
 const LEARN_INTERVAL_MS = Number(STARTUP_CFG.learnIntervalMin || 5) * 60 * 1000;
