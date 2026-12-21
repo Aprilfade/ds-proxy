@@ -3676,8 +3676,10 @@ function clearLiveContext(context) {
   return context;
 }
 
-function isLiveContextRefreshCurrent(startGeneration, currentGeneration, startRoomId, currentRoomId) {
-  return startGeneration === currentGeneration && String(startRoomId) === String(currentRoomId);
+function isLiveContextRefreshCurrent(startGeneration, currentGeneration, startRoomId, currentRoomId, startRequestId, currentRequestId) {
+  return startGeneration === currentGeneration
+    && String(startRoomId) === String(currentRoomId)
+    && startRequestId === currentRequestId;
 }
 
 function filterRecentLiveContextEntries(entries, now = Date.now()) {
