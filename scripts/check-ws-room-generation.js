@@ -27,8 +27,10 @@ const resolveRoom = source.slice(source.indexOf('async function resolveRoom()'),
   source.indexOf('// 登录态 cookie', source.indexOf('async function resolveRoom()')));
 assert.match(resolveRoom, /const requestedRoomId = String\(ROOM_ID\)/,
   'resolveRoom 必须在请求前固定房间号');
-assert.match(resolveRoom, /if \(requestedRoomId === String\(ROOM_ID\)\) \{/,
-  '过期房间响应不得写入当前 wsState');
+assert.match(resolveRoom, /const requestedGeneration = roomGeneration/,
+  'resolveRoom 必须捕获请求发起时的房间代次');
+assert.match(resolveRoom, /isCurrentRoomResolution\(requestedRoomId, requestedGeneration, String\(ROOM_ID\), roomGeneration, shutdownRequested\)/,
+  '过期房间响应必须同时校验房间号、代次和退出状态，避免 ABA 回写');
 
 const connect = source.slice(source.indexOf('async function connectDanmuWs()'),
   source.indexOf('async function startDanmuWatch()'));
