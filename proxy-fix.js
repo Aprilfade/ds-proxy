@@ -644,8 +644,6 @@ function buildReportFromEntries(entries, opts = {}) {
     reason: opts.reason || ''
   };
 
-  saveReport(report);
-  pushLog('req', `[复盘] 从存档生成报告：${report.reason} · 弹幕 ${danmu} 条 / ${users.size} 人 / 流水 ￥${report.income}`);
   return report;
 }
 
@@ -3722,6 +3720,7 @@ app.post('/api/reports/generate', (req, res) => {
     if (!saveReport(report)) {
       return res.status(500).json({ ok: false, error: '报告已计算，但保存到磁盘失败；请检查 reports 目录权限和磁盘空间' });
     }
+    pushLog('req', `[复盘] 从存档生成报告：${report.reason} · 弹幕 ${report.danmu} 条 / ${report.users} 人 / 流水 ￥${report.income}`);
     return res.json({ ok: true, report, skippedInvalidLines: invalidLines });
   } catch (e) {
     pushLog('error', '[复盘] 从存档生成报告失败：' + e.message);
