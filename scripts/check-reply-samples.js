@@ -63,6 +63,16 @@ assert.deepEqual(JSON.parse(JSON.stringify(mixedContext.lines.map(entry => [entr
   ['小红', 'otherViewer'],
   ['小明', 'sameUser']
 ]);
+const mixedRecentContext = buildContext('current-2', '小李', '那这个呢？');
+assert.equal(mixedRecentContext.sameUser, true, '存在本人近期发言时仍应标记 sameUser');
+assert.deepEqual(JSON.parse(JSON.stringify(mixedRecentContext.lines.map(entry => [entry.speaker, entry.relation]))), [
+  ['小明', 'sameUser'],
+  ['小红', 'otherViewer'],
+  ['小李', 'sameUser']
+], '本人上下文存在时仍应保留少量公共讨论，并按时间顺序标记来源');
+const mixedPolicy = rules.buildReplyPolicyPrompt('fan', 0, 0, true);
+assert.match(mixedPolicy, /只有 same_user 可作为本人经历或省略指代的证据/);
+assert.match(mixedPolicy, /other_viewer 仅作公共话题背景/);
 
 assert.match(bossPolicy, /总督/);
 assert.match(bossPolicy, /不跪舔/);
