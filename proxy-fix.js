@@ -3805,6 +3805,8 @@ async function switchRoom(newRoomId) {
   connectAttemptSeq++; // 立即使尚未完成的旧连接准备流程失效
   ROOM_ID = id;
   sessionStats = null;
+  // 新房间从自己的检查点恢复用量；没有检查点时必须从零开始，不能继承旧房间用量。
+  sessionUsage = createEmptySessionUsage();
   if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
   sessionCheckpointTimer = null;
   checkpointRetryController.cancel();
