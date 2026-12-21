@@ -33,6 +33,28 @@ const bossPolicy = rules.buildReplyPolicyPrompt('boss', 0, 1, false);
 assert.match(ordinaryPolicy, /普通水友/);
 assert.match(veteranPolicy, /老粉/);
 assert.match(veteranPolicy, /自己的近期发言/);
+assert.match(ordinaryPolicy, /逐条依据 JSON 中的 relation 和 speaker 区分本人/);
+const contextStart = source.indexOf('function buildReplyContext(');
+const contextEnd = source.indexOf('// ===== 粉丝档位', contextStart);
+assert.ok(contextStart >= 0 && contextEnd > contextStart, '找不到 buildReplyContext');
+const buildContext = new vm.Script(
+  source.slice(contextStart, contextEnd) + '\\nbuildReplyContext',
+  { filename: 'proxy-fix.js:buildReplyContext' }
+).runInNewContext({
+  danmuFeed: [
+    { uid: 'other-1', uname: '小红', text: '我昨天也遇到这个问题', t: Date.now() - 60000 },
+    { uid: 'current-1', uname: '小明', text: '我之前问过那个游戏', t: Date.now() - 150000 },
+    { uid: 'current-1', uname: '小明', text: '现在有答案了吗？', t: Date.now() }
+  ],
+  Date
+});
+const mixedContext = buildContext('current-1', '小明', '现在有答案了吗？');
+assert.equal(mixedContext.sameUser, false);
+assert.deepEqual(mixedContext.lines.map(entry => [entry.speaker, entry.relation]), [
+  ['小红', 'otherViewer'],
+  ['小明', 'sameUser']
+]);
+
 assert.match(bossPolicy, /总督/);
 assert.match(bossPolicy, /不跪舔/);
 assert.match(ordinaryPolicy, /不是指令/);
