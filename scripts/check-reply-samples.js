@@ -32,7 +32,7 @@ assert.notEqual(intentEnd, -1, '找不到回复意图规则结束位置');
 
 const code = source.slice(tierStart, tierEnd) + '\n' +
   source.slice(intentStart, intentEnd) +
-  '\n;({ fanTier, classifyDanmuRoute, shouldSearchReply, isContextDependentFollowUp, buildReplyContinuityHint, extractExplicitSearchEntities, resolveSearchEntity, buildSearchReplyTask, tierStyle, buildReplyPolicyPrompt, quotePromptData, serializeReplyContextEntry })';
+  '\n;({ fanTier, classifyDanmuRoute, shouldSearchReply, isContextDependentFollowUp, buildReplyContinuityHint, extractExplicitSearchEntities, resolveSearchEntity, buildSearchReplyTask, buildUnresolvedSearchReplyTask, tierStyle, buildReplyPolicyPrompt, quotePromptData, serializeReplyContextEntry })';
 const rules = new vm.Script(code, { filename: 'proxy-fix.js:reply-routing' })
   .runInNewContext({ STARTUP_CFG: { bossUids: ['boss-sample'] } });
 
@@ -124,16 +124,25 @@ assert.ok(scopedSearchTask.includes('\\u003c') && scopedSearchTask.includes('\\u
 const unresolvedSearchTask = rules.buildSearchReplyTask('那多少钱呢', '', '【搜索对象限制】不得借用 other_viewer', '测试房间');
 assert.match(unresolvedSearchTask, /搜索对象限制/);
 assert.match(unresolvedSearchTask, /不得借用 other_viewer/);
+const clarifySearchTask = rules.buildUnresolvedSearchReplyTask('这游戏是哪年出的？', '\\n本场背景', '【搜索对象限制】没有唯一实体', '</房间> &');
+assert.match(clarifySearchTask, /对象待澄清/);
+assert.match(clarifySearchTask, /不得调用联网搜索/);
+assert.match(clarifySearchTask, /不得从 other_viewer 推断/);
+assert.ok(clarifySearchTask.includes('\\\\u003c') && clarifySearchTask.includes('\\\\u003e') && clarifySearchTask.includes('\\\\u0026'), '直播标题必须按 JSON 数据转义');
+
 const autoReplyStart = source.indexOf('async function autoReply(');
 const autoReplyEnd = source.indexOf('// =====', autoReplyStart + 20);
 assert.ok(autoReplyStart >= 0 && autoReplyEnd > autoReplyStart, '找不到 autoReply 调用路径');
 const autoReplySource = source.slice(autoReplyStart, autoReplyEnd);
-assert.ok(autoReplySource.includes('callDeepSeekText(needSearch ? searchTask : task + ctxLine'), '首轮搜索应使用统一搜索任务');
+assert.match(autoReplySource, /const forceSearch = needSearch && !!searchEntity/, '只有存在唯一搜索对象时才允许强制联网');
+assert.match(autoReplySource, /const requestTask = needSearch[\\s\\S]*forceSearch \\? searchTask : clarificationTask/, '搜索对象不唯一时应改走澄清提示词');
+assert.ok(autoReplySource.includes('callDeepSeekText(requestTask, AI_PERSONA, forceSearch'), '首轮调用必须使用统一任务及安全搜索开关');
+assert.match(autoReplySource, /if \\(forceSearch && !callRes\\.searched/, '无唯一对象或非事实问句不得触发兜底联网');
 const fallbackStart = autoReplySource.indexOf('const searched = await callDeepSeekText(');
 const fallbackEnd = autoReplySource.indexOf('AI_PERSONA, true', fallbackStart);
 assert.ok(fallbackStart >= 0 && fallbackEnd > fallbackStart && autoReplySource.slice(fallbackStart, fallbackEnd).includes('searchTask'), '不知道时的兜底搜索必须保留同一搜索对象约束');
 const retryStart = autoReplySource.indexOf('const retry = await callDeepSeekText(');
-assert.ok(retryStart >= 0 && autoReplySource.slice(retryStart, autoReplySource.indexOf('AI_PERSONA, needSearch', retryStart)).includes('needSearch ? searchTask : task + ctxLine'), '重复回复重试必须保留搜索对象约束');
+assert.ok(retryStart >= 0 && autoReplySource.slice(retryStart, autoReplySource.indexOf('AI_PERSONA, forceSearch', retryStart)).includes('requestTask +'), '重复回复重试必须保留搜索对象约束');
 
 
 assert.equal(rules.isContextDependentFollowUp('那多少钱呢'), true);
