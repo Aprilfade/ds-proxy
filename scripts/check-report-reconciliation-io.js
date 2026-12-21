@@ -13,7 +13,10 @@ function extractFunction(name, nextName) {
   return source.slice(start, end);
 }
 const findSource = extractFunction('findFinalizedSession', 'finalizeSessionStats');
-const restoreSource = extractFunction('restoreSessionCheckpoint', 'newSessionStats');
+const restoreStart = source.indexOf('function restoreSessionCheckpoint()');
+const restoreEnd = source.indexOf('\\nrestoreSessionCheckpoint();', restoreStart);
+assert.ok(restoreStart >= 0 && restoreEnd > restoreStart, '必须定位生产启动恢复函数');
+const restoreSource = source.slice(restoreStart, restoreEnd);
 
 function createFinder(fsApi) {
   const sandbox = {
