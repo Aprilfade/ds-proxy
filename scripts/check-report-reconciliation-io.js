@@ -128,7 +128,7 @@ function error(code, message) {
     scheduleFailedReportRetry(session, reason) { retries.push({ session, reason }); },
     pushLog() {}
   };
-  vm.runInNewContext(finalizeSource + '\\nthis.finalizeSessionStats = finalizeSessionStats;', sandbox);
+  vm.runInNewContext(finalizeSource + '\nthis.finalizeSessionStats = finalizeSessionStats;', sandbox);
   assert.throws(() => sandbox.finalizeSessionStats('下播'), e => e.code === 'EIO');
   assert.equal(sandbox.sessionStats, originalSession, '对账失败不得清空场次');
   assert.equal(retries.length, 1, '对账失败必须安排报告重试');
