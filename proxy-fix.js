@@ -2871,6 +2871,13 @@ let authOk = false;   // 本次连接是否认证成功
 let reconnectTimer = null;
 let reconnectDelay = 2000;
 let socketSeq = 0; // 防止旧连接的 close 事件覆盖新连接
+let roomGeneration = 0; // 房间切换代次：使旧房间的异步连接准备失效
+let connectAttemptSeq = 0; // 只允许最新一次异步连接准备创建 socket
+function isCurrentWsAttempt(attemptSeq, currentAttemptSeq, generation, currentGeneration, isShuttingDown, enabled) {
+  return !isShuttingDown && enabled
+    && attemptSeq === currentAttemptSeq
+    && generation === currentGeneration;
+}
 let wsLoginMode = 'login';
 let loginFailures = 0;
 
@@ -2909,17 +2916,22 @@ function signWbi(params, mixinKey) {
 
 // 房间号 -> 真实房间号 + 开播状态
 async function resolveRoom() {
+  const requestedRoomId = String(ROOM_ID);
   const cookie = await ensureBuvid();
-  const r = await fetch(`https://api.live.bilibili.com/room/v1/Room/get_info?room_id=${ROOM_ID}`, {
+  const r = await fetch(`https://api.live.bilibili.com/room/v1/Room/get_info?room_id=${requestedRoomId}`, {
     headers: { 'User-Agent': BILI_UA, 'Cookie': cookie, 'Referer': 'https://live.bilibili.com/' }
   });
   const j = await r.json();
   if (j.code !== 0 || !j.data?.room_id) throw new Error(`房间信息获取失败: ${j.code} ${j.message || ''}`);
-  wsState.realRoomId = String(j.data.room_id);
-  wsState.liveStatus = j.data.live_status;
-  wsState.anchorUid = String(j.data.uid || '');
-  wsState.roomTitle = String(j.data.title || '');
-  return String(j.data.room_id);
+  const resolvedRoomId = String(j.data.room_id);
+  // 请求期间如果已切换房间，旧响应只能返回给旧调用方，不能污染当前面板状态。
+  if (requestedRoomId === String(ROOM_ID)) {
+    wsState.realRoomId = resolvedRoomId;
+    wsState.liveStatus = j.data.live_status;
+    wsState.anchorUid = String(j.data.uid || '');
+    wsState.roomTitle = String(j.data.title || '');
+  }
+  return resolvedRoomId;
 }
 
 // 登录态 cookie：B 站对「开了隐私保护」的用户只在登录（房管）身份下才给真 uid/昵称，
@@ -3377,20 +3389,28 @@ function scheduleReconnect(reason) {
   if (dropsIn10m >= 5) pushLog('error', '[弹幕] ⚠ 10 分钟内掉线 5 次以上，多半是本地网络不稳（Wi-Fi/路由器/代理）');
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
-    connectDanmuWs().catch(e => scheduleReconnect(e.message));
+    const reconnectGeneration = roomGeneration;
+    connectDanmuWs().catch(e => {
+      if (reconnectGeneration === roomGeneration && !shutdownRequested) scheduleReconnect(e.message);
+    });
   }, delay);
 }
 
 async function connectDanmuWs() {
   if (shutdownRequested || !wsState.enabled) return;
+  const myGeneration = roomGeneration;
+  const myAttempt = ++connectAttemptSeq;
+  const isCurrentAttempt = () => isCurrentWsAttempt(
+    myAttempt, connectAttemptSeq, myGeneration, roomGeneration, shutdownRequested, wsState.enabled
+  );
   clearTimeout(reconnectTimer); reconnectTimer = null;
 
   const realRoomId = wsState.realRoomId || await resolveRoom();
-  if (shutdownRequested || !wsState.enabled) return;
+  if (!isCurrentAttempt()) return;
   // 有登录 cookie 就用房管身份连：B 站才会给「隐私保护用户」的真 uid/昵称（否则 uid=0，禁言必失败）
   const useLogin = LISTEN_AS === 'admin' && !!selfUid && wsLoginMode === 'login';
   const { token, hosts } = await fetchDanmuInfo(realRoomId, useLogin);
-  if (shutdownRequested || !wsState.enabled) return;
+  if (!isCurrentAttempt()) return;
   if (!hosts.length) throw new Error('没有可用的弹幕服务器');
 
   const host = hosts[Math.floor(Math.random() * Math.min(hosts.length, 3))];
@@ -3445,19 +3465,21 @@ async function connectDanmuWs() {
 
 async function startDanmuWatch() {
   if (shutdownRequested) return;
+  const startupGeneration = roomGeneration;
+  const isCurrentStartup = () => startupGeneration === roomGeneration && !shutdownRequested;
   try {
     await resolveSelfUid();
-    if (shutdownRequested) return;
+    if (!isCurrentStartup()) return;
     await resolveRoom();
-    if (shutdownRequested) return;
+    if (!isCurrentStartup()) return;
     await connectDanmuWs();
-    if (shutdownRequested) return;
+    if (!isCurrentStartup()) return;
     pushLog('req', `[弹幕] 全量弹幕监听启动，房间 ${wsState.realRoomId}，开播状态 ${wsState.liveStatus}`);
     if (LISTEN_AS === 'guest') {
       pushLog('error', '[弹幕] 当前是游客监听模式（LISTEN_AS=guest）：开了隐私保护的用户会拿到 uid=0，这类人只能警告、禁不了言');
     }
   } catch (e) {
-    if (shutdownRequested) return;
+    if (!isCurrentStartup()) return;
     pushLog('error', `[弹幕] 启动失败: ${e.message}`);
     scheduleReconnect(e.message);
   }
@@ -3476,6 +3498,8 @@ async function switchRoom(newRoomId) {
   if (id === ROOM_ID) { pushLog('req', `[系统] 房间号没变，还是 ${id}`); return; }
 
   const old = ROOM_ID;
+  const switchGeneration = ++roomGeneration;
+  connectAttemptSeq++; // 立即使尚未完成的旧连接准备流程失效
   ROOM_ID = id;
   saveConfig({ roomId: id });
 
@@ -3498,11 +3522,14 @@ async function switchRoom(newRoomId) {
   pushLog('req', `[系统] 监听房间已从 ${old} 切换到 ${id}，正在重连...`);
   try {
     await resolveRoom();
+    if (switchGeneration !== roomGeneration || shutdownRequested) return;
     await connectDanmuWs();
+    if (switchGeneration !== roomGeneration || shutdownRequested) return;
     wsState.loginMode = LISTEN_AS === 'admin' ? 'login' : 'anon';
     recordRoomHistory(wsState.realRoomId || id, wsState.roomTitle);
     pushLog('req', `[系统] 已连上新房间 ${id}（真实房间号 ${wsState.realRoomId}，开播状态 ${wsState.liveStatus}）`);
   } catch (e) {
+    if (switchGeneration !== roomGeneration || shutdownRequested) return;
     pushLog('error', `[系统] 连接新房间失败: ${e.message}`);
     scheduleReconnect(e.message);
   }
@@ -6895,6 +6922,8 @@ function shutdown(signal) {
     console.log(`[系统] 收到 ${signal}，正在安全退出...`);
     wsState.enabled = false;
     wsState.connected = false;
+    roomGeneration++;
+    connectAttemptSeq++;
     socketSeq++;
     clearInterval(heartbeatTimer); heartbeatTimer = null;
     clearTimeout(reconnectTimer); reconnectTimer = null;
