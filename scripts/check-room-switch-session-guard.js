@@ -46,5 +46,16 @@ function createSandbox() {
     assert.equal(sandbox.ROOM_ID, '12345');
     assert.equal(calls.logs.length, 1, '相同房间应给出提示');
   }
-  console.log('✓ 无效房间号与相同房间请求不会提前结束场次或清理语境');
+  {
+    const { sandbox, calls } = createSandbox();
+    sandbox.finalizeSessionStats = () => {
+      calls.finalize++;
+      throw new Error('报告写入失败');
+    };
+    await assert.rejects(sandbox.switchRoom('67890'), /报告写入失败/);
+    assert.equal(calls.finalize, 1);
+    assert.equal(calls.clearContext, 0, '报告未能可靠收尾时不得清理旧语境');
+    assert.equal(sandbox.ROOM_ID, '12345', '报告未能可靠收尾时必须保留原房间');
+  }
+  console.log('✓ 无效/同房请求无副作用；报告收尾失败会阻止切房并保留旧房间');
 })().catch(error => { console.error(error); process.exitCode = 1; });
