@@ -564,7 +564,9 @@ function finalizeSessionStats(reason) {
     usage: { calls: sessionUsage.calls, in: sessionUsage.in, out: sessionUsage.out, cost: Math.round((sessionUsage.cost || 0) * 100000) / 100000 }
   };
 
-  saveReport(report);
+  if (!saveReport(report)) {
+    throw new Error('报告计算完成，但写入磁盘失败；请检查 reports 目录权限和磁盘空间');
+  }
   pushLog('req', `[复盘] 场次报告已生成：弹幕 ${report.danmu} 条 / ${report.users} 人 / 流水 ￥${report.income} / 违规 ${report.violations.total}（${report.reason || '手动'}）`);
   sessionUsage = { calls: 0, in: 0, out: 0 };
   sessionStats = newSessionStats();
