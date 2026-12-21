@@ -52,6 +52,7 @@ const testAiRoute = source.slice(testAiStart, testAiEnd);
 assert.match(testAiRoute, /quotePromptData\(uname\)/, '测试接口昵称必须作为非可信 JSON 数据');
 assert.match(testAiRoute, /quotePromptData\(text\)/, '测试接口弹幕必须作为非可信 JSON 数据');
 assert.match(testAiRoute, /buildReplyPolicyPrompt/, '测试接口必须复用统一回复规则');
+assert.match(testAiRoute, /\\.join\\('\\\\n'\\)/, '测试接口提示词必须使用真实换行分隔');
 
 assert.match(rules.tierStyle('boss', 0, 3), /舰长/);
 
