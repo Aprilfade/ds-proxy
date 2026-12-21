@@ -1431,6 +1431,58 @@ function savePendingUnbans() {
   catch (e) { pushLog('error', `[场控] 保存解禁队列失败: ${e.message}`); }
 }
 
+async function fetchSilentPage(ps) {
+  const params = new URLSearchParams({
+    room_id: ROOM_ID, ps: String(ps), csrf: ADMIN_BILI_JCT, csrf_token: ADMIN_BILI_JCT, visit_id: ''
+  });
+  const { buffer } = await fetchBufferWithTimeout('https://api.live.bilibili.com/xlive/web-ucenter/v1/banned/GetSilentUserList', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'User-Agent': BILI_UA,
+      'Referer': `https://live.bilibili.com/${ROOM_ID}`,
+      'Cookie': `SESSDATA=${ADMIN_SESSDATA}; bili_jct=${ADMIN_BILI_JCT};`
+    },
+    body: params.toString()
+  }, BILI_REQUEST_TIMEOUT_MS);
+  return parseBiliJson(buffer);
+}
+
+async function findSilentRecordBy(matchFn) {
+  const first = await fetchSilentPage(1);
+  if (first.code !== 0) throw new Error(`查询禁言列表失败: ${first.message || first.code}`);
+  const totalPage = Math.min(first.data?.total_page || 1, 6);
+  for (let ps = 1; ps <= totalPage; ps++) {
+    const j = ps === 1 ? first : await fetchSilentPage(ps);
+    const hit = (j.data?.data || []).find(matchFn);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+async function findSilentRecord(tuid) {
+  return findSilentRecordBy(r => String(r.tuid) === String(tuid));
+}
+
+async function findSilentRecordById(recordId) {
+  return findSilentRecordBy(r => String(r.id) === String(recordId));
+}
+
+const unbanTimers = new Map();
+const unbanInFlight = new Set();
+const unbanCompleted = new Set();
+const UNBAN_COMPLETED_LIMIT = 500;
+
+function beginUnban(recordId) {
+  const key = String(recordId);
+  if (!key || key === 'undefined' || unbanInFlight.has(key) || unbanCompleted.has(key)) return false;
+  unbanInFlight.add(key);
+  const timer = unbanTimers.get(key);
+  if (timer) clearTimeout(timer);
+  unbanTimers.delete(key);
+  return true;
+}
+
 function finishUnban(recordId, succeeded) {
   const key = String(recordId);
   unbanInFlight.delete(key);
