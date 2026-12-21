@@ -17,6 +17,7 @@ try {
   const sessionKey = '12345:1700000000000';
   const reportPath = path.join(dir, 'report-20261222120000.json');
   const checkpointPath = path.join(dir, 'session-12345.json');
+  const otherRoomCheckpointPath = path.join(dir, 'session-99999.json');
   const publishedReport = {
     id: '20261222120000',
     sessionKey,
@@ -26,6 +27,7 @@ try {
   };
   fs.writeFileSync(reportPath, JSON.stringify(publishedReport));
   fs.writeFileSync(checkpointPath, JSON.stringify({ sessionKey, stale: true }));
+  fs.writeFileSync(otherRoomCheckpointPath, JSON.stringify({ roomId: '99999', keep: true }));
 
   let removeAttempts = 0;
   let reportWrites = 0;
@@ -40,7 +42,7 @@ try {
     createEmptySessionUsage: () => ({ calls: 0, in: 0, out: 0, cost: 0 }),
     removeCheckpoint(directory, roomId) {
       removeAttempts++;
-      if (removeAttempts === 1) {
+      if (removeAttempts <= 2) {
         const error = new Error('simulated checkpoint cleanup failure');
         error.code = 'EACCES';
         throw error;
@@ -71,17 +73,30 @@ try {
     roomId: '12345', startAt: 1700000000000, danmu: 42, sc: 0, gift: 0, guard: 0
   };
   sandbox.sessionUsage = { calls: 3, in: 100, out: 50, cost: 0.012 };
-  const second = sandbox.finalizeSessionStats('重启后恢复');
+  const second = sandbox.finalizeSessionStats('第一次重启后恢复');
   assert.equal(second.sessionKey, sessionKey, '重启后必须再次命中同一份已发布报告');
-  assert.equal(removeAttempts, 2, '重启后应重试清理残留检查点');
-  assert.equal(fs.existsSync(checkpointPath), false, '第二次清理成功后检查点应删除');
+  assert.equal(removeAttempts, 2, '清理持续失败时每次恢复都应重新尝试');
+  assert.equal(fs.existsSync(checkpointPath), true, '持续清理失败时检查点必须继续保留');
+  assert.deepEqual({ ...sandbox.sessionUsage }, { calls: 0, in: 0, out: 0, cost: 0 },
+    '重复去重收尾仍必须清零旧场次 AI 用量');
+
+  // 再模拟一次重启，第三次清理成功。
+  sandbox.sessionStats = {
+    roomId: '12345', startAt: 1700000000000, danmu: 42, sc: 0, gift: 0, guard: 0
+  };
+  sandbox.sessionUsage = { calls: 3, in: 100, out: 50, cost: 0.012 };
+  const third = sandbox.finalizeSessionStats('第二次重启后恢复');
+  assert.equal(third.sessionKey, sessionKey);
+  assert.equal(removeAttempts, 3, '权限恢复后应再次尝试删除残留检查点');
+  assert.equal(fs.existsSync(checkpointPath), false, '清理恢复后检查点应删除');
+  assert.equal(fs.existsSync(otherRoomCheckpointPath), true, '清理一个房间不得删除其他房间检查点');
   assert.equal(fs.readdirSync(dir).filter(name => /^report-[\d-]+\.json$/.test(name)).length, 1,
-    '重复恢复不得生成第二份报告');
+    '多次恢复不得生成第二份报告');
   assert.equal(reportWrites, 0, '已存在报告的恢复路径不得再次发布报告');
   assert.deepEqual({ ...sandbox.sessionUsage }, { calls: 0, in: 0, out: 0, cost: 0 },
-    '重启去重后不得把旧场次 AI 用量带入下一场');
-  assert.ok(logs.some(entry => entry.message.includes('检查点清理失败')),
-    '首次清理失败应留下可诊断日志');
+    '最终去重后不得把旧场次 AI 用量带入下一场');
+  assert.ok(logs.filter(entry => entry.message.includes('检查点清理失败')).length >= 2,
+    '连续清理失败应留下可诊断日志');
 
   console.log('✓ 报告已发布但检查点清理失败：重启后命中同一报告并重试清理');
   console.log('✓ 重复恢复不重复发布，AI 用量归零，场次数据不串场');
