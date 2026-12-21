@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { writeCheckpoint, readCheckpoint, removeCheckpoint, recordSessionUsage } = require('../session-checkpoint');
+const { writeCheckpoint, readCheckpoint, removeCheckpoint, recordSessionUsage, createEmptySessionUsage } = require('../session-checkpoint');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-proxy-session-checkpoint-'));
 const sample = {
@@ -23,7 +23,11 @@ try {
   assert.deepEqual(restored.stats.userCounts, sample.stats.userCounts);
   assert.deepEqual(restored.stats.words, sample.stats.words);
   assert.equal(restored.stats.danmu, 3);
-  const usageUpdate = { calls: 0, in: 0, out: 0, cost: 0 };
+  const emptyUsage = createEmptySessionUsage();
+  assert.deepEqual(emptyUsage, { calls: 0, in: 0, out: 0, cost: 0 });
+  emptyUsage.calls = 3;
+  assert.deepEqual(createEmptySessionUsage(), { calls: 0, in: 0, out: 0, cost: 0 }, '新场次用量必须创建独立零值对象');
+  const usageUpdate = createEmptySessionUsage();
   let usageSchedules = 0;
   recordSessionUsage(usageUpdate, 100, 25, 0.004, () => usageSchedules++);
   assert.deepEqual(usageUpdate, { calls: 1, in: 100, out: 25, cost: 0.004 });
