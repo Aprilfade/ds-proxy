@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { createPendingUnbanPersistence } = require('../pending-unban-persistence');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
 const start = source.indexOf('const unbanTimers = new Map();');
@@ -11,7 +12,7 @@ const end = source.indexOf('async function unbanByRecord', start);
 assert.ok(start >= 0 && end > start, '找不到解禁幂等协调器');
 
 const cleared = [];
-const sandbox = { Map, Set, clearTimeout: timer => cleared.push(timer) };
+const sandbox = { Map, Set, clearTimeout: timer => cleared.push(timer), createPendingUnbanPersistence };
 const guard = new vm.Script(source.slice(start, end) +
   '\n;({ unbanTimers, beginUnban, finishUnban, unbanInFlight, unbanCompleted })')
   .runInNewContext(sandbox);
