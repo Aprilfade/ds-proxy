@@ -128,7 +128,7 @@ const clarifySearchTask = rules.buildUnresolvedSearchReplyTask('这游戏是哪�
 assert.match(clarifySearchTask, /对象待澄清/);
 assert.match(clarifySearchTask, /不得调用联网搜索/);
 assert.match(clarifySearchTask, /不得从 other_viewer 推断/);
-assert.ok(clarifySearchTask.includes('\\\\u003c') && clarifySearchTask.includes('\\\\u003e') && clarifySearchTask.includes('\\\\u0026'), '直播标题必须按 JSON 数据转义');
+assert.ok(clarifySearchTask.includes('\\u003c') && clarifySearchTask.includes('\\u003e') && clarifySearchTask.includes('\\u0026'), '直播标题必须按 JSON 数据转义');
 
 const autoReplyStart = source.indexOf('async function autoReply(');
 const autoReplyEnd = source.indexOf('// =====', autoReplyStart + 20);
