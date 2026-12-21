@@ -3661,11 +3661,19 @@ async function checkCookieHealth() {
 }
 
 // ====== 本场语境：让回复知道现在在聊什么（主要目的：回复更贴） ======
+const LIVE_CONTEXT_TTL_MS = 10 * 60 * 1000;
 const liveCtx = { game: "", topics: "", memes: [], updatedAt: 0 };
 
 async function refreshLiveContext() {
   if (!enableLiveLearn) return null;
-  const recent = danmuFeed.filter(e => e && (!e.type || e.type === "danmu") && e.text).slice(-200);
+  const now = Date.now();
+  const recent = danmuFeed
+    .filter(e => {
+      if (!e || (e.type && e.type !== "danmu") || !e.text) return false;
+      const age = now - Number(e.t || 0);
+      return Number.isFinite(age) && age >= 0 && age <= LIVE_CONTEXT_TTL_MS;
+    })
+    .slice(-200);
   if (recent.length < 15) return null;
   const texts = recent.map(e => String(e.text).slice(0, 40)).join("\n");
   const sys = "你在帮直播间的AI助手理解当前直播。根据弹幕总结三点，只输出 JSON：{\"game\":\"现在在播/在聊的游戏或内容\",\"topics\":\"一句话概括大家在聊什么（不超过20字）\",\"memes\":[\"最多5个反复出现的梗/黑话/对主播的称呼\"]}。没有就给空字符串或空数组，不要编。";
@@ -3683,13 +3691,21 @@ async function refreshLiveContext() {
   }
 }
 
-function liveCtxLine() {
-  if (!liveCtx.updatedAt) return "";
+function buildLiveContextLine(context, now = Date.now()) {
+  if (!context || !Number.isFinite(Number(context.updatedAt)) || Number(context.updatedAt) <= 0) return "";
+  const age = now - Number(context.updatedAt);
+  if (!Number.isFinite(age) || age < 0 || age > LIVE_CONTEXT_TTL_MS) return "";
   const parts = [];
-  if (liveCtx.game) parts.push("在播：" + liveCtx.game);
-  if (liveCtx.topics) parts.push("大家在聊：" + liveCtx.topics);
-  if (liveCtx.memes.length) parts.push("常见梗/称呼：" + liveCtx.memes.join("、"));
+  if (context.game) parts.push("在播：" + String(context.game).slice(0, 30));
+  if (context.topics) parts.push("大家在聊：" + String(context.topics).slice(0, 40));
+  if (Array.isArray(context.memes) && context.memes.length) {
+    parts.push("常见梗/称呼：" + context.memes.slice(0, 5).map(x => String(x).slice(0, 12)).join("、"));
+  }
   return parts.length ? "\n【本场背景】" + parts.join("；") : "";
+}
+
+function liveCtxLine() {
+  return buildLiveContextLine(liveCtx);
 }
 
 // ====== 实时学习：每隔一段时间看本场弹幕，产出建议词（不自动入库，等你确认） ======
