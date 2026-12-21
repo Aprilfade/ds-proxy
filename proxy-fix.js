@@ -3095,6 +3095,12 @@ function isCurrentWsAttempt(attemptSeq, currentAttemptSeq, generation, currentGe
     && attemptSeq === currentAttemptSeq
     && generation === currentGeneration;
 }
+
+function isCurrentWsSocket(socketId, currentSocketId, generation, currentGeneration, isShuttingDown) {
+  return !isShuttingDown
+    && socketId === currentSocketId
+    && generation === currentGeneration;
+}
 let wsLoginMode = 'login';
 let loginFailures = 0;
 
@@ -3678,6 +3684,9 @@ async function connectDanmuWs() {
   const host = hosts[Math.floor(Math.random() * Math.min(hosts.length, 3))];
   const url = `wss://${host.host}:${host.wss_port || 443}/sub`;
   const mySeq = ++socketSeq;
+  const isCurrentSocket = () => isCurrentWsSocket(
+    mySeq, socketSeq, myGeneration, roomGeneration, shutdownRequested
+  );
   authOk = false;
 
   wsState.loginMode = 'pending';
@@ -3687,7 +3696,7 @@ async function connectDanmuWs() {
 
   socket.onopen = () => {
     if (process.env.DEBUG_WS === '1') console.error('[WSDEBUG open]', safeLogText(url), 'login=' + useLogin);
-    if (mySeq !== socketSeq) { try { socket.close(); } catch {} return; }
+    if (!isCurrentSocket()) { try { socket.close(); } catch {} return; }
     try {
       socket.send(makePacket(7, JSON.stringify({
         uid: useLogin ? Number(selfUid) : 0,
@@ -3698,14 +3707,14 @@ async function connectDanmuWs() {
     } catch (e) { pushLog('error', `[弹幕] 认证包发送失败: ${e.message}`); }
     clearTimeout(authResponseTimer);
     authResponseTimer = setTimeout(() => {
-      if (mySeq === socketSeq && !authOk) scheduleReconnect('danmu auth response timeout', mySeq);
+      if (isCurrentSocket() && !authOk) scheduleReconnect('danmu auth response timeout', mySeq);
     }, 15000);
     clearInterval(heartbeatTimer);
     clearTimeout(heartbeatTimeoutTimer); heartbeatTimeoutTimer = null;
     let myHeartbeatTimer = null;
     myHeartbeatTimer = setInterval(() => {
       // 旧 socket 的心跳回调即使已排队，也不能清理新连接的定时器。
-      if (mySeq !== socketSeq) {
+      if (!isCurrentSocket()) {
         clearInterval(myHeartbeatTimer);
         if (heartbeatTimer === myHeartbeatTimer) heartbeatTimer = null;
         return;
@@ -3718,7 +3727,7 @@ async function connectDanmuWs() {
         socket.send(makePacket(2, '{}'));
         clearTimeout(heartbeatTimeoutTimer);
         heartbeatTimeoutTimer = setTimeout(() => {
-          if (mySeq === socketSeq) scheduleReconnect('heartbeat pong timeout', mySeq);
+          if (isCurrentSocket()) scheduleReconnect('heartbeat pong timeout', mySeq);
         }, 15000);
       } catch (e) {
         scheduleReconnect(`heartbeat send failed: ${e.message}`, mySeq);
@@ -3728,10 +3737,10 @@ async function connectDanmuWs() {
   };
 
   socket.onmessage = ev => {
-    if (mySeq !== socketSeq) return;
+    if (!isCurrentSocket()) return;
     try {
       parsePackets(Buffer.from(ev.data), 0, code => {
-        if (mySeq !== socketSeq) return;
+        if (!isCurrentSocket()) return;
         if (code === 0) {
           clearTimeout(authResponseTimer);
           authResponseTimer = null;
@@ -3745,7 +3754,7 @@ async function connectDanmuWs() {
           scheduleReconnect(`danmu auth rejected: code=${code}`, mySeq);
         }
       }, () => {
-        if (mySeq !== socketSeq) return;
+        if (!isCurrentSocket()) return;
         clearTimeout(heartbeatTimeoutTimer);
         heartbeatTimeoutTimer = null;
       });
@@ -3756,12 +3765,12 @@ async function connectDanmuWs() {
     const err = ev && ev.error;
     const detail = (err && (err.stack || err.message || String(err))) || (ev && ev.message) || (ev && ev.type) || 'unknown';
     if (process.env.DEBUG_WS === '1') console.error('[WSDEBUG]', safeLogText(url), safeLogText(detail));
-    if (mySeq === socketSeq) scheduleReconnect(`ws error: ${detail}`, mySeq);
+    if (isCurrentSocket()) scheduleReconnect(`ws error: ${detail}`, mySeq);
   };
   socket.addEventListener && socket.addEventListener('close', ev2 => {
     if (process.env.DEBUG_WS === '1') console.error('[WSDEBUG close]', safeLogText(url), ev2.code, safeLogText(ev2.reason), ev2.wasClean);
   });
-  socket.onclose = ev => { if (mySeq === socketSeq) { pushLog('error', `[弹幕] 连接关闭 code=${ev.code} reason=${ev.reason || '-'} clean=${ev.wasClean}`); scheduleReconnect(`closed ${ev.code || ''}`, mySeq); } };
+  socket.onclose = ev => { if (isCurrentSocket()) { pushLog('error', `[弹幕] 连接关闭 code=${ev.code} reason=${ev.reason || '-'} clean=${ev.wasClean}`); scheduleReconnect(`closed ${ev.code || ''}`, mySeq); } };
 }
 
 async function startDanmuWatch() {
