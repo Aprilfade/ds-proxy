@@ -410,6 +410,32 @@ const KEYWORD_REPLY_MIN_GAP_MS = Number(process.env.KEYWORD_GAP_MS || 3000);   /
 const KEYWORD_REPLY_USER_COOLDOWN_MS = 10000;                                    // 同一人 10 秒内只回一次
 const KEYWORD_REPLY_DELAY_MS = Number(process.env.KEYWORD_DELAY_MS || 2500);     // 稍等一下，给 GUI 的请求留出到达时间
 let lastKeywordReplyAt = 0;
+const RECENT_USER_COOLDOWN_MAX = 2000;
+const GUI_HANDLED_TTL_MS = 15000;
+const GUI_HANDLED_MAX = 1000;
+
+// 有界 TTL Map：按访问顺序维护最近项，过期清理与容量上限同时生效。
+function getRecentMapValue(map, key, ttlMs, now = Date.now()) {
+  if (!map.has(key)) return undefined;
+  const value = map.get(key);
+  if (!Number.isFinite(value) || now - value >= ttlMs) {
+    map.delete(key);
+    return undefined;
+  }
+  map.delete(key);
+  map.set(key, value);
+  return value;
+}
+
+function setRecentMapValue(map, key, value, ttlMs, maxEntries, now = Date.now()) {
+  for (const [existingKey, existingAt] of map) {
+    if (!Number.isFinite(existingAt) || now - existingAt >= ttlMs) map.delete(existingKey);
+  }
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > maxEntries) map.delete(map.keys().next().value);
+}
+
 const userLastKeyword = new Map();
 const guiHandled = new Map();           // GUI 已经送去 AI 的弹幕（避免双回）
 
@@ -2301,7 +2327,7 @@ function shouldAutoReply(text, uid, medalLevel, medalIsThisRoom, guardLevel = 0)
   const now = Date.now();
   if (now - lastAiReplyAt < AI_REPLY_MIN_GAP_MS) return { ok: false, why: 'gap' };
 
-  const lastUser = userLastReply.get(uid);
+  const lastUser = getRecentMapValue(userLastReply, uid, AI_REPLY_USER_COOLDOWN_MS, now);
   if (lastUser && now - lastUser < AI_REPLY_USER_COOLDOWN_MS) return { ok: false, why: 'user' };
 
   if (AI_REPLY_SKIP_CMD.test(text)) return { ok: false, why: 'cmd' };
@@ -2778,11 +2804,7 @@ function normalizeForMatch(s) {
 function markGuiHandled(content) {
   const key = normalizeForMatch(content);
   if (!key) return;
-  guiHandled.set(key, Date.now());
-  if (guiHandled.size > 200) {
-    const now = Date.now();
-    for (const [k, t] of guiHandled) if (now - t > 60000) guiHandled.delete(k);
-  }
+  setRecentMapValue(guiHandled, key, Date.now(), GUI_HANDLED_TTL_MS, GUI_HANDLED_MAX);
 }
 
 function maybeKeywordReply(uid, uname, text, viaAt = false) {
@@ -2791,22 +2813,22 @@ function maybeKeywordReply(uid, uname, text, viaAt = false) {
 
   if (aiReplyState.busy) return;
   if (now - lastKeywordReplyAt < KEYWORD_REPLY_MIN_GAP_MS) return;
-  const lastUser = userLastKeyword.get(key);
+  const lastUser = getRecentMapValue(userLastKeyword, key, KEYWORD_REPLY_USER_COOLDOWN_MS, now);
   if (lastUser && now - lastUser < KEYWORD_REPLY_USER_COOLDOWN_MS) return;
 
   const norm = normalizeForMatch(text);
-  const guiTs = guiHandled.get(norm);
+  const guiTs = getRecentMapValue(guiHandled, norm, GUI_HANDLED_TTL_MS, now);
   if (guiTs && now - guiTs < 15000) {
     pushLog('req', `[AI] 这条关键词弹幕 GUI 已经处理，代理跳过: ${uname}: ${text}`);
     return;
   }
 
-  userLastKeyword.set(key, now);
+  setRecentMapValue(userLastKeyword, key, now, KEYWORD_REPLY_USER_COOLDOWN_MS, RECENT_USER_COOLDOWN_MAX, now);
   lastKeywordReplyAt = now;
 
   // 稍等一会儿：如果 GUI 也收到同一条并送来了请求，就让 GUI 回
   setTimeout(() => {
-    const ts = guiHandled.get(norm);
+    const ts = getRecentMapValue(guiHandled, norm, GUI_HANDLED_TTL_MS);
     if (ts && Date.now() - ts < 15000) {
       pushLog('req', `[AI] 这条关键词弹幕 GUI 已经处理，代理跳过: ${uname}: ${text}`);
       return;
@@ -3280,7 +3302,7 @@ function onDanmu(json) {
     // 2.6) 有人问"能不能禁言" → 按档位回一句（不看牌子）
     if (replyRoute === 'muteAsk') {
       if (!aiReplyState.busy && Date.now() - lastAiReplyAt > AI_REPLY_MIN_GAP_MS) {
-        userLastReply.set(uid || uname, Date.now());
+        setRecentMapValue(userLastReply, uid || uname, Date.now(), AI_REPLY_USER_COOLDOWN_MS, RECENT_USER_COOLDOWN_MAX);
         autoReply(uid, uname, text, medalLevel, medalName, false, guardLevel, false, 'muteAsk');
       }
       return;
@@ -3302,7 +3324,7 @@ function onDanmu(json) {
       if (decision.why !== 'off' && decision.why !== 'chance') aiReplyState.skipped++;
       return;
     }
-    userLastReply.set(uid || uname, Date.now());
+    setRecentMapValue(userLastReply, uid || uname, Date.now(), AI_REPLY_USER_COOLDOWN_MS, RECENT_USER_COOLDOWN_MAX);
     autoReply(uid, uname, text, medalLevel, medalName, false, guardLevel);
   } catch (e) {
     pushLog('error', `[弹幕] 解析异常: ${e.message}`);
