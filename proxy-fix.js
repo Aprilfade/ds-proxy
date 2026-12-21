@@ -32,6 +32,19 @@ const UI_INTEGRATION_TEST = process.env.UI_INTEGRATION_TEST === '1';
 const UI_SMOKE_TEST = process.env.UI_SMOKE_TEST === '1';
 
 const app = express();
+
+let shutdownRequested = false;
+let shutdownPromise = null;
+let loginRetryTimer = null;
+let httpServer = null;
+let httpsServer = null;
+let usageSaveTimer = null;
+let echoWatchTimer = null;
+let cookieHealthTimer = null;
+let idleChatTimer = null;
+let liveLearnTimer = null;
+let liveContextTimer = null;
+let archiveCleanupTimer = null;
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
@@ -518,7 +531,8 @@ function saveUsage() {
     usageDirty = false;
   } catch (e) { console.error("[用量] 保存失败:", e.message); }
 }
-setInterval(() => { if (usageDirty) saveUsage(); }, 20000);
+usageSaveTimer = setInterval(() => { if (usageDirty) saveUsage(); }, 20000);
+if (usageSaveTimer.unref) usageSaveTimer.unref();
 loadUsage();
 process.on('exit', () => { if (usageDirty) saveUsage(); });
 
@@ -1180,7 +1194,7 @@ function markEchoSeen(text) {
     if (key && (k.includes(key) || key.includes(k))) { pendingEcho.delete(key); return; }
   }
 }
-setInterval(() => {
+echoWatchTimer = setInterval(() => {
   const now = Date.now();
   for (const [k, v] of pendingEcho) {
     if (now - v.at < 6000) continue;
@@ -1189,6 +1203,7 @@ setInterval(() => {
     pushLog("error", `[弹幕] 发出去了但房间没回显（可能被审核吞掉）：${String(v.text).slice(0, 30)}`);
   }
 }, 2000);
+if (echoWatchTimer.unref) echoWatchTimer.unref();
 
 const sendStats = { ok: 0, fail: 0, silent: 0, lastCode: 0, lastFailText: '' };
 
@@ -2993,6 +3008,7 @@ function noteDrop() {
 }
 
 function scheduleReconnect(reason) {
+  if (shutdownRequested) return;
   wsState.connected = false;
   wsState.reconnects++;
   wsState.lastError = reason || '';
@@ -3008,8 +3024,9 @@ function scheduleReconnect(reason) {
       wsLoginMode = 'anon';
       wsState.loginMode = 'anon';
       pushLog('error', '[弹幕] 房管身份连续 3 次认证失败，临时降级为游客，5 分钟后会自动再试房管身份');
-      setTimeout(() => {
-        if (wsLoginMode === 'anon') {
+      loginRetryTimer = setTimeout(() => {
+        loginRetryTimer = null;
+        if (!shutdownRequested && wsLoginMode === 'anon') {
           wsLoginMode = 'login';
           loginFailures = 0;
           pushLog('req', '[弹幕] 重新尝试房管身份连接');
@@ -3032,13 +3049,15 @@ function scheduleReconnect(reason) {
 }
 
 async function connectDanmuWs() {
-  if (!wsState.enabled) return;
+  if (shutdownRequested || !wsState.enabled) return;
   clearTimeout(reconnectTimer); reconnectTimer = null;
 
   const realRoomId = wsState.realRoomId || await resolveRoom();
+  if (shutdownRequested || !wsState.enabled) return;
   // 有登录 cookie 就用房管身份连：B 站才会给「隐私保护用户」的真 uid/昵称（否则 uid=0，禁言必失败）
   const useLogin = LISTEN_AS === 'admin' && !!selfUid && wsLoginMode === 'login';
   const { token, hosts } = await fetchDanmuInfo(realRoomId, useLogin);
+  if (shutdownRequested || !wsState.enabled) return;
   if (!hosts.length) throw new Error('没有可用的弹幕服务器');
 
   const host = hosts[Math.floor(Math.random() * Math.min(hosts.length, 3))];
@@ -3092,15 +3111,20 @@ async function connectDanmuWs() {
 }
 
 async function startDanmuWatch() {
+  if (shutdownRequested) return;
   try {
     await resolveSelfUid();
+    if (shutdownRequested) return;
     await resolveRoom();
+    if (shutdownRequested) return;
     await connectDanmuWs();
+    if (shutdownRequested) return;
     pushLog('req', `[弹幕] 全量弹幕监听启动，房间 ${wsState.realRoomId}，开播状态 ${wsState.liveStatus}`);
     if (LISTEN_AS === 'guest') {
       pushLog('error', '[弹幕] 当前是游客监听模式（LISTEN_AS=guest）：开了隐私保护的用户会拿到 uid=0，这类人只能警告、禁不了言');
     }
   } catch (e) {
+    if (shutdownRequested) return;
     pushLog('error', `[弹幕] 启动失败: ${e.message}`);
     scheduleReconnect(e.message);
   }
@@ -6473,7 +6497,7 @@ app.post('/v1/chat/completions', handleChat);
 app.post('/chat/completions', handleChat);
 app.get('/', (req, res) => { res.send('DeepSeek proxy is running. <a href="/dashboard">打开监控面板</a>'); });
 
-app.listen(PORT, () => {
+httpServer = app.listen(PORT, () => {
   console.log('=================================');
   console.log('🐟 代理已启动: http://localhost:' + PORT);
   console.log('监控面板: http://localhost:' + PORT + '/dashboard');
@@ -6489,11 +6513,12 @@ app.listen(PORT, () => {
     restoreUnbans();
     cleanupDanmuLogs();
     checkCookieHealth();
-    setInterval(checkCookieHealth, 10 * 60 * 1000);
-    setInterval(maybeIdleChat, 30 * 1000);
-    setInterval(runLiveLearn, LEARN_INTERVAL_MS);
-    setInterval(refreshLiveContext, LEARN_INTERVAL_MS);
-    setInterval(cleanupDanmuLogs, 6 * 3600 * 1000).unref();
+    cookieHealthTimer = setInterval(checkCookieHealth, 10 * 60 * 1000);
+    idleChatTimer = setInterval(maybeIdleChat, 30 * 1000);
+    liveLearnTimer = setInterval(runLiveLearn, LEARN_INTERVAL_MS);
+    liveContextTimer = setInterval(refreshLiveContext, LEARN_INTERVAL_MS);
+    archiveCleanupTimer = setInterval(cleanupDanmuLogs, 6 * 3600 * 1000);
+    if (archiveCleanupTimer.unref) archiveCleanupTimer.unref();
     startDanmuWatch();
   }
 });
@@ -6505,7 +6530,8 @@ if (HTTPS_PORT > 0 && fs.existsSync(CERT_PATH)) {
   try {
     const https = require('https');
     const tlsOpts = { pfx: fs.readFileSync(CERT_PATH), passphrase: process.env.CERT_PASS || 'yuyumao' };
-    https.createServer(tlsOpts, app).listen(HTTPS_PORT, () => {
+    httpsServer = https.createServer(tlsOpts, app);
+    httpsServer.listen(HTTPS_PORT, () => {
       console.log('🔒 HTTPS 已启动: https://<本机IP>:' + HTTPS_PORT + '/dashboard');
     });
   } catch (e) {
@@ -6515,3 +6541,82 @@ if (HTTPS_PORT > 0 && fs.existsSync(CERT_PATH)) {
   console.log('[HTTPS] 没有 cert.pfx，跳过 HTTPS');
 }
 
+
+
+// ===== 优雅退出：停止后台任务、断开实时连接并确保用量数据落盘 =====
+function shutdown(signal) {
+  if (shutdownPromise) return shutdownPromise;
+  shutdownRequested = true;
+  shutdownPromise = (async () => {
+    console.log(`[系统] 收到 ${signal}，正在安全退出...`);
+    wsState.enabled = false;
+    wsState.connected = false;
+    socketSeq++;
+    clearInterval(heartbeatTimer); heartbeatTimer = null;
+    clearTimeout(reconnectTimer); reconnectTimer = null;
+    clearTimeout(loginRetryTimer); loginRetryTimer = null;
+    for (const timer of [
+      usageSaveTimer, echoWatchTimer, logRotationTimer, sseHeartbeatTimer,
+      cookieHealthTimer, idleChatTimer, liveLearnTimer, liveContextTimer, archiveCleanupTimer
+    ]) {
+      if (timer) clearInterval(timer);
+    }
+    usageSaveTimer = echoWatchTimer = cookieHealthTimer = idleChatTimer = null;
+    liveLearnTimer = liveContextTimer = archiveCleanupTimer = null;
+
+    pushLog('req', '[系统] 服务正在关闭，实时连接即将断开');
+    for (const clientSet of [clients, feedClients]) {
+      for (const client of clientSet) {
+        try { client.end(); } catch (e) { try { client.destroy(); } catch (ignored) {} }
+      }
+      clientSet.clear();
+    }
+
+    if (ws) {
+      const socketToClose = ws;
+      try { ws.close(1000, 'server shutdown'); } catch (e) {}
+      const forceSocketTimer = setTimeout(() => {
+        try { if (socketToClose.readyState !== 3 && typeof socketToClose.terminate === 'function') socketToClose.terminate(); } catch (e) {}
+      }, 1000);
+      if (forceSocketTimer.unref) forceSocketTimer.unref();
+      ws = null;
+    }
+
+    if (usageDirty) saveUsage();
+
+    const servers = [httpServer, httpsServer].filter(Boolean);
+    const closePromises = servers.map(server => new Promise(resolve => {
+      if (!server.listening) return resolve();
+      try {
+        server.close(error => {
+          if (error && error.code !== 'ERR_SERVER_NOT_RUNNING') console.error('[系统] 关闭 HTTP 服务失败:', error.message);
+          resolve();
+        });
+        if (typeof server.closeIdleConnections === 'function') server.closeIdleConnections();
+      } catch (error) {
+        console.error('[系统] 关闭 HTTP 服务失败:', error.message);
+        resolve();
+      }
+    }));
+
+    const forceCloseTimer = setTimeout(() => {
+      for (const server of servers) {
+        try { if (typeof server.closeAllConnections === 'function') server.closeAllConnections(); } catch (e) {}
+      }
+      try { if (ws && typeof ws.terminate === 'function') ws.terminate(); } catch (e) {}
+    }, 5000);
+    if (forceCloseTimer.unref) forceCloseTimer.unref();
+
+    await Promise.all(closePromises);
+    clearTimeout(forceCloseTimer);
+    console.log('[系统] 服务已安全退出');
+  })().catch(error => {
+    console.error('[系统] 优雅退出失败:', error && error.message ? error.message : error);
+    if (usageDirty) saveUsage();
+    process.exitCode = 1;
+  });
+  return shutdownPromise;
+}
+
+process.on('SIGINT', () => { shutdown('SIGINT'); });
+process.on('SIGTERM', () => { shutdown('SIGTERM'); });
