@@ -3445,11 +3445,12 @@ async function connectDanmuWs() {
       })));
     } catch (e) { pushLog('error', `[弹幕] 认证包发送失败: ${e.message}`); }
     clearInterval(heartbeatTimer);
-    heartbeatTimer = setInterval(() => {
-      // 旧 socket 的心跳回调即使已排队，也不能影响当前连接。
+    let myHeartbeatTimer = null;
+    myHeartbeatTimer = setInterval(() => {
+      // 旧 socket 的心跳回调即使已排队，也不能清理新连接的定时器。
       if (mySeq !== socketSeq) {
-        clearInterval(heartbeatTimer);
-        heartbeatTimer = null;
+        clearInterval(myHeartbeatTimer);
+        if (heartbeatTimer === myHeartbeatTimer) heartbeatTimer = null;
         return;
       }
       if (socket.readyState !== WebSocket.OPEN) {
@@ -3462,6 +3463,7 @@ async function connectDanmuWs() {
         scheduleReconnect(`heartbeat send failed: ${e.message}`, mySeq);
       }
     }, 30000);
+    heartbeatTimer = myHeartbeatTimer;
   };
 
   socket.onmessage = ev => {
