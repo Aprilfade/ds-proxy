@@ -72,7 +72,7 @@ assert.match(unbanBody, /persistUnbanOutcome\(item, succeeded\)/, '解禁流程�
 assert.doesNotMatch(unbanBody, /pendingUnbans = pendingUnbans\.filter/, '解禁失败时不得无条件删除待处理记录');
 
 const atomicStart = source.indexOf('function writeFileAtomically');
-const atomicEnd = source.indexOf('function savePendingUnbans', atomicStart);
+const atomicEnd = source.indexOf('const pendingUnbanPersistence', atomicStart);
 assert.ok(atomicStart >= 0 && atomicEnd > atomicStart, '找不到解禁状态原子写入函数');
 const os = require('node:os');
 const atomicDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-proxy-unban-atomic-'));
