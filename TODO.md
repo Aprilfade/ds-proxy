@@ -213,4 +213,4 @@
 - [x] 110. **P1** 房间切换时隔离场次 AI 用量：切换到新房间后，先清空旧房间的 `sessionUsage`，再尝试恢复新房间检查点；若新房间没有检查点，从零开始，不能继承旧房间统计。增加房间切换顺序回归断言，覆盖新房间有/无检查点的状态初始化。
 - [x] 111. **P1** WebSocket 事件回调必须同时校验 socket 序号与房间代次：旧房间 socket 的 open/message/auth/pong/heartbeat/error/close 回调即使在切房或退出后才执行，也不得修改新房间连接状态、认证状态或重连计时器。统一通过 `isCurrentWsSocket()` 防护，并增加纯本地回归测试覆盖代次不匹配与 shutdown 场景。
 - [x] 112. **P1** 防止 resolveRoom 的 ABA 房间切换竞态：仅比较请求房间号与当前 ROOM_ID 不足以识别旧请求；若 A→B→A 快速切换，第一次 A 的延迟响应会因房间号再次相同而错误写入第二次 A 的状态。resolveRoom 必须同时捕获并验证 roomGeneration 与房间号，退出后也不得回写。增加纯本地回归测试覆盖 A→B→A、普通切房及 shutdown，不连接 B 站。
-- [ ] 113. **P1** 将 resolveRoom ABA 回归测试升级为真实异步竞态测试：当前测试只对代次 helper 传入模拟参数并静态检查函数源码，未真正执行 resolveRoom 的延迟响应流程。用 VM 注入 mock fetch/deferred promise，实际执行 A→B→A、普通切房、当前房间成功和 shutdown 场景，断言旧响应不能覆盖 wsState，且当前响应可以正常写入；不访问网络、不连接 B 站。
+- [x] 113. **P1** 将 resolveRoom ABA 回归测试升级为真实异步竞态测试：当前测试只对代次 helper 传入模拟参数并静态检查函数源码，未真正执行 resolveRoom 的延迟响应流程。用 VM 注入 mock fetch/deferred promise，实际执行 A→B→A、普通切房、当前房间成功和 shutdown 场景，断言旧响应不能覆盖 wsState，且当前响应可以正常写入；不访问网络、不连接 B 站。
