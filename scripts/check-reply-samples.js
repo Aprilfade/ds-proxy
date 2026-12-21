@@ -127,7 +127,7 @@ const clearedSessionContext = liveContextHelper.clearLiveContext(previousSession
 assert.equal(clearedSessionContext, previousSessionContext, '清理函数应原地清空当前语境对象');
 assert.equal(clearedSessionContext.game, '');
 assert.equal(clearedSessionContext.topics, '');
-assert.deepEqual(clearedSessionContext.memes, []);
+assert.equal(clearedSessionContext.memes.length, 0);
 assert.equal(clearedSessionContext.updatedAt, 0);
 assert.equal(liveContextHelper.clearLiveContext(null), undefined, '空对象应安全忽略');
 assert.match(liveContextHelper.buildLiveContextLine(liveContextSample, 1000000), /星穹铁道/);
