@@ -2071,6 +2071,11 @@ function resolveSearchEntity(text, context) {
   return sameUserEntities.length === 1 ? sameUserEntities[0] : '';
 }
 
+// 联网首轮、兜底搜索和防复读重试必须共用同一份搜索对象约束。
+function buildSearchReplyTask(task, contextLine, searchEntityHint, roomTitle) {
+  return String(task || '') + String(contextLine || '') + String(searchEntityHint || '') +
+    `\n【联网】这条问题需要事实信息（当前直播标题：${quotePromptData(roomTitle || '')}），请先联网搜索再回答，一句话说清楚（不超过 30 字），不要编；优先使用已解析的搜索对象；没有唯一对象时，只能从当前发言者 same_user 的明确作品名中补全，不得使用 other_viewer 的作品名；仍无法唯一确定就先让水友说清作品名。`;
+}
 function buildReplyContinuityHint(text, context) {
   if (!isContextDependentFollowUp(text)) return '';
   const lines = context && Array.isArray(context.lines) ? context.lines : [];
@@ -2181,17 +2186,20 @@ async function autoReply(uid, uname, text, medalLevel = 0, medalName = '', isKey
       ? `\n【已解析的搜索对象】${searchEntity}。仅使用这个由当前发言者明确提及的对象进行查证。`
       : '\n【搜索对象限制】当前弹幕未能唯一确定对象；只能从 same_user 上下文中的唯一明确作品名补全，否则先向水友澄清，不得借用 other_viewer 的作品名。';
     const ctxLine = liveCtxLine();
+    const searchTask = needSearch
+      ? buildSearchReplyTask(task, ctxLine, searchEntityHint, wsState.roomTitle || ROOM_ID)
+      : '';
 
     pushLog('req', `[AI] ${viaAt ? '@我' : isKeyword ? '关键词' : '回复'} ${uname}${medalLevel ? `(牌${medalLevel})` : ''}${guardLevel > 0 ? '(大航海)' : ''}[${tier === 'boss' ? '老板' : tier === 'veteran' ? '老粉' : '普通'}]: ${text}` + (ctx.lines.length ? `（带上 ${ctx.lines.length} 条上下文）` : ''));
 
-    const callRes = await callDeepSeekText(needSearch ? task + ctxLine + searchEntityHint +  `\n【联网】这条问题需要事实信息（当前直播标题：${wsState.roomTitle || ROOM_ID}），请先联网搜索再回答，一句话说清楚（不超过 30 字），不要编；优先使用已解析的搜索对象；没有唯一对象时，只能从当前发言者 same_user 的明确作品名中补全，不得使用 other_viewer 的作品名；仍无法唯一确定就先让水友说清作品名。` : task + ctxLine, AI_PERSONA, needSearch, replyPolicy);
+    const callRes = await callDeepSeekText(needSearch ? searchTask : task + ctxLine, AI_PERSONA, needSearch, replyPolicy);
     let reply = callRes.text;
     if (callRes.searched) pushLog('search', `[AI] 联网查证: ${text.slice(0, 20)}`);
     // 答不上来就先去查，不要直接说不知道
     if (!callRes.searched && /不知道|不清楚|不了解|没法确认|无法确定|没听说过/.test(reply)) {
       pushLog('req', '[AI] 回复是「不知道」，改为联网查一次');
       const searched = await callDeepSeekText(
-        task + ctxLine + '\n【重要】不要直接说不知道，先联网搜索再回答，一句话不超过 30 字；如果确实查不到，就说「我查了没查到」。',
+        searchTask + '\n【重要】不要直接说不知道，先联网搜索再回答，一句话不超过 30 字；如果确实查不到，就说「我查了没查到」。',
         AI_PERSONA, true, replyPolicy
       );
       if (searched.searched) pushLog('search', `[AI] 联网查证: ${text.slice(0, 20)}`);
@@ -2202,7 +2210,7 @@ async function autoReply(uid, uname, text, medalLevel = 0, medalName = '', isKey
     // 防复读：和最近 20 条太像就重说一次，还重复就跳过
     if (isRepeatReply(reply)) {
       pushLog('req', '[AI] 回复和最近说过的话重复，换一种说法重试');
-      const retry = await callDeepSeekText(task + '\n【注意】你刚才已经说过类似的话了，这次必须换一个完全不同的说法。', AI_PERSONA, needSearch, replyPolicy);
+      const retry = await callDeepSeekText((needSearch ? searchTask : task + ctxLine) + '\n【注意】你刚才已经说过类似的话了，这次必须换一个完全不同的说法。', AI_PERSONA, needSearch, replyPolicy);
       reply = retry.text;
       if (isRepeatReply(reply)) {
         aiReplyState.skipped += 1;
