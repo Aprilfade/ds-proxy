@@ -445,6 +445,12 @@ function rememberReply(text) {
   while (recentReplies.length > REPLY_MEMORY) recentReplies.shift();
 }
 
+function rememberReplyIfSent(text, sent) {
+  if (!sent) return false;
+  rememberReply(text);
+  return true;
+}
+
 function isRepeatReply(text) {
   const normalized = normalizeReplyForRepeat(text);
   if (!normalized) return false;
@@ -1871,8 +1877,10 @@ async function maybeIdleChat() {
     const { text: line } = await callDeepSeekText(task);
     const out = cleanReplyText(line).slice(0, MAX_DANMU_LENGTH);
     if (!out) return;
-    rememberReply(out);
-    enqueueAdminTask('暖场', () => sendDanmaku(out, ''), true);
+    enqueueAdminTask('暖场', async () => {
+      const sent = await sendDanmaku(out, '');
+      rememberReplyIfSent(out, sent);
+    }, true);
     pushLog('req', `[暖场] 3 分钟没弹幕，主动发一句: ${out}`);
   } catch (e) {
     pushLog('error', `[暖场] 失败: ${e.message}`);
@@ -1987,6 +1995,7 @@ function sendReplyChunks(text, uname, uid) {
     enqueueAdminTask('AI回复', async () => {
       const ok = await sendDanmaku(c, canRealAt ? String(uid) : '');
       if (ok) {
+        rememberReplyIfSent(c, true);
         rememberAssistantReply(assistantReplyHistory, uid, c);
         pushLog('reply', '[AI] -> ' + c);
         return;
@@ -1995,7 +2004,10 @@ function sendReplyChunks(text, uname, uid) {
       if (safe && safe !== c) {
         pushLog('req', `[弹幕] 被审核拦下，改写成安全版重试：${safe}`);
         const retryOk = await sendDanmaku(safe, '');
-        if (retryOk) rememberAssistantReply(assistantReplyHistory, uid, safe);
+        if (retryOk) {
+          rememberReplyIfSent(safe, true);
+          rememberAssistantReply(assistantReplyHistory, uid, safe);
+        }
       }
     });
   });
@@ -2346,7 +2358,6 @@ async function autoReply(uid, uname, text, medalLevel = 0, medalName = '', isKey
       }
     }
 
-    rememberReply(reply);
     sendReplyChunks(reply, uname, uid);
     if (isKeyword) aiReplyState.keywordSent += 1;
     // 日志在发送成功后由 sendReplyChunks 打（避免"显示回复了其实没发出去"）
