@@ -3245,7 +3245,7 @@ app.get('/api/danmu-watch', (req, res) => {
 });
 
 // 本地调试：DEBUG_DANMU=1 时可用假弹幕走一遍完整链路（生产不注册）
-if (process.env.DEBUG_DANMU === '1') {
+if (process.env.DEBUG_DANMU === '1' && DRY_RUN) {
   app.post('/debug/danmu', (req, res) => {
     const { uid = 10001, uname = '测试水友', text = '你好', medal = 0, admin = 0, guard = 0, replyTo = '', replyMid = '', medalAnchor = '', medalRoom = '' } = req.body || {};
     const info0 = [];
