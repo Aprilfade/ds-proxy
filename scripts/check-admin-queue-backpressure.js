@@ -54,6 +54,24 @@ const code = source.slice(start, end);
   assert.equal(priorityQueue.adminQueue.map(item => item.label).join(','), '老板提示,老板播报,AI回复',
     '显式优先任务应保持 FIFO，并整体排在普通互动之前');
 
+  // 关键处罚不能被先到达的非关键优先播报挡在后面；三个优先级分别保持 FIFO。
+  const tierSandbox = {
+    Set, Array, Error,
+    pushLog: (type, message) => logs.push(message),
+    sleep: async () => {},
+    ADMIN_SEND_GAP_MS: 0
+  };
+  const tierQueue = new vm.Script(code + '\nadminBusy = true;\n;({ adminQueue, enqueueAdminTask })')
+    .runInNewContext(tierSandbox);
+  tierQueue.enqueueAdminTask('老板提示', async () => {}, true);
+  tierQueue.enqueueAdminTask('老板播报', async () => {}, true);
+  tierQueue.enqueueAdminTask('AI回复', async () => {}, false);
+  tierQueue.enqueueAdminTask('禁言', async () => {}, true);
+  tierQueue.enqueueAdminTask('护主禁言', async () => {}, true);
+  assert.equal(tierQueue.adminQueue.map(item => item.label).join(','),
+    '禁言,护主禁言,老板提示,老板播报,AI回复',
+    '关键处罚应优先于普通优先播报，且三个优先级队列各自保持 FIFO');
+
   // 单独创建空队列，验证任务异常不会卡死后续任务。
   const sandbox2 = {
     Set, Array, Error,
