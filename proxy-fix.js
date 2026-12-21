@@ -2036,6 +2036,40 @@ function isContextDependentFollowUp(text) {
   return /^(?:那|然后|接着|后来|之后|它|这个|那个|这款|这游戏|同一个|还有|为什么|为啥|多少钱|几号|什么时候|在哪|哪个|怎么)/.test(value);
 }
 
+// 事实型追问只允许从当前发言者自己的明确实体提及中补全搜索对象。
+function extractExplicitSearchEntities(value) {
+  const text = String(value || '');
+  const entities = [];
+  const patterns = [
+    /《([^》]{1,30})》/g,
+    /(?:游戏|作品|动画|番剧|电影|系列)(?:叫|是|名为|名称是)\s*([^，。！？、\s]{2,20})/g
+  ];
+  for (const pattern of patterns) {
+    let match;
+    while ((match = pattern.exec(text))) {
+      const name = String(match[1] || '').trim();
+      if (name && !entities.includes(name)) entities.push(name);
+    }
+  }
+  return entities;
+}
+
+function resolveSearchEntity(text, context) {
+  const currentEntities = extractExplicitSearchEntities(text);
+  if (currentEntities.length === 1) return currentEntities[0];
+  if (currentEntities.length > 1 || !isContextDependentFollowUp(text)) return '';
+  const lines = context && Array.isArray(context.lines) ? context.lines : [];
+  const sameUserEntities = [];
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const entry = lines[i];
+    if (!entry || entry.relation !== 'sameUser') continue;
+    for (const name of extractExplicitSearchEntities(entry.text)) {
+      if (!sameUserEntities.includes(name)) sameUserEntities.push(name);
+    }
+  }
+  return sameUserEntities.length === 1 ? sameUserEntities[0] : '';
+}
+
 function buildReplyContinuityHint(text, context) {
   if (!isContextDependentFollowUp(text)) return '';
   const lines = context && Array.isArray(context.lines) ? context.lines : [];
@@ -2141,11 +2175,15 @@ async function autoReply(uid, uname, text, medalLevel = 0, medalName = '', isKey
       + ctxBlock
       + buildReplyContinuityHint(text, ctx);
     const needSearch = shouldSearchReply(text);
+    const searchEntity = needSearch ? resolveSearchEntity(text, ctx) : '';
+    const searchEntityHint = searchEntity
+      ? `\n【已解析的搜索对象】${searchEntity}。仅使用这个由当前发言者明确提及的对象进行查证。`
+      : '\n【搜索对象限制】当前弹幕未能唯一确定对象；只能从 same_user 上下文中的唯一明确作品名补全，否则先向水友澄清，不得借用 other_viewer 的作品名。';
     const ctxLine = liveCtxLine();
 
     pushLog('req', `[AI] ${viaAt ? '@我' : isKeyword ? '关键词' : '回复'} ${uname}${medalLevel ? `(牌${medalLevel})` : ''}${guardLevel > 0 ? '(大航海)' : ''}[${tier === 'boss' ? '老板' : tier === 'veteran' ? '老粉' : '普通'}]: ${text}` + (ctx.lines.length ? `（带上 ${ctx.lines.length} 条上下文）` : ''));
 
-    const callRes = await callDeepSeekText(needSearch ? task + ctxLine +  `\n【联网】这条问题需要事实信息（当前直播标题：${wsState.roomTitle || ROOM_ID}），请先联网搜索再回答，一句话说清楚（不超过 30 字），不要编；如果弹幕里没说清是哪个游戏，先从【最近的对话】里推断游戏名再搜，实在推不出来就让水友说清游戏名。` : task + ctxLine, AI_PERSONA, needSearch, replyPolicy);
+    const callRes = await callDeepSeekText(needSearch ? task + ctxLine + searchEntityHint +  `\n【联网】这条问题需要事实信息（当前直播标题：${wsState.roomTitle || ROOM_ID}），请先联网搜索再回答，一句话说清楚（不超过 30 字），不要编；优先使用已解析的搜索对象；没有唯一对象时，只能从当前发言者 same_user 的明确作品名中补全，不得使用 other_viewer 的作品名；仍无法唯一确定就先让水友说清作品名。` : task + ctxLine, AI_PERSONA, needSearch, replyPolicy);
     let reply = callRes.text;
     if (callRes.searched) pushLog('search', `[AI] 联网查证: ${text.slice(0, 20)}`);
     // 答不上来就先去查，不要直接说不知道
