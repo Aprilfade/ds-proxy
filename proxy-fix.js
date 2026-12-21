@@ -3696,13 +3696,14 @@ async function refreshLiveContext() {
   const recent = filterRecentLiveContextEntries(danmuFeed);
   if (recent.length < 15) return null;
   const texts = recent.map(e => String(e.text).slice(0, 40)).join("\n");
+  const startRequestId = ++liveContextRefreshRequestId;
   const sys = "你在帮直播间的AI助手理解当前直播。根据弹幕总结三点，只输出 JSON：{\"game\":\"现在在播/在聊的游戏或内容\",\"topics\":\"一句话概括大家在聊什么（不超过20字）\",\"memes\":[\"最多5个反复出现的梗/黑话/对主播的称呼\"]}。没有就给空字符串或空数组，不要编。";
   try {
     const r = await callAIJson(sys, "房间标题：" + (wsState.roomTitle || ROOM_ID) + "\n最近弹幕：\n" + texts, "review");
     if (!r) return null;
     const currentRoomId = String(wsState.realRoomId || ROOM_ID);
-    if (!isLiveContextRefreshCurrent(startGeneration, liveContextGeneration, startRoomId, currentRoomId)) {
-      pushLog("req", "[语境] 场次已变化，丢弃旧场次的延迟总结");
+    if (!isLiveContextRefreshCurrent(startGeneration, liveContextGeneration, startRoomId, currentRoomId, startRequestId, liveContextRefreshRequestId)) {
+      pushLog("req", "[语境] 场次或请求顺序已变化，丢弃过期总结");
       return null;
     }
     liveCtx.game = String(r.game || "").slice(0, 30);
