@@ -1395,16 +1395,56 @@ const BAN_DURATION_MS = Math.round(BAN_HOURS * 3600 * 1000);
 const BAN_STATE_FILE = path.join(__dirname, 'bans.json');
 let pendingUnbans = [];
 
+function normalizePendingUnbans(items, now = Date.now(), defaultDurationMs = BAN_DURATION_MS) {
+  if (!Array.isArray(items)) return [];
+  const byRecordId = new Map();
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const recordId = String(item.recordId ?? '').trim();
+    const tuid = String(item.tuid ?? '').trim();
+    if (!recordId || !tuid) continue;
+
+    const rawUnbanAt = Number(item.unbanAt);
+    const unbanAt = Number.isFinite(rawUnbanAt) && rawUnbanAt > 0
+      ? rawUnbanAt
+      : now + defaultDurationMs;
+    const rawRetryCount = Number(item.retryCount);
+    const retryCount = Number.isFinite(rawRetryCount) && rawRetryCount > 0
+      ? Math.floor(rawRetryCount)
+      : 0;
+    const normalized = {
+      ...item,
+      recordId,
+      tuid,
+      uname: typeof item.uname === 'string' ? item.uname : '',
+      unbanAt,
+      retryCount
+    };
+    const existing = byRecordId.get(recordId);
+    if (!existing) {
+      byRecordId.set(recordId, normalized);
+      continue;
+    }
+
+    // 同一条 B 站禁言记录只保留一个任务：取更早的到期时间和更高的退避次数。
+    existing.unbanAt = Math.min(existing.unbanAt, normalized.unbanAt);
+    existing.retryCount = Math.max(existing.retryCount, normalized.retryCount);
+    if (!existing.uname && normalized.uname) existing.uname = normalized.uname;
+    if (!existing.roomId && normalized.roomId) existing.roomId = normalized.roomId;
+  }
+  return [...byRecordId.values()];
+}
+
 function loadPendingUnbans() {
   try {
     if (fs.existsSync(BAN_STATE_FILE)) {
       const raw = fs.readFileSync(BAN_STATE_FILE, 'utf8').replace(/^\uFEFF/, '');
       const arr = JSON.parse(raw);
-      if (Array.isArray(arr)) {
-        pendingUnbans = arr
-          .filter(x => x && x.recordId && x.tuid)
-          .map(x => ({ ...x, unbanAt: Number(x.unbanAt) || (Date.now() + BAN_DURATION_MS) }));
+      if (!Array.isArray(arr)) {
+        pushLog('error', '[场控] 解禁队列格式无效：根节点必须是数组');
+        return;
       }
+      pendingUnbans = normalizePendingUnbans(arr);
     }
   } catch (e) { pushLog('error', `[场控] 读取解禁队列失败: ${e.message}`); }
 }

@@ -116,5 +116,36 @@ try {
   fs.rmSync(atomicDir, { recursive: true, force: true });
 }
 
+const normalizeStart = source.indexOf('function normalizePendingUnbans');
+const normalizeEnd = source.indexOf('function loadPendingUnbans', normalizeStart);
+assert.ok(normalizeStart >= 0 && normalizeEnd > normalizeStart, '找不到待解禁队列规范化函数');
+const normalize = new vm.Script(source.slice(normalizeStart, normalizeEnd) +
+  '\n;({ normalizePendingUnbans })')
+  .runInNewContext({ Map, Date }).normalizePendingUnbans;
+const restored = normalize([
+  { recordId: 1001, tuid: 7, uname: '旧昵称', unbanAt: 9000, retryCount: 1, roomId: '10' },
+  { recordId: '1001', tuid: '7', uname: '新昵称', unbanAt: 8000, retryCount: 3, roomId: '11' },
+  { recordId: '1002', tuid: '7', uname: '另一条禁言', unbanAt: 12000, retryCount: 0 },
+  { recordId: '', tuid: '8', unbanAt: 10000 },
+  { recordId: '1003', tuid: '', unbanAt: 10000 },
+  null,
+  ['invalid']
+], 5000, 3600000);
+assert.equal(restored.length, 2, '应过滤无效项、按 recordId 去重，但不能按 uid 去重');
+assert.equal(restored[0].recordId, '1001', 'recordId 应规范化为字符串');
+assert.equal(restored[0].tuid, '7', 'tuid 应规范化为字符串');
+assert.equal(restored[0].unbanAt, 8000, '重复记录应保留最早的解禁时间');
+assert.equal(restored[0].retryCount, 3, '重复记录应保留最高重试次数');
+assert.equal(restored[0].uname, '旧昵称', '优先保留已有非空昵称');
+assert.equal(restored[1].recordId, '1002', '同一 uid 的不同 recordId 必须独立保留');
+const fallback = normalize([{ recordId: '1004', tuid: '9', unbanAt: 'invalid', retryCount: -2 }], 5000, 60000);
+assert.equal(fallback[0].unbanAt, 65000, '无效解禁时间应使用明确的兼容默认值');
+assert.equal(fallback[0].retryCount, 0, '负数重试次数应归零');
+const normalizeLoadStart = source.indexOf('function loadPendingUnbans');
+const normalizeLoadEnd = source.indexOf('function writeFileAtomically', normalizeLoadStart);
+assert.match(source.slice(normalizeLoadStart, normalizeLoadEnd), /normalizePendingUnbans\(arr\)/,
+  '启动恢复必须使用队列规范化函数');
+
+console.log('✓ 启动恢复：待解禁记录字段校验、recordId 去重、最早到期与最高重试次数保留通过');
 console.log('✓ 解禁状态持久化：原子替换、写入/替换失败保留旧文件并清理临时文件通过');
 console.log('✓ 解禁幂等：手动触发取消计时器、并发互斥、成功去重、失败可重试通过');
