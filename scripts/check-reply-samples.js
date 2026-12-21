@@ -108,6 +108,7 @@ assert.equal(rules.isContextDependentFollowUp('它呢？'), true);
 assert.equal(rules.isContextDependentFollowUp('然后呢'), true);
 assert.equal(rules.isContextDependentFollowUp('今天晚上直播几点开始'), false, '完整的新问题不应误判为省略追问');
 assert.equal(rules.buildReplyContinuityHint('那多少钱呢', { lines: [{ relation: 'sameUser', text: '这个游戏叫什么？' }] }).includes('优先从 same_user'), true);
+assert.match(rules.buildReplyContinuityHint('那多少钱呢', { lines: [{ relation: 'sameUser', text: '这个游戏叫什么？' }] }), /^\\n【连续对话追问】/);
 assert.equal(rules.buildReplyContinuityHint('它呢', { lines: [{ relation: 'otherViewer', text: '我昨天玩过' }] }).includes('不得从 other_viewer 推断'), true);
 assert.equal(rules.buildReplyContinuityHint('你好', { lines: [{ relation: 'sameUser', text: '之前的问题' }] }), '');
 assert.match(rules.buildReplyContinuityHint('那多少钱呢', { lines: [] }), /没有可用的近期上下文/);
