@@ -97,10 +97,13 @@ async function waitForServer(child) {
             insideLabel: !!el.closest('label'),
             insideControls: !!el.closest('.controls'),
             rawAttributeLeak: document.body.innerText.includes('a-hidden="true">已关闭'),
+            runtimeStatusInsideControls: !!document.querySelector('.controls .runtime-status'),
+            runtimeStatusPresent: document.querySelectorAll('.runtime-status .status-pill').length === 4,
             visible: getComputedStyle(el).display !== 'none'
           }));
           if (settingsFeedback.insideLabel || !settingsFeedback.insideControls) failures.push(`${viewport.name} /dashboard: 设置反馈必须位于功能开关容器内且不能嵌套在 label 中`);
-          if (settingsFeedback.rawAttributeLeak) failures.push(`${viewport.name} /dashboard: 设置反馈插入导致 HTML 属性文本泄漏`);
+          if (settingsFeedback.rawAttributeLeak) failures.push(`${viewport.name} /dashboard: 页面存在未闭合的开关状态 HTML 片段`);
+          if (settingsFeedback.runtimeStatusInsideControls || !settingsFeedback.runtimeStatusPresent) failures.push(`${viewport.name} /dashboard: 系统连接状态必须独立于功能开关并保留四项状态`);
           if (settingsFeedback.visible) failures.push(`${viewport.name} /dashboard: 空设置反馈不应默认显示`);
           const identityValue = await page.locator('#loginMode').evaluate(el => getComputedStyle(el).whiteSpace);
           if (identityValue !== 'nowrap') failures.push(`${viewport.name} /dashboard: 监听身份指标不应折行`);
