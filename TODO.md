@@ -180,4 +180,4 @@
 
 - [x] 87. **P1** 重连待处理期间的失败事件必须幂等：`scheduleReconnect()` 当前先累计 `reconnects`、10 分钟掉线统计和 `loginFailures`，最后才检查是否已有 `reconnectTimer`。连接准备失败、启动失败或其他异步失败在已有重连等待期间再次进入时，可能重复污染统计并提前触发房管降级。应在任何状态/计数变更前检查待处理重连，并保留单 socket error/close 去重。新增纯本地回归测试。
 
-- [ ] 88. **P1** WebSocket 认证中的 Dashboard 身份状态不得沿用旧连接结果：当前 `loginMode` 初始为 `login`，房间切换/新 socket 认证等待期间也可能保留上次成功的 `login` 或 `anon`；应引入明确的 `pending` 状态，在新连接等待服务端 `op=8` 时展示“认证中”，仅 code=0 后展示房管/游客，并为面板和本地状态转换增加回归测试。真实 B 站认证不在云端测试。
+- [x] 88. **P1** WebSocket 认证中的 Dashboard 身份状态不得沿用旧连接结果：当前 `loginMode` 初始为 `login`，房间切换/新 socket 认证等待期间也可能保留上次成功的 `login` 或 `anon`；应引入明确的 `pending` 状态，在新连接等待服务端 `op=8` 时展示“认证中”，仅 code=0 后展示房管/游客，并为面板和本地状态转换增加回归测试。真实 B 站认证不在云端测试。
