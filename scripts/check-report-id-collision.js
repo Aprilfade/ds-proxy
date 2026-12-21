@@ -7,13 +7,13 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
-const start = source.indexOf('function saveReport(report)');
+const start = source.indexOf('let reportTempCounter = 0;');
 const end = source.indexOf('// 从一堆历史弹幕记录', start);
 assert.ok(start >= 0 && end > start, '必须找到 saveReport 实现');
 const implementation = source.slice(start, end);
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-proxy-report-test-'));
 const logs = [];
-const sandbox = { fs, path, REPORTS_DIR: dir, pushLog: (...args) => logs.push(args) };
+const sandbox = { fs, path, process, REPORTS_DIR: dir, pushLog: (...args) => logs.push(args) };
 vm.runInNewContext(implementation + '\nthis.saveReport = saveReport;', sandbox);
 
 try {
@@ -40,7 +40,7 @@ try {
   failingFs.fsyncSync = fs.fsyncSync.bind(fs);
   const failDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-proxy-report-fail-'));
   const failSandbox = {
-    fs: failingFs, path, REPORTS_DIR: failDir,
+    fs: failingFs, path, process, REPORTS_DIR: failDir,
     pushLog: (...args) => logs.push(args)
   };
   vm.runInNewContext(implementation + '\nthis.saveReport = saveReport;', failSandbox);
