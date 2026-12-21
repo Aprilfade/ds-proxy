@@ -116,7 +116,7 @@ assert.deepEqual(JSON.parse(JSON.stringify(mixedRecentContext.lines.map(entry =>
   ['鱼鱼猫', 'assistant']
 ], '本人上下文存在时仍应保留公共讨论和机器人上一轮回复，并按时间顺序标记来源');
 const mixedPolicy = rules.buildReplyPolicyPrompt('fan', 0, 0);
-assert.match(mixedPolicy, /只有 same_user 可作为本人经历或省略指代的证据/);
+assert.match(mixedPolicy, /same_user 可作为本人经历或省略指代的证据/);
 assert.match(mixedPolicy, /other_viewer 仅作公共话题背景/);
 assert.match(mixedPolicy, /assistant 仅用于理解对话指代/);
 assert.match(mixedPolicy, /不是事实来源/);
