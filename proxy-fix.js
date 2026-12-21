@@ -5329,8 +5329,7 @@ a-hidden="true">已关闭</span>
       <section class="control-group" aria-label="监听与记录">
         <h2 class="control-group-title">监听与记录</h2>
       <label class="switch-label">
-   
-<div id="settingsFeedback" class="settings-feedback" role="status" aria-live="polite" aria-atomic="true"></div>     <span>全量弹幕</span>
+        <span>全量弹幕</span>
         <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleWatch">
@@ -5346,6 +5345,7 @@ a-hidden="true">已关闭</span>
         </div>
       </label>
       </section>
+      <div id="settingsFeedback" class="settings-feedback" role="status" aria-live="polite" aria-atomic="true"></div>
     </div>  </div>
   <div class="status" id="conn">实时连接中</div>
 </header>
