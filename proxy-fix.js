@@ -3101,6 +3101,12 @@ function isCurrentWsSocket(socketId, currentSocketId, generation, currentGenerat
     && socketId === currentSocketId
     && generation === currentGeneration;
 }
+
+function isCurrentRoomResolution(requestedRoomId, requestedGeneration, currentRoomId, currentGeneration, isShuttingDown) {
+  return !isShuttingDown
+    && requestedRoomId === currentRoomId
+    && requestedGeneration === currentGeneration;
+}
 let wsLoginMode = 'login';
 let loginFailures = 0;
 
@@ -3140,6 +3146,7 @@ function signWbi(params, mixinKey) {
 // 房间号 -> 真实房间号 + 开播状态
 async function resolveRoom() {
   const requestedRoomId = String(ROOM_ID);
+  const requestedGeneration = roomGeneration;
   const cookie = await ensureBuvid();
   const r = await fetch(`https://api.live.bilibili.com/room/v1/Room/get_info?room_id=${requestedRoomId}`, {
     headers: { 'User-Agent': BILI_UA, 'Cookie': cookie, 'Referer': 'https://live.bilibili.com/' }
@@ -3148,7 +3155,7 @@ async function resolveRoom() {
   if (j.code !== 0 || !j.data?.room_id) throw new Error(`房间信息获取失败: ${j.code} ${j.message || ''}`);
   const resolvedRoomId = String(j.data.room_id);
   // 请求期间如果已切换房间，旧响应只能返回给旧调用方，不能污染当前面板状态。
-  if (requestedRoomId === String(ROOM_ID)) {
+  if (isCurrentRoomResolution(requestedRoomId, requestedGeneration, String(ROOM_ID), roomGeneration, shutdownRequested)) {
     wsState.realRoomId = resolvedRoomId;
     wsState.liveStatus = j.data.live_status;
     wsState.anchorUid = String(j.data.uid || '');
