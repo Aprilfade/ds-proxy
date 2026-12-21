@@ -980,7 +980,7 @@ function finalizeSessionStats(reason) {
   sessionCheckpointTimer = null;
   pushLog('req', `[复盘] 场次报告已生成：弹幕 ${report.danmu} 条 / ${report.users} 人 / 流水 ￥${report.income} / 违规 ${report.violations.total}（${report.reason || '手动'}）`);
   sessionUsage = createEmptySessionUsage();
-  sessionStats = newSessionStats();
+  sessionStats = null;
   return report;
 }
 
