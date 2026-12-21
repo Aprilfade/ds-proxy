@@ -123,6 +123,37 @@ let PANEL_PASSWORD = '';
 const PANEL_HOST = '0.0.0.0';
 const PANEL_TOKEN_COOKIE = 'panel_token';
 
+const LOGIN_RATE_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_RATE_MAX_FAILURES = 5;
+const LOGIN_RATE_MAX_CLIENTS = 1000;
+const loginAttempts = new Map();
+
+function loginClientKey(req) {
+  return String(req.ip || req.socket.remoteAddress || 'unknown').slice(0, 128);
+}
+function getLoginRateState(key, now = Date.now()) {
+  let state = loginAttempts.get(key);
+  if (!state || now - state.windowStart >= LOGIN_RATE_WINDOW_MS) {
+    state = { failures: 0, windowStart: now };
+    loginAttempts.delete(key);
+    loginAttempts.set(key, state);
+  } else {
+    loginAttempts.delete(key);
+    loginAttempts.set(key, state);
+  }
+  while (loginAttempts.size > LOGIN_RATE_MAX_CLIENTS) {
+    loginAttempts.delete(loginAttempts.keys().next().value);
+  }
+  return state;
+}
+function securePasswordEquals(candidate, expected) {
+  const candidateDigest = crypto.createHash('sha256').update(candidate, 'utf8').digest();
+  const expectedDigest = crypto.createHash('sha256').update(expected, 'utf8').digest();
+  return crypto.timingSafeEqual(candidateDigest, expectedDigest);
+}
+function panelCookie(req) {
+  return `${PANEL_TOKEN_COOKIE}=${panelToken()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${req.secure ? '; Secure' : ''}`;
+}
 function panelToken() {
   return crypto.createHash('sha256').update('panel|' + PANEL_PASSWORD).digest('hex');
 }
@@ -168,10 +199,19 @@ app.get('/login', (req, res) => {
 app.post('/api/login', (req, res) => {
   const pwd = String((req.body && req.body.password) || '');
   if (!PANEL_PASSWORD) return res.json({ ok: true });
-  if (pwd === PANEL_PASSWORD) {
-    res.setHeader('Set-Cookie', `${PANEL_TOKEN_COOKIE}=${panelToken()}; Path=/; HttpOnly; Max-Age=2592000`);
+  const clientKey = loginClientKey(req);
+  const rateState = getLoginRateState(clientKey);
+  if (rateState.failures >= LOGIN_RATE_MAX_FAILURES) {
+    const retryAfter = Math.max(1, Math.ceil((rateState.windowStart + LOGIN_RATE_WINDOW_MS - Date.now()) / 1000));
+    res.setHeader('Retry-After', String(retryAfter));
+    return res.status(429).json({ error: '登录尝试过多，请稍后再试' });
+  }
+  if (securePasswordEquals(pwd, PANEL_PASSWORD)) {
+    loginAttempts.delete(clientKey);
+    res.setHeader('Set-Cookie', panelCookie(req));
     return res.json({ ok: true });
   }
+  rateState.failures += 1;
   pushLog('error', '[面板] 密码错误，登录失败');
   res.status(403).json({ error: '密码不对' });
 });
@@ -226,7 +266,7 @@ function saveConfig(patch) {
   } catch (e) { console.error('[系统] 保存 config.json 失败:', e.message); }
 }
 const STARTUP_CFG = loadConfig();
-PANEL_PASSWORD = String(STARTUP_CFG.panelPassword || '');
+PANEL_PASSWORD = String((UI_INTEGRATION_TEST && process.env.UI_TEST_PANEL_PASSWORD) || STARTUP_CFG.panelPassword || '');
 
 // 误判白名单（归一化后的整句）：命中这些内容就不再触发场控
 let aiWhitelist = Array.isArray(STARTUP_CFG.aiWhitelist) ? STARTUP_CFG.aiWhitelist.slice(0, 2000) : [];
@@ -3641,7 +3681,7 @@ app.post('/api/panel/password', (req, res) => {
   const pwd = String((req.body && req.body.password) || '').trim();
   PANEL_PASSWORD = pwd;
   saveConfig({ panelPassword: pwd });
-  if (pwd) res.setHeader('Set-Cookie', `${PANEL_TOKEN_COOKIE}=${panelToken()}; Path=/; HttpOnly; Max-Age=2592000`);
+  if (pwd) res.setHeader('Set-Cookie', panelCookie(req));
   pushLog('req', `[面板] 访问密码已${pwd ? '设置' : '清除'}`);
   res.json({ ok: true, enabled: !!pwd });
 });
