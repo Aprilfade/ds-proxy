@@ -232,3 +232,22 @@ assert.match(scheduleBody, /upsertPendingUnban\(pendingUnbans/,
 assert.doesNotMatch(scheduleBody, /pendingUnbans\s*=\s*pendingUnbans\.filter\(x\s*=>\s*String\(x\.tuid\)/,
   '安排新禁言时不得按 uid 删除其他 recordId 的任务');
 console.log('✓ 待解禁队列：同一 uid 的不同 recordId 独立保留，同一 recordId 更新不重复通过');
+
+const latestStart = source.indexOf('function selectLatestSilentRecord');
+const latestEnd = source.indexOf('async function findSilentRecord', latestStart);
+assert.ok(latestStart >= 0 && latestEnd > latestStart, '找不到最新禁言记录选择函数');
+const selectLatestSilentRecord = new vm.Script(
+  source.slice(latestStart, latestEnd) + '\n;({ selectLatestSilentRecord })'
+).runInNewContext({}).selectLatestSilentRecord;
+const latestRecord = selectLatestSilentRecord([
+  { id: 100, tuid: 'uid-9', ctime: '2025-01-01 10:00:00' },
+  { id: 200, tuid: 'uid-9', ctime: '2025-01-02 10:00:00' },
+  { id: 999, tuid: 'uid-other', ctime: '2025-01-03 10:00:00' },
+], 'uid-9');
+assert.equal(latestRecord.id, 200, '同一 uid 多条禁言记录应选最新 ctime，而不是列表中的第一条');
+const latestIdFallback = selectLatestSilentRecord([
+  { id: 100, tuid: 'uid-10', ctime: '' },
+  { id: 101, tuid: 'uid-10', ctime: '' },
+], 'uid-10');
+assert.equal(latestIdFallback.id, 101, 'ctime 缺失时应使用更大的记录 ID 作为回退');
+console.log('✓ 多条禁言记录：同一 uid 优先选择最新 ctime，缺失时按 ID 回退通过');
