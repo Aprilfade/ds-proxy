@@ -742,6 +742,7 @@ const REPORTS_DIR = path.join(__dirname, 'reports');
 let sessionStats = null;
 let sessionCheckpointTimer = null;
 const reportRetryController = createReportRetryController();
+const checkpointRetryController = createReportRetryController({ baseDelayMs: 1000, maxDelayMs: 5 * 60 * 1000 });
 const checkpointBlockedRooms = new Set();
 function sessionCheckpointSnapshot(stats) {
   return { version: 1, roomId: String(stats.roomId), savedAt: Date.now(), usage: { calls: sessionUsage.calls, in: sessionUsage.in, out: sessionUsage.out, cost: sessionUsage.cost || 0 }, stats: {
@@ -750,15 +751,30 @@ function sessionCheckpointSnapshot(stats) {
 }
 function persistSessionCheckpoint(stats = sessionStats) {
   if (!stats || !stats.roomId || checkpointBlockedRooms.has(String(stats.roomId))) return false;
-  try { writeCheckpoint(REPORTS_DIR, sessionCheckpointSnapshot(stats)); return true; }
-  catch (error) { pushLog('error', `[复盘] 场次检查点保存失败（房间 ${stats.roomId}）：${error.message}`); return false; }
+  try {
+    writeCheckpoint(REPORTS_DIR, sessionCheckpointSnapshot(stats));
+    checkpointRetryController.cancel();
+    return true;
+  } catch (error) {
+    pushLog('error', `[复盘] 场次检查点保存失败（房间 ${stats.roomId}）：${error.message}`);
+    return false;
+  }
+}
+function scheduleFailedCheckpointRetry(target) {
+  checkpointRetryController.schedule(target, (retryTarget) => {
+    if (sessionStats !== retryTarget || checkpointBlockedRooms.has(String(retryTarget.roomId))) {
+      checkpointRetryController.cancel();
+      return;
+    }
+    if (!persistSessionCheckpoint(retryTarget)) scheduleFailedCheckpointRetry(retryTarget);
+  });
 }
 function scheduleSessionCheckpoint() {
   if (!sessionStats || checkpointBlockedRooms.has(String(sessionStats.roomId)) || sessionCheckpointTimer) return;
   const target = sessionStats;
   sessionCheckpointTimer = setTimeout(() => {
     sessionCheckpointTimer = null;
-    if (sessionStats === target) persistSessionCheckpoint(target);
+    if (sessionStats === target && !persistSessionCheckpoint(target)) scheduleFailedCheckpointRetry(target);
   }, 2000);
   if (sessionCheckpointTimer.unref) sessionCheckpointTimer.unref();
 }
@@ -852,6 +868,7 @@ function finalizeSessionStats(reason) {
   const s = sessionStats;
   if (!s) return null;
   if (s.danmu === 0 && s.sc === 0 && s.gift === 0 && s.guard === 0) {
+    checkpointRetryController.cancel();
     reportRetryController.cancel();
     sessionStats = newSessionStats();
     sessionUsage = createEmptySessionUsage();
@@ -861,6 +878,7 @@ function finalizeSessionStats(reason) {
   const sessionKey = String(s.roomId) + ':' + String(s.startAt);
   const existingReport = findFinalizedSession(sessionKey);
   if (existingReport) {
+    checkpointRetryController.cancel();
     reportRetryController.cancel();
     try { removeCheckpoint(REPORTS_DIR, s.roomId); } catch (error) {
       pushLog('error', `[复盘] 已存在报告，但检查点清理失败：${error.message}`);
@@ -906,6 +924,7 @@ function finalizeSessionStats(reason) {
     scheduleFailedReportRetry(s, reason);
     throw new Error('报告计算完成，但写入磁盘失败；已保留场次数据并安排自动重试，请检查 reports 目录权限和磁盘空间');
   }
+  checkpointRetryController.cancel();
   reportRetryController.cancel();
   try { removeCheckpoint(REPORTS_DIR, s.roomId); } catch (error) {
     pushLog('error', `[复盘] 报告已发布，但检查点清理失败（下次启动会按 sessionKey 去重）：${error.message}`);
@@ -3746,6 +3765,7 @@ async function switchRoom(newRoomId) {
   sessionStats = null;
   if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
   sessionCheckpointTimer = null;
+  checkpointRetryController.cancel();
   restoreSessionCheckpoint();
   saveConfig({ roomId: id });
 
