@@ -3389,7 +3389,10 @@ function scheduleReconnect(reason) {
   if (dropsIn10m >= 5) pushLog('error', '[弹幕] ⚠ 10 分钟内掉线 5 次以上，多半是本地网络不稳（Wi-Fi/路由器/代理）');
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
-    connectDanmuWs().catch(e => scheduleReconnect(e.message));
+    const reconnectGeneration = roomGeneration;
+    connectDanmuWs().catch(e => {
+      if (reconnectGeneration === roomGeneration && !shutdownRequested) scheduleReconnect(e.message);
+    });
   }, delay);
 }
 
@@ -3476,7 +3479,7 @@ async function startDanmuWatch() {
       pushLog('error', '[弹幕] 当前是游客监听模式（LISTEN_AS=guest）：开了隐私保护的用户会拿到 uid=0，这类人只能警告、禁不了言');
     }
   } catch (e) {
-    if (shutdownRequested) return;
+    if (!isCurrentStartup()) return;
     pushLog('error', `[弹幕] 启动失败: ${e.message}`);
     scheduleReconnect(e.message);
   }
