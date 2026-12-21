@@ -18,7 +18,7 @@ const restoreEnd = source.indexOf(String.fromCharCode(10) + 'restoreSessionCheck
 assert.ok(restoreStart >= 0 && restoreEnd > restoreStart, '必须定位生产启动恢复函数');
 const restoreSource = source.slice(restoreStart, restoreEnd);
 const finalizeStart = source.indexOf('function finalizeSessionStats(reason)');
-const finalizeEnd = source.indexOf('\\nlet reportTempCounter', finalizeStart);
+const finalizeEnd = source.indexOf('let reportTempCounter =', finalizeStart);
 assert.ok(finalizeStart >= 0 && finalizeEnd > finalizeStart, '必须定位生产报告收尾函数');
 const finalizeSource = source.slice(finalizeStart, finalizeEnd);
 
