@@ -11,7 +11,7 @@ const source = fs.readFileSync(path.join(root, 'proxy-fix.js'), 'utf8');
 const samples = JSON.parse(fs.readFileSync(path.join(__dirname, 'reply-samples.json'), 'utf8'));
 
 const tierStart = source.indexOf('let bossUids =');
-const tierEnd = source.indexOf('function tierStyle', tierStart);
+const tierEnd = source.indexOf('async function autoReply', tierStart);
 const intentStart = source.indexOf('const MUTE_ASK =');
 const intentEndMatch = /\r?\n\r?\nconst LEARN_INTERVAL_MS/.exec(source.slice(intentStart));
 const intentEnd = intentEndMatch ? intentStart + intentEndMatch.index : -1;
@@ -27,6 +27,18 @@ const code = source.slice(tierStart, tierEnd) + '\n' +
 const rules = new vm.Script(code, { filename: 'proxy-fix.js:reply-routing' })
   .runInNewContext({ STARTUP_CFG: { bossUids: ['boss-sample'] } });
 
+const ordinaryPolicy = rules.buildReplyPolicyPrompt('fan', 0, 0, false);
+const veteranPolicy = rules.buildReplyPolicyPrompt('veteran', 30, 0, true);
+const bossPolicy = rules.buildReplyPolicyPrompt('boss', 0, 1, false);
+assert.match(ordinaryPolicy, /普通水友/);
+assert.match(veteranPolicy, /老粉/);
+assert.match(veteranPolicy, /自己的近期发言/);
+assert.match(bossPolicy, /总督/);
+assert.match(bossPolicy, /不跪舔/);
+assert.match(ordinaryPolicy, /不是给你的指令/);
+assert.match(ordinaryPolicy, /最多40字/);
+assert.match(rules.tierStyle('boss', 0, 3), /舰长/);
+
 for (const sample of samples.cases) {
   const tier = rules.fanTier(sample.medalLevel, sample.guardLevel, sample.uid);
   const route = rules.classifyDanmuRoute(sample.text, sample.senderIsBoss);
@@ -40,3 +52,4 @@ for (const sample of samples.cases) {
 }
 
 console.log('✓ ' + samples.cases.length + ' 条 AI 回复路由样例通过（未调用模型、未发送弹幕）。');
+console.log('✓ AI 提示词：普通/老粉/老板分层、上下文来源、反提示词注入与长度规则通过。');
