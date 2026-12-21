@@ -1624,18 +1624,30 @@ function armUnban(item) {
   if (t.unref) t.unref();
 }
 
+function upsertPendingUnban(items, item) {
+  const recordId = String(item.recordId ?? '').trim();
+  if (!recordId) throw new Error('待解禁记录缺少 recordId');
+  const normalized = { ...item, recordId, tuid: String(item.tuid ?? '').trim() };
+  const index = items.findIndex(existing => String(existing.recordId) === recordId);
+  if (index >= 0) {
+    // 同一 B 站记录只维护一个任务；不同 recordId 即使属于同一 uid 也必须独立保留。
+    items[index] = { ...items[index], ...normalized };
+    return items[index];
+  }
+  items.push(normalized);
+  return normalized;
+}
+
 async function scheduleUnban(tuid, uname, durationMs = BAN_DURATION_MS) {
   if (DRY_RUN) return;
   try {
     await sleep(4000); // 等禁言记录落库
     const rec = await findSilentRecord(tuid);
     if (!rec) { pushLog('error', `[场控] 禁言已生效但列表里查不到记录，无法安排自动解禁: ${uname}`); return; }
-    pendingUnbans = pendingUnbans.filter(x => String(x.tuid) !== String(tuid));
-    const item = {
+    const item = upsertPendingUnban(pendingUnbans, {
       tuid: String(tuid), uname, recordId: String(rec.id),
       roomId: String(ROOM_ID), bannedAt: Date.now(), unbanAt: Date.now() + durationMs
-    };
-    pendingUnbans.push(item);
+    });
     savePendingUnbans();
     armUnban(item);
     pushLog('req', `[场控] ${uname} 将于 ${new Date(item.unbanAt).toLocaleTimeString('zh-CN', { hour12: false })} 自动解禁`);
