@@ -113,6 +113,24 @@ assert.equal(rules.buildReplyContinuityHint('它呢', { lines: [{ relation: 'oth
 assert.equal(rules.buildReplyContinuityHint('你好', { lines: [{ relation: 'sameUser', text: '之前的问题' }] }), '');
 assert.match(rules.buildReplyContinuityHint('那多少钱呢', { lines: [] }), /没有可用的近期上下文/);
 
+const liveContextStart = source.indexOf('function buildLiveContextLine(');
+const liveContextEnd = source.indexOf('function liveCtxLine()', liveContextStart);
+assert.ok(liveContextStart >= 0 && liveContextEnd > liveContextStart, '找不到本场语境格式化函数');
+const liveContextHelper = new vm.Script(
+  'const LIVE_CONTEXT_TTL_MS = 10 * 60 * 1000;\\n' +
+  source.slice(liveContextStart, liveContextEnd) +
+  '\\n;({ buildLiveContextLine })',
+  { filename: 'proxy-fix.js:live-context-freshness' }
+).runInNewContext();
+const liveContextSample = { game: '星穹铁道', topics: '正在讨论新角色', memes: ['开拓者'], updatedAt: 1000000 };
+assert.match(liveContextHelper.buildLiveContextLine(liveContextSample, 1000000), /星穹铁道/);
+assert.match(liveContextHelper.buildLiveContextLine(liveContextSample, 1000000 + 10 * 60 * 1000), /星穹铁道/, '10分钟边界应仍有效');
+assert.equal(liveContextHelper.buildLiveContextLine(liveContextSample, 1000001 + 10 * 60 * 1000), '', '超过10分钟应丢弃旧语境');
+assert.equal(liveContextHelper.buildLiveContextLine({ ...liveContextSample, updatedAt: 0 }, 1000000), '', '未生成语境不能注入');
+assert.equal(liveContextHelper.buildLiveContextLine({ ...liveContextSample, updatedAt: 1000001 }, 1000000), '', '未来时间戳应视为异常');
+assert.equal(liveContextHelper.buildLiveContextLine({ ...liveContextSample, game: '', topics: '', memes: [] }, 1000000), '');
+
+
 for (const sample of samples.cases) {
   const tier = rules.fanTier(sample.medalLevel, sample.guardLevel, sample.uid);
   const route = rules.classifyDanmuRoute(sample.text, sample.senderIsBoss);
