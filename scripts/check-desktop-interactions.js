@@ -124,7 +124,7 @@ async function checkDashboardRuntimeStatuses(browser, baseUrl, failures) {
     if (streamCalls === 1) return route.fulfill({
       status: 200,
       headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' },
-      body: 'retry: 100\\n\\n'
+      body: 'retry: 100\n\n'
     });
     return route.abort();
   });
