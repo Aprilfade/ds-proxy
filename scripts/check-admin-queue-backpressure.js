@@ -98,7 +98,7 @@ const code = source.slice(start, end);
     sleep: async ms => new Promise(resolve => setTimeout(resolve, ms)),
     ADMIN_SEND_GAP_MS: 0
   };
-  const shutdownQueue = new vm.Script(code + '\\nadminBusy = true;\\n;({ adminQueue, enqueueAdminTask, drainCriticalAdminQueueOnShutdown, release: () => { adminBusy = false; } })')
+  const shutdownQueue = new vm.Script(code + '\nadminBusy = true;\n;({ adminQueue, enqueueAdminTask, drainCriticalAdminQueueOnShutdown, release: () => { adminBusy = false; } })')
     .runInNewContext(shutdownSandbox);
   shutdownQueue.enqueueAdminTask('AI回复', async () => executed.push('discarded-ai'), false);
   shutdownQueue.enqueueAdminTask('老板播报', async () => executed.push('discarded-notice'), true);
