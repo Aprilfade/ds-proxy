@@ -828,6 +828,12 @@ function restoreSessionCheckpoint() {
 
 restoreSessionCheckpoint();
 
+function getSessionStatsForEvent() {
+  // 弹幕连接在下播后仍保留用于检测开播；离线事件不得创建/污染下一场统计。
+  if (wsState.liveStatus === 0) return null;
+  return sessionStats || (sessionStats = newSessionStats());
+}
+
 function newSessionStats() {
   return {
     startAt: Date.now(),
@@ -847,7 +853,8 @@ function newSessionStats() {
 // 首次有弹幕时再初始化（此时 wsState 已就绪）
 
 function sessionTick(e) {
-  const s = sessionStats || (sessionStats = newSessionStats());
+  const s = getSessionStatsForEvent();
+  if (!s) return;
   const t = e.t || Date.now();
   if (e.type === 'sc') { s.sc++; s.scSum += Number(e.price) || 0; }
   else if (e.type === 'gift') { s.gift++; s.giftSum += Number(e.price) || 0; }
@@ -903,7 +910,7 @@ function finalizeSessionStats(reason) {
   if (s.danmu === 0 && s.sc === 0 && s.gift === 0 && s.guard === 0) {
     checkpointRetryController.cancel();
     reportRetryController.cancel();
-    sessionStats = newSessionStats();
+    sessionStats = null;
     sessionUsage = createEmptySessionUsage();
     return null;
   }
