@@ -4639,7 +4639,6 @@ app.get('/danmu', (req, res) => {
   .feed-empty p { max-width:440px; color:#9eb0c5; font-size:13px; line-height:1.8; }
   .feed-empty .empty-hint { color:#6f8ba7; font:11px Consolas,monospace; letter-spacing:1px; }
   .feed-empty[hidden] { display:none; }
-
   .mask { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; align-items: center; justify-content: center; z-index: 99; }
   .mask.on { display: flex; }
   .modal { background: #161b22; border: 1px solid #30363d; border-radius: 10px; width: 380px; max-width: 92vw; padding: 16px 18px; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
