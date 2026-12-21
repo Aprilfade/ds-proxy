@@ -52,7 +52,7 @@ async function waitForServer(child) {
     console.log('✓ 安全：调试接口隔离测试未连接 B 站、未发送弹幕、未执行禁言');
   } catch (error) {
     console.error('调试接口隔离测试失败：' + (error.stack || error.message));
-    if (output) console.error('测试服务日志：\\n' + output.slice(-8000));
+    if (output) console.error('测试服务日志：\n' + output.slice(-8000));
     process.exitCode = 1;
   } finally {
     child.kill('SIGTERM');
