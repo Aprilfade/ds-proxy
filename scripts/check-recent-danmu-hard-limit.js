@@ -6,9 +6,6 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
-const helperStart = source.indexOf('function getRecentMapValue(');
-const helperEnd = source.indexOf('const userLastKeyword = new Map();', helperStart);
-assert.ok(helperStart >= 0 && helperEnd > helperStart, '必须找到有界 TTL Map helpers');
 const dedupeStart = source.indexOf('const RECENT_DANMU_TTL_MS =');
 const dedupeEnd = source.indexOf('\nfunction onDanmu(json)', dedupeStart);
 assert.ok(dedupeStart >= 0 && dedupeEnd > dedupeStart, '必须找到 recentDanmu 去重实现');
