@@ -6,6 +6,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const port = Number(process.env.PORT || 9987);
 const baseUrl = 'http://127.0.0.1:' + port;
 const testPassword = 'isolated-panel-test-password';
+const testProxyApiKey = 'isolated-proxy-api-test-key';
 async function waitForServer(child) {
   for (let i = 0; i < 60; i++) {
     if (child.exitCode !== null) throw new Error('测试服务提前退出，exitCode=' + child.exitCode);
@@ -17,7 +18,7 @@ async function waitForServer(child) {
 (async () => {
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'proxy-fix.js')], {
     cwd: path.join(__dirname, '..'),
-    env: { ...process.env, PORT: String(port), HTTPS_PORT: '0', PROXY_DRY_RUN: '1', UI_INTEGRATION_TEST: '1', UI_TEST_PANEL_PASSWORD: testPassword },
+    env: { ...process.env, PORT: String(port), HTTPS_PORT: '0', PROXY_DRY_RUN: '1', UI_INTEGRATION_TEST: '1', UI_TEST_PANEL_PASSWORD: testPassword, PROXY_API_KEY: testProxyApiKey },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   let output = '';
@@ -56,6 +57,19 @@ async function waitForServer(child) {
     const limited = await login(testPassword);
     assert.equal(limited.status, 429, '达到失败上限后应限流');
     assert(Number(limited.headers.get('retry-after')) > 0, '限流响应必须提供 Retry-After');
+
+    for (const endpoint of ['/v1/chat/completions', '/chat/completions']) {
+      const noKey = await fetch(baseUrl + endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ messages: [] }) });
+      assert.equal(noKey.status, 401, endpoint + ' 缺少 Bearer Key 必须拒绝');
+      const wrongKey = await fetch(baseUrl + endpoint, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer wrong-key' }, body: JSON.stringify({ messages: [] }) });
+      assert.equal(wrongKey.status, 401, endpoint + ' 错误 Bearer Key 必须拒绝');
+      const panelCookieOnly = await fetch(baseUrl + endpoint, { method: 'POST', headers: { 'content-type': 'application/json', cookie: newCookie.split(';')[0] }, body: JSON.stringify({ messages: [] }) });
+      assert.equal(panelCookieOnly.status, 401, endpoint + ' 面板 Cookie 不能替代 API Key');
+      const accepted = await fetch(baseUrl + endpoint, { headers: { authorization: 'Bearer ' + testProxyApiKey } });
+      assert.equal(accepted.status, 404, endpoint + ' 正确 Bearer Key 应通过认证中间件（GET 方法本身未注册）');
+    }
+
+    console.log('✓ 代理 API：两个兼容路由均拒绝缺失/错误密钥与面板 Cookie，并接受正确 Bearer Key');
     console.log('✓ 面板认证：正确密码登录与 HttpOnly / SameSite Cookie 属性通过');
     console.log('✓ 面板认证：五次失败后限流与 Retry-After 通过');
     console.log('✓ 安全：独立进程临时密码；未读取或写入真实运行时配置、密钥或 Cookie。');
