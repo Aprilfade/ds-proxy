@@ -112,8 +112,13 @@ try {
 
   const saveStart = source.indexOf('function savePendingUnbans');
   const saveEnd = source.indexOf('async function fetchSilentPage', saveStart);
-  assert.match(source.slice(saveStart, saveEnd), /writeFileAtomically\(BAN_STATE_FILE/,
-    '待解禁状态保存必须使用原子写入');
+  assert.match(source.slice(saveStart, saveEnd), /pendingUnbanPersistence\.save\(\)/,
+    '待解禁状态保存必须经过可重试持久化控制器');
+  const persistenceStart = source.indexOf('const pendingUnbanPersistence =');
+  const persistenceEnd = source.indexOf('function savePendingUnbans', persistenceStart);
+  assert.ok(persistenceStart >= 0 && persistenceEnd > persistenceStart, '必须定义待解禁持久化控制器');
+  assert.match(source.slice(persistenceStart, persistenceEnd), /write:\s*\(\)\s*=>\s*writeFileAtomically\(BAN_STATE_FILE/,
+    '持久化控制器必须将原子写盘作为实际写入操作');
 } finally {
   fs.rmSync(atomicDir, { recursive: true, force: true });
 }
