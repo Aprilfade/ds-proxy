@@ -1162,11 +1162,16 @@ function enqueueAdminTask(label, task, priority = false) {
   }
   const priorityTask = critical || priority;
   const item = { label, task, critical, priority: priorityTask };
-  if (priorityTask) {
-    // 所有优先任务（包括关键场控）按 FIFO 排在普通互动之前。
-    const firstInteraction = adminQueue.findIndex(entry => !entry.priority);
-    if (firstInteraction < 0) adminQueue.push(item);
-    else adminQueue.splice(firstInteraction, 0, item);
+  if (critical) {
+    // 真正的处罚/警告任务优先于所有提示播报，并在关键任务内部保持 FIFO。
+    const firstNonCritical = adminQueue.findIndex(entry => !entry.critical);
+    if (firstNonCritical < 0) adminQueue.push(item);
+    else adminQueue.splice(firstNonCritical, 0, item);
+  } else if (priorityTask) {
+    // 显式优先播报保持 FIFO，排在普通互动之前、关键场控之后。
+    const firstOrdinary = adminQueue.findIndex(entry => !entry.priority);
+    if (firstOrdinary < 0) adminQueue.push(item);
+    else adminQueue.splice(firstOrdinary, 0, item);
   } else {
     adminQueue.push(item);
   }
