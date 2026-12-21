@@ -64,6 +64,13 @@ assert.equal(assistantHistory.rememberAssistantReply(history, '', '无 uid 回�
 assert.equal(assistantHistory.rememberAssistantReply(history, '0', '游客 uid 回复', 3000), false, '零 uid 不记录');
 assert.deepEqual(assistantHistory.getRecentAssistantReplies(history, 'uid-a', 183001), [], '超过三分钟的回复必须过期');
 assert.equal(history.has('uid-a'), false, '读取过期历史后应清理该用户缓存');
+const boundedHistory = new Map();
+for (let i = 0; i <= 500; i++) {
+  assistantHistory.rememberAssistantReply(boundedHistory, 'uid-' + i, '回复' + i, 5000 + i);
+}
+assert.equal(boundedHistory.size, 500, '逐用户历史缓存总量必须有上限');
+assert.equal(boundedHistory.has('uid-0'), false, '超出总量上限时应淘汰最早用户');
+assert.equal(boundedHistory.has('uid-500'), true, '新用户历史应保留');
 
 const contextStart = source.indexOf('function buildReplyContext(');
 const contextEnd = source.indexOf('// ===== 粉丝档位', contextStart);
