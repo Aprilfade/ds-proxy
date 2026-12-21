@@ -469,4 +469,82 @@ assert.deepEqual(uncertainStatus.requests, ['POST'],
   '列表核验不完整时不得误判成功，应继续尝试原 recordId');
 console.log('✓ 不确定解禁重试：已确认消失时跳过重复 POST，仍禁言/状态不完整时保留原操作路径');
 
+
+const shutdownStart = source.indexOf('function cancelScheduledUnbansOnShutdown');
+const shutdownEnd = source.indexOf('function persistUnbanOutcome', shutdownStart);
+assert.ok(shutdownStart >= 0 && shutdownEnd > shutdownStart,
+  '找不到解禁退出协调函数');
+const scheduledTimerMap = new Map([['record-a', { id: 'a' }], ['record-b', { id: 'b' }]]);
+const cancelledTimers = [];
+const shutdownLogs = [];
+const shutdownFns = new vm.Script(source.slice(shutdownStart, shutdownEnd) +
+  '\n;({ cancelScheduledUnbansOnShutdown, waitForUnbansInFlightOnShutdown })')
+  .runInNewContext({
+    unbanTimers: scheduledTimerMap,
+    unbanInFlight: new Set(),
+    clearTimeout: timer => cancelledTimers.push(timer),
+    pushLog: (type, message) => shutdownLogs.push(message),
+    BILI_REQUEST_TIMEOUT_MS: 1000,
+    Date,
+    sleep: async () => {}
+  });
+assert.equal(shutdownFns.cancelScheduledUnbansOnShutdown(), 2,
+  '退出时应取消所有尚未触发的自动解禁定时器');
+assert.equal(scheduledTimerMap.size, 0,
+  '退出后不应残留自动解禁定时器引用');
+assert.equal(cancelledTimers.length, 2,
+  '每个已挂载的定时器都必须 clearTimeout');
+assert.ok(shutdownLogs.some(line => line.includes('待处理记录保留到下次启动')),
+  '取消定时器时应明确记录待解禁数据仍保留');
+assert.equal(await shutdownFns.waitForUnbansInFlightOnShutdown(0), true,
+  '没有进行中解禁请求时应立即通过退出等待');
+const stuckWaiter = new vm.Script(source.slice(shutdownStart, shutdownEnd) +
+  '\n;({ waitForUnbansInFlightOnShutdown })')
+  .runInNewContext({
+    unbanTimers: new Map(),
+    unbanInFlight: new Set(['record-stuck']),
+    clearTimeout: () => {},
+    pushLog: (type, message) => shutdownLogs.push(message),
+    BILI_REQUEST_TIMEOUT_MS: 1000,
+    Date,
+    sleep: async () => {}
+  });
+assert.equal(await stuckWaiter.waitForUnbansInFlightOnShutdown(0), false,
+  '仍有进行中请求且等待超时时必须返回未完成');
+console.log('✓ 退出协调：取消未触发的解禁定时器、保留持久化任务并等待进行中请求');
+
+const persistSourceStart = source.indexOf('function persistUnbanOutcome');
+const persistSourceEnd = source.indexOf('async function unbanByRecord', persistSourceStart);
+const shutdownPending = [{ recordId: 'record-shutdown', tuid: 'uid-2', uname: '退出测试', retryCount: 0 }];
+let shutdownSaves = 0;
+let shutdownArms = 0;
+const persistDuringShutdown = new vm.Script(source.slice(persistSourceStart, persistSourceEnd) +
+  '\n;({ persistUnbanOutcome })')
+  .runInNewContext({
+    pendingUnbans: shutdownPending,
+    savePendingUnbans: () => { shutdownSaves++; },
+    armUnban: () => { shutdownArms++; },
+    pushLog: (type, message) => shutdownLogs.push(message),
+    shutdownRequested: true,
+    Date,
+    Math
+  });
+assert.equal(persistDuringShutdown.persistUnbanOutcome(shutdownPending[0], false, 1000), false);
+assert.equal(shutdownPending.length, 1,
+  '退出期间解禁结果未确认时必须保留待处理记录');
+assert.equal(shutdownSaves, 1, '退出期间仍必须持久化新的退避时间与重试次数');
+assert.equal(shutdownArms, 0,
+  '退出期间不得重新挂载自动解禁定时器');
+assert.ok(shutdownLogs.some(line => line.includes('供下次启动恢复')),
+  '退出期间应记录下次启动恢复提示');
+console.log('✓ 退出期间解禁失败：待处理状态持久化，不再启动新的后台重试定时器');
+
+const scheduleStart = source.indexOf('async function scheduleUnban');
+const scheduleEnd = source.indexOf('function restoreUnbans', scheduleStart);
+const scheduleSource = source.slice(scheduleStart, scheduleEnd);
+assert.match(scheduleSource, /if \(shutdownRequested\) return;/,
+  '安排自动解禁必须在等待落库后检查退出状态');
+assert.match(scheduleSource, /const rec = await findSilentRecord\(tuid\);\s*if \(shutdownRequested\) return;/,
+  '查询禁言列表返回后、写入待解禁状态前必须再次检查退出状态');
+
 })().catch(error => { console.error(error); process.exitCode = 1; });
