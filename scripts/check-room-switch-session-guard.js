@@ -16,6 +16,11 @@ const finalize = implementation.indexOf("finalizeSessionStats('换房间')");
 const clearContext = implementation.indexOf('clearLiveContext(liveCtx)');
 assert.ok(validation >= 0 && sameRoom > validation, '必须先校验房间号并识别相同房间');
 assert.ok(finalize > sameRoom && clearContext > finalize, '结束场次和清理语境必须发生在确认有效切换之后');
+const resetStats = implementation.indexOf('sessionStats = null;');
+const resetUsage = implementation.indexOf('sessionUsage = createEmptySessionUsage();');
+const restoreCheckpoint = implementation.indexOf('restoreSessionCheckpoint();');
+assert.ok(resetStats >= 0 && resetUsage > resetStats && restoreCheckpoint > resetUsage,
+  '切换房间必须先清空旧房间用量，再恢复新房间检查点');
 
 function createSandbox() {
   const calls = { finalize: 0, clearContext: 0, logs: [] };
