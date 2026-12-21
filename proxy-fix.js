@@ -852,7 +852,9 @@ function finalizeSessionStats(reason) {
   const s = sessionStats;
   if (!s) return null;
   if (s.danmu === 0 && s.sc === 0 && s.gift === 0 && s.guard === 0) {
+    reportRetryController.cancel();
     sessionStats = newSessionStats();
+    sessionUsage = createEmptySessionUsage();
     return null;
   }
   const end = Date.now();
