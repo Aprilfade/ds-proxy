@@ -2868,6 +2868,7 @@ let selfName = '';   // 机器人号昵称（用于识别 @我）
 let ws = null;
 let heartbeatTimer = null;
 let heartbeatTimeoutTimer = null;
+let authResponseTimer = null;
 let authOk = false;   // 本次连接是否认证成功
 let reconnectTimer = null;
 let reconnectDelay = 2000;
@@ -3379,6 +3380,7 @@ function scheduleReconnect(reason, sourceSocketSeq = null) {
   const dropsIn10m = noteDrop();
   clearInterval(heartbeatTimer); heartbeatTimer = null;
   clearTimeout(heartbeatTimeoutTimer); heartbeatTimeoutTimer = null;
+  clearTimeout(authResponseTimer); authResponseTimer = null;
 
   // 房管身份连续失败就降级成游客（还能做场控，只是隐私用户拿不到 uid）
   if (wsLoginMode === 'login') {
@@ -3454,6 +3456,10 @@ async function connectDanmuWs() {
         buvid: (buvidCookie.match(/buvid3=([^;]+)/) || [])[1] || ''
       })));
     } catch (e) { pushLog('error', `[弹幕] 认证包发送失败: ${e.message}`); }
+    clearTimeout(authResponseTimer);
+    authResponseTimer = setTimeout(() => {
+      if (mySeq === socketSeq && !authOk) scheduleReconnect('danmu auth response timeout', mySeq);
+    }, 15000);
     clearInterval(heartbeatTimer);
     clearTimeout(heartbeatTimeoutTimer); heartbeatTimeoutTimer = null;
     let myHeartbeatTimer = null;
@@ -3487,6 +3493,8 @@ async function connectDanmuWs() {
       parsePackets(Buffer.from(ev.data), 0, code => {
         if (mySeq !== socketSeq) return;
         if (code === 0) {
+          clearTimeout(authResponseTimer);
+          authResponseTimer = null;
           authOk = true;
           wsState.connected = true;
           reconnectDelay = 2000;
@@ -3560,6 +3568,7 @@ async function switchRoom(newRoomId) {
   socketSeq++;
   clearInterval(heartbeatTimer); heartbeatTimer = null;
   clearTimeout(heartbeatTimeoutTimer); heartbeatTimeoutTimer = null;
+  clearTimeout(authResponseTimer); authResponseTimer = null;
   clearTimeout(reconnectTimer); reconnectTimer = null;
   try { if (ws) ws.close(); } catch (e) {}
   ws = null;
@@ -6982,6 +6991,7 @@ function shutdown(signal) {
     socketSeq++;
     clearInterval(heartbeatTimer); heartbeatTimer = null;
     clearTimeout(heartbeatTimeoutTimer); heartbeatTimeoutTimer = null;
+    clearTimeout(authResponseTimer); authResponseTimer = null;
     clearTimeout(reconnectTimer); reconnectTimer = null;
     clearTimeout(loginRetryTimer); loginRetryTimer = null;
     for (const timer of [
