@@ -7193,6 +7193,14 @@ function shutdown(signal) {
   checkpointRetryController.cancel();
   shutdownPromise = (async () => {
     console.log(`[系统] 收到 ${signal}，正在安全退出...`);
+    wsState.enabled = false;
+    wsState.connected = false;
+    roomGeneration++;
+    connectAttemptSeq++;
+    socketSeq++;
+    if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
+    sessionCheckpointTimer = null;
+    checkpointRetryController.cancel();
     if (sessionStats) {
       const checkpointSaved = await persistCheckpointWithRetry(
         () => persistSessionCheckpoint(sessionStats),
@@ -7203,11 +7211,6 @@ function shutdown(signal) {
         process.exitCode = 1;
       }
     }
-    wsState.enabled = false;
-    wsState.connected = false;
-    roomGeneration++;
-    connectAttemptSeq++;
-    socketSeq++;
     clearInterval(heartbeatTimer); heartbeatTimer = null;
     clearTimeout(heartbeatTimeoutTimer); heartbeatTimeoutTimer = null;
     clearTimeout(authResponseTimer); authResponseTimer = null;
