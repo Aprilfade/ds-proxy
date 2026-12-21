@@ -25,6 +25,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { truncateLogIfNeeded } = require('./scripts/log-rotation');
 const { sanitizeSensitiveText } = require('./scripts/sanitize-log');
+const { resolveMineDir } = require('./scripts/mine-dir');
 
 // 集成测试模式：只在独立测试进程启用，禁止读取/写入运行时文件或访问外部服务。
 const UI_INTEGRATION_TEST = process.env.UI_INTEGRATION_TEST === '1';
@@ -3499,12 +3500,18 @@ function parseXmlEntries(file) {
 
 app.get('/api/mine/dir', (req, res) => {
   const files = walkXml(MINE_DIR, [], 0);
-  res.json({ dir: MINE_DIR, files: files.length });
+  res.json({ files: files.length });
 });
 
 app.post('/api/mine/scan-dir', async (req, res) => {
-  const dir = String((req.body && req.body.dir) || MINE_DIR);
-  if (!fs.existsSync(dir)) return res.status(404).json({ error: '目录不存在: ' + dir });
+  let dir;
+  try {
+    // 批量扫描只允许使用服务端配置的录制目录，不接受客户端任意路径。
+    dir = resolveMineDir(MINE_DIR, req.body && req.body.dir);
+  } catch (e) {
+    return res.status(403).json({ error: '只能扫描服务端配置的录制目录' });
+  }
+  if (!fs.existsSync(dir)) return res.status(404).json({ error: '配置的录制目录不存在' });
   const files = walkXml(dir, [], 0);
   if (!files.length) return res.status(404).json({ error: '目录里没有 XML 文件' });
 
