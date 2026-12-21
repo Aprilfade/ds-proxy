@@ -3729,11 +3729,14 @@ function normalizeLiveContextSummary(result) {
   if (game === null || topics === null) return null;
   if (result.memes !== undefined && result.memes !== null && !Array.isArray(result.memes)) return null;
 
+  const sourceMemes = Array.isArray(result.memes) ? result.memes : [];
+  if (sourceMemes.some(value => typeof value !== 'string')) return null;
+
   const memes = [];
   const seen = new Set();
-  for (const value of Array.isArray(result.memes) ? result.memes : []) {
+  for (const value of sourceMemes) {
     const meme = cleanText(value, 12);
-    if (meme === null || !meme || seen.has(meme)) continue;
+    if (!meme || seen.has(meme)) continue;
     seen.add(meme);
     memes.push(meme);
     if (memes.length >= 5) break;
