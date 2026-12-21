@@ -2853,7 +2853,7 @@ const wsState = {
   liveStatus: null,
   danmuCount: 0,
   zeroUidCount: 0,     // 拿不到 uid 的弹幕数（游客身份下隐私用户会这样）
-  loginMode: 'login',  // login=房管身份（能拿真 uid）/ anon=游客降级
+  loginMode: 'pending', // pending=等待服务端认证；login=房管；anon=游客降级
   lastDanmuAt: 0,
   lastDanmu: '',
   reconnects: 0,
@@ -3438,6 +3438,7 @@ async function connectDanmuWs() {
   const mySeq = ++socketSeq;
   authOk = false;
 
+  wsState.loginMode = 'pending';
   const socket = new WebSocket(url);
   socket.binaryType = 'arraybuffer';
   ws = socket;
@@ -3563,6 +3564,7 @@ async function switchRoom(newRoomId) {
   try { if (ws) ws.close(); } catch (e) {}
   ws = null;
   wsState.connected = false;
+  wsState.loginMode = 'pending';
   wsState.realRoomId = null;
   wsState.anchorUid = '';
   wsState.liveStatus = null;
@@ -6730,9 +6732,10 @@ app.get('/dashboard', (req, res) => {
       document.getElementById('scCount').textContent = d.scExempt || 0;
       const lm = document.getElementById('loginMode');
       const admin = d.loginMode === 'login';
-      lm.textContent = admin ? '房管（可禁言）' : '游客（拿不到部分 uid）';
-      lm.style.color = admin ? '#3fb950' : '#f85149';
-      setRuntimeStatus('statusBiliRole', admin ? '房管身份' : '游客身份', admin ? 'ok' : 'warn');
+      const pending = d.loginMode === 'pending';
+      lm.textContent = pending ? '认证中…' : admin ? '房管（可禁言）' : '游客（拿不到部分 uid）';
+      lm.style.color = pending ? '#d29922' : admin ? '#3fb950' : '#f85149';
+      setRuntimeStatus('statusBiliRole', pending ? '认证中' : admin ? '房管身份' : '游客身份', pending || !admin ? 'warn' : 'ok');
       document.getElementById('lastDanmu').textContent = d.lastDanmu || '--';
       document.getElementById('aiSent').textContent = d.aiReply ? d.aiReply.sent : 0;
       document.getElementById('aiLast').textContent = (d.aiReply && d.aiReply.lastReply) || '--';
