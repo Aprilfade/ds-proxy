@@ -27,7 +27,8 @@ function validateSnapshot(value, expectedRoomId) {
       !s.hours.every(x => Number.isFinite(x) && x >= 0)) {
     throw new Error('检查点统计集合无效');
   }
-  const usage = value.usage && typeof value.usage === 'object' && !Array.isArray(value.usage) ? value.usage : {};
+  const usage = value.usage === undefined ? {} : value.usage;
+  if (!usage || typeof usage !== 'object' || Array.isArray(usage)) throw new Error('检查点用量对象无效');
   const normalizedUsage = {};
   for (const key of ['calls', 'in', 'out', 'cost']) {
     const n = usage[key] === undefined ? 0 : usage[key];
