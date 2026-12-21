@@ -5460,6 +5460,29 @@ app.get('/dashboard', (req, res) => {
     .hud-ring,.status::before { animation:none !important; }
   }
 </style>
+<style>
+  /* P0 #57：压缩桌面端功能开关区，减少空白并提升首屏信息密度。 */
+  .controls { align-items:start !important; }
+  header .controls .control-group {
+    display:flex !important;
+    flex-wrap:wrap;
+    align-content:flex-start;
+    min-height:0;
+    height:fit-content;
+  }
+  header .controls .control-group > .control-group-title { flex:0 0 100%; }
+  header .controls .control-group > .switch-label { flex:0 0 100%; width:100%; }
+  .controls .switch-label {
+    min-height:44px;
+    padding:7px 9px !important;
+  }
+  .controls .switch-label > span:first-child {
+    line-height:1.25;
+  }
+  @media(min-width:1350px) {
+    header .controls .control-group > .switch-label { flex-basis:calc(50% - 4px); width:calc(50% - 4px); }
+  }
+</style>
 <header>
   <div style="display:flex; align-items:center; gap:20px;">
     <h1>🐟 鱼鱼猫代理监控</h1>
