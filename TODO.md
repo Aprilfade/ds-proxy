@@ -169,3 +169,5 @@
 - [x] 81. **P1** 限制长期运行的用户冷却与 GUI 去重缓存：`userLastKeyword`、`userLastReply` 目前按用户持续累积且没有 TTL 清理/容量上限；`guiHandled` 仅在超过阈值时清理较旧条目，清理后仍可能高于阈值。统一使用有界 TTL Map，保持关键词 10 秒、普通 AI 回复 30 秒、GUI 去重 15 秒的原有判定窗口；用户冷却 Map 上限 2000，GUI 去重 Map 上限 1000，淘汰最久未使用项。新增纯本地测试覆盖 TTL、LRU 顺序、硬容量和现有冷却接入，不调用模型、不发送弹幕。
 
 - [x] 82. **P1** 防止房间切换期间旧 WebSocket 异步连接准备回写：`connectDanmuWs()` 在 `resolveRoom()` / `fetchDanmuInfo()` 等待期间，用户可能切换房间；旧请求返回后仍可能创建旧房间 socket 或覆盖新房间状态。为房间切换和连接准备增加代次/序号校验，在每个异步边界丢弃过期结果；`resolveRoom()` 仅允许当前房间请求更新全局状态；退出时使未完成连接准备失效。新增纯本地竞态边界测试，不连接真实 B 站、不发送弹幕。
+
+- [ ] 83. **P1** WebSocket 同一掉线事件幂等：浏览器/Node WebSocket 可能在一次断线中先触发 `error` 再触发 `close`；当前两个回调都会调用 `scheduleReconnect()`，导致一次真实掉线重复增加 `reconnects`、10 分钟掉线统计和 `loginFailures`，可能提前触发房管身份降级。让 socket 事件携带连接序号，同一 socket 只允许第一个掉线事件执行重连状态变更；不同 socket 仍独立计数，非 socket 的连接准备失败保持原有行为。新增纯本地回归测试，不连接真实 B 站、不发送弹幕。
