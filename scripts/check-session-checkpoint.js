@@ -9,6 +9,7 @@ const { writeCheckpoint, readCheckpoint, removeCheckpoint } = require('../sessio
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-proxy-session-checkpoint-'));
 const sample = {
   version: 1, roomId: '12345', savedAt: 1700000000000,
+  usage: { calls: 7, in: 1200, out: 340, cost: 0.0123 },
   stats: {
     startAt: 1699990000000, roomId: '12345', roomTitle: '测试房间', anchorUid: '9',
     danmu: 3, userCounts: [['甲', 2], ['乙', 1]], hours: Array(24).fill(0).map((v, i) => i === 2 ? 3 : v),
@@ -22,6 +23,11 @@ try {
   assert.deepEqual(restored.stats.userCounts, sample.stats.userCounts);
   assert.deepEqual(restored.stats.words, sample.stats.words);
   assert.equal(restored.stats.danmu, 3);
+  assert.deepEqual(restored.usage, sample.usage, 'AI 用量必须随检查点恢复');
+  const legacy = { ...sample }; delete legacy.usage;
+  writeCheckpoint(dir, legacy);
+  assert.deepEqual(readCheckpoint(dir, '12345').usage, { calls: 0, in: 0, out: 0, cost: 0 }, '旧版检查点缺少用量字段时应兼容为零');
+  writeCheckpoint(dir, sample);
   assert.equal(readCheckpoint(dir, '99999'), null, '不同房间不能读取其他房间检查点');
 
   const file = path.join(dir, 'session-12345.json');
