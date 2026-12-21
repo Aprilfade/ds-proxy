@@ -14,7 +14,7 @@ const repeatStart = source.indexOf('// ===== 防复读：');
 const repeatEnd = source.indexOf('// ===== Token 用量统计', repeatStart);
 assert.ok(repeatStart >= 0 && repeatEnd > repeatStart, '找不到防复读规则');
 const repeatRules = new vm.Script(
-  source.slice(repeatStart, repeatEnd) + String.fromCharCode(10) + ';({ rememberReply, isRepeatReply, replyBigramSimilarity, normalizeReplyForRepeat })',
+  source.slice(repeatStart, repeatEnd) + String.fromCharCode(10) + ';({ rememberReply, rememberReplyIfSent, isRepeatReply, replyBigramSimilarity, normalizeReplyForRepeat })',
   { filename: 'proxy-fix.js:reply-repeat-guard' }
 ).runInNewContext();
 
@@ -35,6 +35,22 @@ const code = source.slice(tierStart, tierEnd) + '\n' +
   '\n;({ fanTier, classifyDanmuRoute, shouldSearchReply, isContextDependentFollowUp, buildReplyContinuityHint, extractExplicitSearchEntities, resolveSearchEntity, buildSearchReplyTask, buildUnresolvedSearchReplyTask, tierStyle, buildReplyPolicyPrompt, classifyReplyIntent, buildReplyIntentHint, quotePromptData, serializeReplyContextEntry })';
 const rules = new vm.Script(code, { filename: 'proxy-fix.js:reply-routing' })
   .runInNewContext({ STARTUP_CFG: { bossUids: ['boss-sample'] } });
+
+const sentHistory = [];
+const sentHistoryRules = new vm.Script(
+  source.slice(repeatStart, repeatEnd) + String.fromCharCode(10) +
+    '({ rememberReplyIfSent, isRepeatReply })',
+  { filename: 'proxy-fix.js:successful-send-memory' }
+).runInNewContext({ recentReplies: sentHistory, REPLY_MEMORY: 20, REPLY_FUZZY_MIN_LENGTH: 12, REPLY_SIMILARITY_THRESHOLD: 0.82 });
+assert.equal(sentHistoryRules.rememberReplyIfSent('这条发送失败', false), false);
+assert.equal(sentHistory.length, 0, '发送失败不得污染防复读历史');
+assert.equal(sentHistoryRules.rememberReplyIfSent('这条发送成功', true), true);
+assert.equal(sentHistory.length, 1, '发送成功后应写入防复读历史');
+assert.equal(sentHistoryRules.isRepeatReply('这条发送成功'), true);
+assert.equal(sentHistoryRules.rememberReplyIfSent('安全化重试成功', true), true);
+assert.equal(sentHistory.length, 2, '安全化重试成功的实际发送文本应记录');
+assert.equal(sentHistoryRules.rememberReplyIfSent('安全化重试也失败', false), false);
+assert.equal(sentHistory.length, 2, '安全化重试失败不得写入历史');
 
 const ordinaryPolicy = rules.buildReplyPolicyPrompt('fan', 0, 0);
 const veteranPolicy = rules.buildReplyPolicyPrompt('veteran', 30, 0);
