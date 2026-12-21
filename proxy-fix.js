@@ -1220,9 +1220,7 @@ async function sendDanmaku(text, replyUid) {
     rnd: Math.floor(Date.now() / 1000), roomid: ROOM_ID,
     csrf: ADMIN_BILI_JCT, csrf_token: ADMIN_BILI_JCT
   });
-  if (replyUid && String(replyUid) !== '0') {
-    params.set('reply_mid', String(replyUid));
-  }
+  if (replyUid && String(replyUid) !== '0') params.set('reply_mid', String(replyUid));
   const { buffer } = await fetchBufferWithTimeout('https://api.live.bilibili.com/msg/send', {
     method: 'POST',
     headers: {
@@ -1235,7 +1233,7 @@ async function sendDanmaku(text, replyUid) {
   }, BILI_REQUEST_TIMEOUT_MS);
   let data = parseBiliJson(buffer);
 
-（B 站对房管号也限频）
+  // 10030 = 发送频率过快，等一会儿再试一次（B 站对房管号也限频）
   if (data.code === 10030) {
     pushLog('req', '[弹幕] 被限频(10030)，等 15 秒后重试一次');
     await sleep(15000);
@@ -1246,7 +1244,7 @@ async function sendDanmaku(text, replyUid) {
         body: params.toString()
       }, BILI_REQUEST_TIMEOUT_MS);
       data = parseBiliJson(retryBuffer);
- }
+    } catch (e) { /* 保持原结果，超时后不再重发 */ }
   }
   if (data.code === 0) { sendStats.ok++; markEchoSent(text); return true; }
 
