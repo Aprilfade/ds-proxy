@@ -566,7 +566,7 @@ function pushLog(type, message) {
   logs.push(entry);
   if (logs.length > MAX_LOGS) logs.shift();
   const data = `data: ${JSON.stringify(entry)}\n\n`;
-  clients.forEach(client => { try { client.write(data); } catch (e) { clients.delete(client); } });
+  broadcastSse(clients, data);
   console.log(`[${entry.time}] [${type}] ${safeMessage}`);
 }
 
@@ -575,6 +575,60 @@ const danmuFeed = [];
 const FEED_MAX = 600;
 const feedClients = new Set();
 let feedTotal = 0;
+
+// SSE 长连接：心跳维持代理/浏览器连接，慢客户端积压超过上限时主动断开。
+const SSE_HEARTBEAT_MS = UI_INTEGRATION_TEST ? 100 : 25000;
+const SSE_MAX_BUFFER_BYTES = 256 * 1024;
+
+function writeSseFrame(client, frame) {
+  if (!client || client.destroyed || client.writableEnded) return false;
+  if (client.writableLength > SSE_MAX_BUFFER_BYTES) {
+    client.destroy();
+    return false;
+  }
+  try {
+    client.write(frame);
+    return true;
+  } catch (e) {
+    try { client.destroy(); } catch (ignored) {}
+    return false;
+  }
+}
+
+function broadcastSse(clientSet, frame) {
+  clientSet.forEach(client => {
+    if (!writeSseFrame(client, frame)) clientSet.delete(client);
+  });
+}
+
+function attachSseClient(res, clientSet, initialFrames = []) {
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders();
+  clientSet.add(res);
+  const cleanup = () => clientSet.delete(res);
+  res.on('close', cleanup);
+  res.on('error', cleanup);
+  for (const frame of initialFrames) {
+    if (!writeSseFrame(res, frame)) {
+      cleanup();
+      return false;
+    }
+  }
+  return true;
+}
+
+const sseHeartbeatTimer = setInterval(() => {
+  const heartbeat = ': keep-alive\\n\\n';
+  for (const clientSet of [clients, feedClients]) {
+    clientSet.forEach(client => {
+      if (!writeSseFrame(client, heartbeat)) clientSet.delete(client);
+    });
+  }
+}, SSE_HEARTBEAT_MS);
+if (sseHeartbeatTimer.unref) sseHeartbeatTimer.unref();
 
 // 弹幕存档：默认关闭，开启后按天写 logs/danmu-YYYY-MM-DD.jsonl
 let enableDanmuLog = STARTUP_CFG.enableDanmuLog === true;
@@ -616,7 +670,7 @@ function pushFeed(entry) {
   sessionTick(entry);
   if (!entry.type || entry.type === 'danmu') lastDanmuAt = Date.now();
   const data = `data: ${JSON.stringify(entry)}\n\n`;
-  feedClients.forEach(c => { try { c.write(data); } catch (e) { feedClients.delete(c); } });
+  broadcastSse(feedClients, data);
 }
 
 // ====== 场次统计（复盘报告用） ======
@@ -4360,13 +4414,8 @@ app.post('/api/ban', async (req, res) => {
 });
 
 app.get('/events', (req, res) => {
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-  res.flushHeaders();
-  logs.forEach(log => res.write(`data: ${JSON.stringify(log)}\n\n`));
-  clients.add(res);
-  req.on('close', () => clients.delete(res));
+  const initialFrames = logs.map(log => `data: ${JSON.stringify(log)}\\n\\n`);
+  attachSseClient(res, clients, initialFrames);
 });
 
 // 弹幕流 SSE：先把最近的发一遍，再持续推送
@@ -4377,14 +4426,8 @@ app.get('/api/danmu-recent', (req, res) => {
 });
 
 app.get('/events/danmu', (req, res) => {
-  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-  res.setHeader('X-Accel-Buffering', 'no');
-  res.flushHeaders();
-  danmuFeed.forEach(e => res.write(`data: ${JSON.stringify(e)}\n\n`));
-  feedClients.add(res);
-  req.on('close', () => feedClients.delete(res));
+  const initialFrames = danmuFeed.map(entry => `data: ${JSON.stringify(entry)}\\n\\n`);
+  attachSseClient(res, feedClients, initialFrames);
 });
 
 // ====== 弹幕存档：列表 + 单日数据（给图形化页面用） ======
