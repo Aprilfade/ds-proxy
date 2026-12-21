@@ -6,7 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
-const dedupeStart = source.indexOf('const RECENT_DANMU_TTL_MS =');
+const dedupeStart = source.indexOf('const recentDanmu = new Map();');
 const dedupeEnd = source.indexOf('\nfunction onDanmu(json)', dedupeStart);
 assert.ok(dedupeStart >= 0 && dedupeEnd > dedupeStart, '必须找到 recentDanmu 去重实现');
 
