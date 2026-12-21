@@ -411,19 +411,47 @@ const aiReplyState = {
 let lastAiReplyAt = 0;
 const userLastReply = new Map();
 
-// ===== 防复读：最近 20 条回复（归一化后比对） =====
+// ===== 防复读：最近 20 条回复（精确 + 高相似度比对） =====
 const recentReplies = [];
 const REPLY_MEMORY = 20;
+const REPLY_SIMILARITY_THRESHOLD = 0.86;
+const REPLY_FUZZY_MIN_LENGTH = 12;
+
+function normalizeReplyForRepeat(text) {
+  return String(text || '').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '').slice(0, 60);
+}
+
+function replyBigramSimilarity(left, right) {
+  if (left.length < REPLY_FUZZY_MIN_LENGTH || right.length < REPLY_FUZZY_MIN_LENGTH) return 0;
+  const a = new Map();
+  const b = new Map();
+  for (let i = 0; i < left.length - 1; i++) {
+    const gram = left.slice(i, i + 2);
+    a.set(gram, (a.get(gram) || 0) + 1);
+  }
+  for (let i = 0; i < right.length - 1; i++) {
+    const gram = right.slice(i, i + 2);
+    b.set(gram, (b.get(gram) || 0) + 1);
+  }
+  let overlap = 0;
+  for (const [gram, count] of a) overlap += Math.min(count, b.get(gram) || 0);
+  return (2 * overlap) / (left.length + right.length - 2);
+}
 
 function rememberReply(text) {
-  const n = String(text || '').replace(/[\s\p{P}\p{S}]/gu, '').slice(0, 60);
-  if (!n) return;
-  recentReplies.push(n);
+  const normalized = normalizeReplyForRepeat(text);
+  if (!normalized) return;
+  recentReplies.push(normalized);
   while (recentReplies.length > REPLY_MEMORY) recentReplies.shift();
 }
+
 function isRepeatReply(text) {
-  const n = String(text || '').replace(/[\s\p{P}\p{S}]/gu, '').slice(0, 60);
-  return !!n && recentReplies.includes(n);
+  const normalized = normalizeReplyForRepeat(text);
+  if (!normalized) return false;
+  return recentReplies.some(previous =>
+    previous === normalized ||
+    replyBigramSimilarity(previous, normalized) >= REPLY_SIMILARITY_THRESHOLD
+  );
 }
 
 // ===== Token 用量统计（分：聊天回复 / 审核复核 / 挖掘） =====
