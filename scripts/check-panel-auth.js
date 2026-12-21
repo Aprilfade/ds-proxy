@@ -1,0 +1,55 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+const port = Number(process.env.PORT || 9987);
+const baseUrl = 'http://127.0.0.1:' + port;
+const testPassword = 'isolated-panel-test-password';
+async function waitForServer(child) {
+  for (let i = 0; i < 60; i++) {
+    if (child.exitCode !== null) throw new Error('测试服务提前退出，exitCode=' + child.exitCode);
+    try { if ((await fetch(baseUrl + '/api/settings')).status === 401) return; } catch {}
+    await delay(250);
+  }
+  throw new Error('等待面板认证测试服务启动超时');
+}
+(async () => {
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'proxy-fix.js')], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, PORT: String(port), HTTPS_PORT: '0', PROXY_DRY_RUN: '1', UI_INTEGRATION_TEST: '1', UI_TEST_PANEL_PASSWORD: testPassword },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  let output = '';
+  child.stdout.on('data', chunk => { output += chunk.toString(); });
+  child.stderr.on('data', chunk => { output += chunk.toString(); });
+  try {
+    await waitForServer(child);
+    const login = password => fetch(baseUrl + '/api/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password })
+    });
+    const success = await login(testPassword);
+    assert.equal(success.status, 200, '正确密码应登录成功');
+    assert.deepEqual(await success.json(), { ok: true });
+    const cookie = success.headers.get('set-cookie') || '';
+    assert.match(cookie, /HttpOnly/i);
+    assert.match(cookie, /SameSite=Strict/i);
+    assert.doesNotMatch(cookie, /; Secure(?:;|$)/i, 'HTTP 测试不应声明 Secure');
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      assert.equal((await login('wrong-password-' + attempt)).status, 403, '错误密码应返回 403');
+    }
+    const limited = await login(testPassword);
+    assert.equal(limited.status, 429, '达到失败上限后应限流');
+    assert(Number(limited.headers.get('retry-after')) > 0, '限流响应必须提供 Retry-After');
+    console.log('✓ 面板认证：正确密码登录与 HttpOnly / SameSite Cookie 属性通过');
+    console.log('✓ 面板认证：五次失败后限流与 Retry-After 通过');
+    console.log('✓ 安全：独立进程临时密码；未读取或写入真实运行时配置、密钥或 Cookie。');
+  } catch (error) {
+    console.error('面板认证测试失败：' + (error.stack || error.message));
+    if (output) console.error('测试服务日志：\n' + output.slice(-8000));
+    process.exitCode = 1;
+  } finally {
+    child.kill('SIGTERM');
+    await Promise.race([new Promise(resolve => child.once('exit', resolve)), delay(3000)]);
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
