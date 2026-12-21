@@ -88,6 +88,105 @@
       "expectedTier": "veteran",
       "expectedRoute": "normal",
       "expectedSearch": true
+    },
+    {
+      "name": "口语问发行年份",
+      "uid": "fan-year",
+      "medalLevel": 25,
+      "guardLevel": 0,
+      "text": "这游戏是哪年出的？",
+      "senderIsBoss": false,
+      "expectedTier": "fan",
+      "expectedRoute": "normal",
+      "expectedSearch": true
+    },
+    {
+      "name": "口语问上线日期",
+      "uid": "fan-launch",
+      "medalLevel": 25,
+      "guardLevel": 0,
+      "text": "它哪天上线的？",
+      "senderIsBoss": false,
+      "expectedTier": "fan",
+      "expectedRoute": "normal",
+      "expectedSearch": true
+    },
+    {
+      "name": "问作品系列数量",
+      "uid": "fan-series",
+      "medalLevel": 25,
+      "guardLevel": 0,
+      "text": "这个系列一共几部？",
+      "senderIsBoss": false,
+      "expectedTier": "fan",
+      "expectedRoute": "normal",
+      "expectedSearch": true
+    },
+    {
+      "name": "问作品序列",
+      "uid": "fan-sequel",
+      "medalLevel": 25,
+      "guardLevel": 0,
+      "text": "这是第几作？",
+      "senderIsBoss": false,
+      "expectedTier": "fan",
+      "expectedRoute": "normal",
+      "expectedSearch": true
+    },
+    {
+      "name": "问开发国家",
+      "uid": "fan-country",
+      "medalLevel": 25,
+      "guardLevel": 0,
+      "text": "这游戏是哪国开发的？",
+      "senderIsBoss": false,
+      "expectedTier": "fan",
+      "expectedRoute": "normal",
+      "expectedSearch": true
+    },
+    {
+      "name": "问第几赛季",
+      "uid": "veteran-season",
+      "medalLevel": 30,
+      "guardLevel": 0,
+      "text": "现在是第几赛季？",
+      "senderIsBoss": false,
+      "expectedTier": "veteran",
+      "expectedRoute": "normal",
+      "expectedSearch": true
+    },
+    {
+      "name": "主观评价不强制搜索",
+      "uid": "fan-opinion",
+      "medalLevel": 25,
+      "guardLevel": 0,
+      "text": "你觉得这游戏好玩吗？",
+      "senderIsBoss": false,
+      "expectedTier": "fan",
+      "expectedRoute": "normal",
+      "expectedSearch": false
+    },
+    {
+      "name": "普通闲聊不强制搜索",
+      "uid": "fan-chat",
+      "medalLevel": 25,
+      "guardLevel": 0,
+      "text": "今天手感不错啊",
+      "senderIsBoss": false,
+      "expectedTier": "fan",
+      "expectedRoute": "normal",
+      "expectedSearch": false
+    },
+    {
+      "name": "模糊短追问不单独触发搜索",
+      "uid": "fan-follow",
+      "medalLevel": 25,
+      "guardLevel": 0,
+      "text": "那它呢？",
+      "senderIsBoss": false,
+      "expectedTier": "fan",
+      "expectedRoute": "normal",
+      "expectedSearch": false
     }
   ]
 }
