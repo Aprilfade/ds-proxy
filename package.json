@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --check proxy-fix.js && node scripts/check-fetch-buffer-timeout.js && node scripts/check-admin-queue-backpressure.js && node scripts/check-unban-race.js && node scripts/check-moderation-dedupe.js && node scripts/check-pages.js && node scripts/check-ladders.js && node scripts/check-log-rotation.js && node scripts/check-reply-samples.js && node scripts/check-system-integration.js && node scripts/check-panel-auth.js && node scripts/check-debug-routes.js && node scripts/check-log-redaction.js && node scripts/check-mine-dir.js",
+    "test": "node --check proxy-fix.js && node scripts/check-fetch-buffer-timeout.js && node scripts/check-admin-queue-backpressure.js && node scripts/check-unban-race.js && node scripts/check-recent-map-bounds.js && node scripts/check-moderation-dedupe.js && node scripts/check-pages.js && node scripts/check-ladders.js && node scripts/check-log-rotation.js && node scripts/check-reply-samples.js && node scripts/check-system-integration.js && node scripts/check-panel-auth.js && node scripts/check-debug-routes.js && node scripts/check-log-redaction.js && node scripts/check-mine-dir.js",
     "start": "node proxy-fix.js"
   },
   "keywords": [],
