@@ -281,6 +281,7 @@ assert.equal(
 );
 console.log('✓ 手动解禁：recordId 精确匹配优先、仅 uid 回退及错误 ID 不串记录通过');
 
+(async () => {
 const unbanFunctionStart = source.indexOf('async function unbanByRecord');
 const unbanFunctionEnd = source.indexOf('function armUnban', unbanFunctionStart);
 assert.ok(unbanFunctionStart >= 0 && unbanFunctionEnd > unbanFunctionStart,
@@ -362,3 +363,5 @@ assert.match(manualRouteSource,
   /if \(!succeeded\)[\s\S]*?res\.json\(\{ ok: true, recordId: id/,
   '手动解禁 API 只有确认成功后才能返回 ok=true');
 console.log('✓ 手动解禁结果：成功返回 true，失败/超时/重复请求返回 false，API 不再误报成功');
+
+})().catch(error => { console.error(error); process.exitCode = 1; });
