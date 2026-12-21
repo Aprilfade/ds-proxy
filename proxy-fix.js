@@ -743,7 +743,7 @@ let sessionStats = null;
 let sessionCheckpointTimer = null;
 const checkpointBlockedRooms = new Set();
 function sessionCheckpointSnapshot(stats) {
-  return { version: 1, roomId: String(stats.roomId), savedAt: Date.now(), stats: {
+  return { version: 1, roomId: String(stats.roomId), savedAt: Date.now(), usage: { calls: sessionUsage.calls, in: sessionUsage.in, out: sessionUsage.out, cost: sessionUsage.cost || 0 }, stats: {
     ...stats, userCounts: [...stats.userCounts.entries()], words: [...stats.words.entries()], hours: stats.hours.slice()
   }};
 }
@@ -768,6 +768,7 @@ function restoreSessionCheckpoint() {
     if (!checkpoint) return;
     const s = checkpoint.stats;
     sessionStats = { ...s, userCounts: new Map(s.userCounts), words: new Map(s.words), hours: s.hours.slice() };
+    sessionUsage = { ...checkpoint.usage };
     pushLog('req', `[复盘] 已恢复房间 ${roomId} 的未完成场次：弹幕 ${s.danmu} 条 / ${s.userCounts.size} 人`);
   } catch (error) {
     checkpointBlockedRooms.add(roomId);
