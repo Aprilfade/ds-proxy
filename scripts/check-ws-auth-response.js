@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
-const parserStart = source.indexOf('function parsePackets(buf, depth = 0, onAuthResult = null)');
+const parserStart = source.indexOf('function parsePackets(buf, depth = 0, onAuthResult = null, onHeartbeatPong = null)');
 const parserEnd = source.indexOf('\nfunction ', parserStart + 10);
 assert.ok(parserStart >= 0 && parserEnd > parserStart, '必须找到带认证回调的协议解析器');
 const parser = source.slice(parserStart, parserEnd);
