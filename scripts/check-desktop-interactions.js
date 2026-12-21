@@ -458,6 +458,7 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
     const context = await browser.newContext();
     const page = await context.newPage();
     let postCount = 0;
+    let stage = '打开报告页';
     let releaseFirst;
     let signalFirstRoute;
     const firstRouteStarted = new Promise(resolve => { signalFirstRoute = resolve; });
@@ -484,27 +485,37 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
     await page.route('**/api/archive/list', route => route.fulfill({ json: { list: [{ date: '2026-12-18', count: 10 }] } }));
     try {
       await page.goto(baseUrl + '/reports', { waitUntil: 'domcontentloaded' });
+      stage = '等待日期存档选项';
       await page.locator('#dateSel').waitFor();
       await page.waitForFunction(() => document.getElementById('dateSel')?.value === '2026-12-18');
+      stage = '点击首次生成';
       const button = page.locator('#genBtn');
       const first = button.click();
-      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === true);
-      await firstRouteStarted;
+      stage = '等待生成按钮锁定';
+      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === true, { timeout: 8000 });
+      stage = '等待生成 API 请求';
+      await Promise.race([firstRouteStarted, new Promise((_, reject) => setTimeout(() => reject(new Error('生成 API 路由未命中')), 8000))]);
       assert.equal(await button.innerText(), '生成中...');
+      stage = '释放首次生成响应';
       releaseFirst();
       await first;
-      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === false);
+      stage = '等待首次生成按钮恢复';
+      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === false, { timeout: 8000 });
+      stage = '确认首次生成成功反馈';
       assert.match(await page.locator('#hint').innerText(), /生成成功/);
+      stage = '重复生成返回已有报告';
       await button.click();
-      await page.waitForFunction(() => document.getElementById('hint').textContent.includes('原报告'));
+      await page.waitForFunction(() => document.getElementById('hint').textContent.includes('原报告'), { timeout: 8000 });
+      stage = 'HTTP 失败恢复';
       await button.click();
-      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === false && document.getElementById('hint').textContent.includes('存档为空'));
+      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === false && document.getElementById('hint').textContent.includes('存档为空'), { timeout: 8000 });
+      stage = '网络失败恢复';
       await button.click();
-      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === false && document.getElementById('hint').textContent.includes('网络'));
+      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === false && document.getElementById('hint').textContent.includes('网络'), { timeout: 8000 });
       assert.equal(postCount, 4);
       console.log('通过 交互 /reports 生成：请求锁、防重复报告、HTTP 错误与网络失败恢复（API 已拦截）');
     } catch (error) {
-      failures.push('交互 /reports 生成：' + error.message);
+      failures.push('交互 /reports 生成 [' + stage + ', API 请求数=' + postCount + ']：' + error.message);
     } finally {
       await context.close();
     }
