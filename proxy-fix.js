@@ -1143,8 +1143,8 @@ let aiReviewStats = { checked: 0, blocked: 0, passed: 0, failed: 0 };
 
 async function aiReview(text, matchedWord) {
   const key = String(text || '').slice(0, 80) + '|' + matchedWord;
-  const cached = aiReviewCache.get(key);
-  if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.bad;
+  const cached = getAiReviewCache(aiReviewCache, key);
+  if (cached !== undefined) return cached;
 
   const sys = '你是直播间内容审核员。判断一条弹幕是不是广告/引流/诈骗/违规内容。只输出 JSON：{"bad":true或false,"reason":"不超过15字"}，不要输出其他内容。';
   const user = `命中的敏感词：「${matchedWord}」\n弹幕原文：${text}\n\n注意：正常聊天里顺带提到这个词（比如水友互相调侃、讨论游戏机制）不算违规；只有带联系方式、引导加群/私聊、推销代练外挂、刷屏引流才算。`;
@@ -2242,8 +2242,8 @@ const attackCache = new Map();
 
 async function aiAttackReview(text) {
   const key = String(text || '').slice(0, 80);
-  const cached = attackCache.get(key);
-  if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.bad;
+  const cached = getAiReviewCache(attackCache, key);
+  if (cached !== undefined) return cached;
 
   const sys = '你是B站直播间的审核员。判断一条弹幕是不是在辱骂/攻击主播。只输出 JSON：{"bad":true或false,"reason":"不超过15字"}。';
   const user = '弹幕：' + text + '\n\n判定标准：只有人身攻击、辱骂、恶意诅咒、恶意嘲讽（傻逼/废物/滚/去死之类）才算 bad=true。'
