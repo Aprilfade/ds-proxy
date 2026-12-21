@@ -804,19 +804,19 @@ function sessionTick(e) {
     s.danmu++;
     s.userCounts.set(e.uname, (s.userCounts.get(e.uname) || 0) + 1);
     s.hours[new Date(t).getHours()]++;
-    const cn = String(e.text || '').replace(/\[[^\]]*\]/g, ' ').match(/[\u4e00-\u9fa5]{2,}/g) || [];
+    const cn = String(e.text || '').replace(/\\[[^\\]]*\\]/g, ' ').match(/[\\u4e00-\\u9fa5]{2,}/g) || [];
     for (const seg of cn) {
       for (let i = 0; i + 2 <= seg.length; i++) {
         const w = seg.slice(i, i + 2);
-        if (s.words.has(w)) {
-          s.words.set(w, s.words.get(w) + 1);
-        } else if (s.words.size < 5000) {
-          s.words.set(w, 1);
-        }
+        if (s.words.has(w)) s.words.set(w, s.words.get(w) + 1);
+        else if (s.words.size < 5000) s.words.set(w, 1);
       }
     }
   }
-  schfunction findFinalizedSession(sessionKey) {
+  scheduleSessionCheckpoint();
+}
+
+function findFinalizedSession(sessionKey) {
   try {
     if (!fs.existsSync(REPORTS_DIR)) return null;
     for (const name of fs.readdirSync(REPORTS_DIR)) {
@@ -828,9 +828,6 @@ function sessionTick(e) {
     }
   } catch (error) { pushLog('error', `[复盘] 检查已发布报告失败：${error.message}`); }
   return null;
-}
-
-eduleSessionCheckpoint();
 }
 
 function finalizeSessionStats(reason) {
