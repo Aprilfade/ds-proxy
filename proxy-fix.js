@@ -864,16 +864,31 @@ function sessionTick(e) {
 }
 
 function findFinalizedSession(sessionKey) {
+  let names;
   try {
-    if (!fs.existsSync(REPORTS_DIR)) return null;
-    for (const name of fs.readdirSync(REPORTS_DIR)) {
-      if (!/^report-[\d-]+\.json$/.test(name)) continue;
-      try {
-        const report = JSON.parse(fs.readFileSync(path.join(REPORTS_DIR, name), 'utf8'));
-        if (report && report.sessionKey === sessionKey) return report;
-      } catch (_) {}
+    names = fs.readdirSync(REPORTS_DIR);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    pushLog('error', `[复盘] 检查已发布报告失败：${error.message}`);
+    throw error;
+  }
+  for (const name of names) {
+    if (!/^report-[\d-]+\.json$/.test(name)) continue;
+    let content;
+    try {
+      content = fs.readFileSync(path.join(REPORTS_DIR, name), 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') continue;
+      pushLog('error', `[复盘] 读取已发布报告失败（${name}）：${error.message}`);
+      throw error;
     }
-  } catch (error) { pushLog('error', `[复盘] 检查已发布报告失败：${error.message}`); }
+    try {
+      const report = JSON.parse(content);
+      if (report && report.sessionKey === sessionKey) return report;
+    } catch (_) {
+      // 单个损坏报告无法提供可验证的 sessionKey；保留现有跳过策略。
+    }
+  }
   return null;
 }
 
