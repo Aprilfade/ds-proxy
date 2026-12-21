@@ -1116,13 +1116,35 @@ async function callAIJson(sys, user, kind = 'review') {
 
 // ===== AI 复核：命中词之后再让模型判一次，减少误杀 =====
 let enableAiReview = true;                 // 面板可关
+// AI 复核结果缓存：10 分钟有效，按最近使用顺序淘汰，避免高吞吐时仅靠过期清理导致无界增长。
+const AI_REVIEW_CACHE_TTL_MS = 10 * 60 * 1000;
+const AI_REVIEW_CACHE_MAX = 500;
+function getAiReviewCache(cache, key, now = Date.now()) {
+  const value = cache.get(key);
+  if (!value) return undefined;
+  if (!Number.isFinite(value.at) || now - value.at >= AI_REVIEW_CACHE_TTL_MS) {
+    cache.delete(key);
+    return undefined;
+  }
+  cache.delete(key);
+  cache.set(key, value);
+  return value.bad;
+}
+function setAiReviewCache(cache, key, bad, now = Date.now(), maxEntries = AI_REVIEW_CACHE_MAX) {
+  for (const [existingKey, value] of cache) {
+    if (!value || !Number.isFinite(value.at) || now - value.at >= AI_REVIEW_CACHE_TTL_MS) cache.delete(existingKey);
+  }
+  cache.delete(key);
+  cache.set(key, { bad, at: now });
+  while (cache.size > maxEntries) cache.delete(cache.keys().next().value);
+}
 const aiReviewCache = new Map();           // text -> { bad, at }
 let aiReviewStats = { checked: 0, blocked: 0, passed: 0, failed: 0 };
 
 async function aiReview(text, matchedWord) {
   const key = String(text || '').slice(0, 80) + '|' + matchedWord;
-  const cached = aiReviewCache.get(key);
-  if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.bad;
+  const cached = getAiReviewCache(aiReviewCache, key);
+  if (cached !== undefined) return cached;
 
   const sys = '你是直播间内容审核员。判断一条弹幕是不是广告/引流/诈骗/违规内容。只输出 JSON：{"bad":true或false,"reason":"不超过15字"}，不要输出其他内容。';
   const user = `命中的敏感词：「${matchedWord}」\n弹幕原文：${text}\n\n注意：正常聊天里顺带提到这个词（比如水友互相调侃、讨论游戏机制）不算违规；只有带联系方式、引导加群/私聊、推销代练外挂、刷屏引流才算。`;
@@ -1157,11 +1179,7 @@ async function aiReview(text, matchedWord) {
     aiReviewStats.checked++;
     if (bad) aiReviewStats.blocked++; else aiReviewStats.passed++;
     if (!bad && autoWhitelist) addToWhitelist(text);
-    aiReviewCache.set(key, { bad, at: Date.now() });
-    if (aiReviewCache.size > 500) {
-      const now = Date.now();
-      for (const [k, v] of aiReviewCache) if (now - v.at > 30 * 60 * 1000) aiReviewCache.delete(k);
-    }
+    setAiReviewCache(aiReviewCache, key, bad);
     pushLog('req', `[场控] AI复核「${matchedWord}」→ ${bad ? '确认违规' : '误判放过'}（${(parsed && parsed.reason) || ''}）`);
     return bad;
   } catch (e) {
@@ -2224,8 +2242,8 @@ const attackCache = new Map();
 
 async function aiAttackReview(text) {
   const key = String(text || '').slice(0, 80);
-  const cached = attackCache.get(key);
-  if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.bad;
+  const cached = getAiReviewCache(attackCache, key);
+  if (cached !== undefined) return cached;
 
   const sys = '你是B站直播间的审核员。判断一条弹幕是不是在辱骂/攻击主播。只输出 JSON：{"bad":true或false,"reason":"不超过15字"}。';
   const user = '弹幕：' + text + '\n\n判定标准：只有人身攻击、辱骂、恶意诅咒、恶意嘲讽（傻逼/废物/滚/去死之类）才算 bad=true。'
@@ -2258,11 +2276,7 @@ async function aiAttackReview(text) {
     const m = out.match(/\{[\s\S]*\}/);
     const parsed = m ? JSON.parse(m[0]) : null;
     const bad = !!(parsed && parsed.bad);
-    attackCache.set(key, { bad, at: Date.now() });
-    if (attackCache.size > 300) {
-      const now = Date.now();
-      for (const [k, v] of attackCache) if (now - v.at > 30 * 60 * 1000) attackCache.delete(k);
-    }
+    setAiReviewCache(attackCache, key, bad, Date.now(), 300);
     return bad;
   } catch (e) {
     pushLog('error', `[护主] AI 复核失败: ${e.message}，按关键字处理`);
