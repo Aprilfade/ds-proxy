@@ -8,6 +8,8 @@
 
 ## 待办（按优先级从上到下）
 
+- [x] 35. **P0** 录制目录扫描路径限制：`/api/mine/scan-dir` 不得接受客户端任意目录；只允许服务端配置的 `MINE_DIR`，拒绝路径穿越/替代目录；错误响应不泄露本机绝对路径；增加回归测试。
+
 - [x] 34. **P0** 密钥、配置与日志泄露审计：日志/SSE/控制台及代理错误响应统一脱敏运行时 API Key、B 站 Cookie、面板会话令牌和 URL 凭据；新增不使用真实密钥的单元测试；不得读取或修改 secrets.json、config.json、cert.pfx 和运行时日志。
 
 - [x] 33. **P0** 调试接口生产隔离：`/debug/danmu`、`/debug/sc`、`/debug/send` 仅允许在 `DEBUG_DANMU=1` 且 `PROXY_DRY_RUN=1` 时注册；补充隔离测试，确保非演练模式下即使误设 DEBUG_DANMU 也返回 404，不触发真实弹幕/场控副作用。
