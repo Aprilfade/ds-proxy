@@ -3051,13 +3051,26 @@ function parsePackets(buf, depth = 0, onAuthResult = null, onHeartbeatPong = nul
 // 名字里的「本场」= 这一场直播：换场（LIVE / PREPARING）会清空，另有 12 小时兜底过期
 const scExempt = new Map(); // uid -> 过期时间
 const SC_EXEMPT_TTL_MS = 12 * 3600 * 1000;
+const SC_EXEMPT_MAX = 5000;
 
 function isScExempt(uid) {
   if (!uid) return false;
-  const exp = scExempt.get(String(uid));
+  const key = String(uid);
+  const exp = scExempt.get(key);
   if (!exp) return false;
-  if (Date.now() > exp) { scExempt.delete(String(uid)); return false; }
+  if (Date.now() >= exp) { scExempt.delete(key); return false; }
   return true;
+}
+
+function addScExempt(uid, now = Date.now()) {
+  const key = String(uid || '');
+  if (!key || key === '0') return;
+  for (const [existingUid, exp] of scExempt) {
+    if (!Number.isFinite(exp) || now >= exp) scExempt.delete(existingUid);
+  }
+  scExempt.delete(key);
+  scExempt.set(key, now + SC_EXEMPT_TTL_MS);
+  while (scExempt.size > SC_EXEMPT_MAX) scExempt.delete(scExempt.keys().next().value);
 }
 
 function clearScExempt(reason) {
@@ -3107,7 +3120,7 @@ function onSuperChat(json) {
 
     // 本场豁免场控
     if (uid && uid !== '0') {
-      scExempt.set(uid, Date.now() + SC_EXEMPT_TTL_MS);
+      addScExempt(uid);
       pushLog('req', `[场控] ${uname} 发了 SC，本场豁免场控（共 ${scExempt.size} 人）`);
     }
 
