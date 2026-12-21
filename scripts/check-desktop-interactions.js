@@ -459,9 +459,12 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
     const page = await context.newPage();
     let postCount = 0;
     let releaseFirst;
+    let signalFirstRoute;
+    const firstRouteStarted = new Promise(resolve => { signalFirstRoute = resolve; });
     await page.route('**/api/reports/generate', async route => {
       postCount++;
       if (postCount === 1) {
+        signalFirstRoute();
         await new Promise(resolve => { releaseFirst = resolve; });
         return route.fulfill({ json: { ok: true, report: { id: '20261218-120000' } } });
       }
@@ -485,6 +488,7 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
       const button = page.locator('#genBtn');
       const first = button.click();
       await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === true);
+      await firstRouteStarted;
       assert.equal(await button.innerText(), '生成中...');
       releaseFirst();
       await first;
