@@ -2096,6 +2096,42 @@ function resolveSearchEntity(text, context) {
   if (currentEntities.length === 1) return currentEntities[0];
   if (currentEntities.length > 1 || !isContextDependentFollowUp(text)) return '';
   const lines = context && Array.isArray(context.lines) ? context.lines : [];
+  const ordinalMatch = String(text || '').match(/第\s*([一二三四五六七八九1-9])\s*(?:个|款|部|作|项)?|前者|后者/);
+
+  // “第二个/后者”只能指向鱼鱼猫最近一条实际回复中的有序作品列表。
+  // 有明确序号却没有对应的 assistant 候选时，不能退回其他历史猜测。
+  const latestAssistant = [...lines].reverse().find(entry =>
+    entry && entry.relation === 'assistant'
+  );
+  if (latestAssistant) {
+    const assistantEntities = extractExplicitSearchEntities(latestAssistant.text);
+    if (assistantEntities.length === 1) {
+      if (!ordinalMatch) return assistantEntities[0];
+      const onlyFirst = ordinalMatch[0] === '前者' ||
+        (ordinalMatch[0] !== '后者' &&
+          ('一二三四五六七八九'.indexOf(ordinalMatch[1]) === 0 || Number(ordinalMatch[1]) === 1));
+      return onlyFirst ? assistantEntities[0] : '';
+    }
+    if (assistantEntities.length > 1) {
+      if (!ordinalMatch) return '';
+      let index = -1;
+      if (ordinalMatch[0] === '前者') {
+        if (assistantEntities.length === 2) index = 0;
+      } else if (ordinalMatch[0] === '后者') {
+        if (assistantEntities.length === 2) index = 1;
+      } else {
+        const numeral = ordinalMatch[1];
+        index = '一二三四五六七八九'.indexOf(numeral);
+        if (index < 0) index = Number(numeral) - 1;
+      }
+      return index >= 0 && index < assistantEntities.length ? assistantEntities[index] : '';
+    }
+    if (ordinalMatch) return '';
+  } else if (ordinalMatch) {
+    return '';
+  }
+
+  // 用户本人历史仍是唯一可用于补全其个人上下文的观众来源。
   const sameUserEntities = [];
   for (let i = lines.length - 1; i >= 0; i--) {
     const entry = lines[i];
