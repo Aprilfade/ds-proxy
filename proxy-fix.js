@@ -2031,7 +2031,7 @@ function shouldSearchReply(text) {
 
 // 识别依赖前文的短追问，避免把省略的对象当成新话题。
 function isContextDependentFollowUp(text) {
-  const value = String(text || '').trim().replace(/[\\s\\p{P}\\p{S}]/gu, '');
+  const value = String(text || '').trim().replace(/[\s\p{P}\p{S}]/gu, '');
   if (!value || value.length > 18) return false;
   return /^(?:那|然后|接着|后来|之后|它|这个|那个|这款|这游戏|同一个|还有|为什么|为啥|多少钱|几号|什么时候|在哪|哪个|怎么)/.test(value);
 }
@@ -2042,9 +2042,9 @@ function buildReplyContinuityHint(text, context) {
   if (!lines.length) return '';
   const hasSameUser = lines.some(entry => entry && entry.relation === 'sameUser');
   if (hasSameUser) {
-    return '\\n【连续对话追问】当前弹幕可能省略了对象或主语。优先从 same_user 的近期发言补全指代；other_viewer 只能作为公共背景，不能替代当前发言者的个人经历或问题。若仍有多个可能对象，先简短询问澄清，不要猜。';
+    return '\n【连续对话追问】当前弹幕可能省略了对象或主语。优先从 same_user 的近期发言补全指代；other_viewer 只能作为公共背景，不能替代当前发言者的个人经历或问题。若仍有多个可能对象，先简短询问澄清，不要猜。';
   }
-  return '\\n【连续对话追问】当前弹幕可能省略了对象或主语，但上下文没有明确的 same_user 发言。不得从 other_viewer 推断当前发言者所指对象；先简短询问澄清，不要猜。';
+  return '\n【连续对话追问】当前弹幕可能省略了对象或主语，但上下文没有明确的 same_user 发言。不得从 other_viewer 推断当前发言者所指对象；先简短询问澄清，不要猜。';
 }
 
 const LEARN_INTERVAL_MS = Number(STARTUP_CFG.learnIntervalMin || 5) * 60 * 1000;
