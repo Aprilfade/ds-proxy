@@ -830,11 +830,35 @@ function finalizeSessionStats(reason) {
 }
 
 function saveReport(report) {
+  let filePath = '';
+  let fd = null;
   try {
     if (!fs.existsSync(REPORTS_DIR)) fs.mkdirSync(REPORTS_DIR, { recursive: true });
-    fs.writeFileSync(path.join(REPORTS_DIR, 'report-' + report.id + '.json'), JSON.stringify(report, null, 2), 'utf8');
+    const baseId = String(report.id);
+    for (let suffix = 1; ; suffix++) {
+      const candidateId = suffix === 1 ? baseId : baseId + '-' + suffix;
+      filePath = path.join(REPORTS_DIR, 'report-' + candidateId + '.json');
+      try {
+        fd = fs.openSync(filePath, 'wx');
+        report.id = candidateId;
+        break;
+      } catch (e) {
+        if (e.code === 'EEXIST') continue;
+        throw e;
+      }
+    }
+    fs.writeFileSync(fd, JSON.stringify(report, null, 2), 'utf8');
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
     return true;
   } catch (e) {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch (_) {}
+    }
+    if (filePath) {
+      try { fs.unlinkSync(filePath); } catch (_) {}
+    }
     pushLog('error', `[复盘] 保存失败: ${e.message}`);
     return false;
   }
