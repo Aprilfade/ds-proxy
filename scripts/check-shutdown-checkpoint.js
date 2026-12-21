@@ -37,7 +37,7 @@ const { persistCheckpointWithRetry } = require('../shutdown-checkpoint');
   const end = source.indexOf("process.on('SIGINT'", start);
   const shutdown = source.slice(start, end);
   assert.match(shutdown, /checkpointRetryController\.cancel\(\)/);
-  assert.match(shutdown, /if \\(shutdownPromise\\) return shutdownPromise/, '重复 SIGINT/SIGTERM 必须复用同一个退出 Promise');
+  assert.match(shutdown, /if \(shutdownPromise\) return shutdownPromise/, '重复 SIGINT/SIGTERM 必须复用同一个退出 Promise');
   assert.ok(shutdown.indexOf('wsState.enabled = false') < shutdown.indexOf('await persistCheckpointWithRetry'), '最终保存前必须先停止接收新场次事件');
   assert.ok(shutdown.indexOf('socketSeq++') < shutdown.indexOf('await persistCheckpointWithRetry'), '最终保存前必须使旧连接事件失效');
   assert.match(shutdown, /await persistCheckpointWithRetry\(/);
