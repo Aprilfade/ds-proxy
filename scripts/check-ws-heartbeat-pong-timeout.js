@@ -24,7 +24,7 @@ assert.ok(handlers.includes('}, 15000);'), 'Pong 超时阈值应为 15 秒');
 
 const reconnect = source.slice(source.indexOf('function scheduleReconnect(reason'), source.indexOf('async function connectDanmuWs()'));
 assert.ok(reconnect.includes('clearTimeout(heartbeatTimeoutTimer)'), '进入重连时必须清理 Pong 超时计时器');
-const shutdown = source.slice(source.indexOf('async function shutdown'), source.length);
+const shutdown = source.slice(source.indexOf('function shutdown(signal)'), source.length);
 assert.ok(shutdown.includes('clearTimeout(heartbeatTimeoutTimer)'), '关闭服务时必须清理 Pong 超时计时器');
 
 console.log('✓ WebSocket：op=3 Pong 响应和压缩递归回调');
