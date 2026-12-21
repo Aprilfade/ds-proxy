@@ -1148,11 +1148,29 @@ async function aiReview(text, matchedWord) {
 // --- 管理员账号发弹幕/禁言的串行队列：一次只发一条，间隔 4 秒 ---
 const adminQueue = [];
 let adminBusy = false;
+const ADMIN_INTERACTION_QUEUE_LIMIT = 100;
+const CRITICAL_ADMIN_TASKS = new Set(['禁言', '护主禁言', '发送警告', '护主警告']);
 
 function enqueueAdminTask(label, task, priority = false) {
-  const item = { label, task };
-  if (priority) adminQueue.unshift(item); else adminQueue.push(item);
+  const critical = CRITICAL_ADMIN_TASKS.has(label);
+  if (!critical) {
+    const interactionCount = adminQueue.reduce((count, item) => count + (item.critical ? 0 : 1), 0);
+    if (interactionCount >= ADMIN_INTERACTION_QUEUE_LIMIT) {
+      pushLog('error', `[队列] 非关键任务「${label}」因互动队列已满而跳过（上限 ${ADMIN_INTERACTION_QUEUE_LIMIT}）`);
+      return false;
+    }
+  }
+  const item = { label, task, critical };
+  if (critical || priority) {
+    // 关键场控任务按 FIFO 排在互动任务之前，避免连续 unshift 导致后来的处罚插队。
+    const firstInteraction = adminQueue.findIndex(entry => !entry.critical);
+    if (firstInteraction < 0) adminQueue.push(item);
+    else adminQueue.splice(firstInteraction, 0, item);
+  } else {
+    adminQueue.push(item);
+  }
   runAdminQueue();
+  return true;
 }
 
 async function runAdminQueue() {
@@ -1166,9 +1184,10 @@ async function runAdminQueue() {
     }
   } finally {
     adminBusy = false;
+    // 防止 finally 与新入队任务交错时遗漏启动。
+    if (adminQueue.length > 0) runAdminQueue();
   }
 }
-
 // 发一条弹幕（房管账号）
 // replyUid：传了就是真正的「@某人」（B 站用 reply_mid 生成紫色可点的 @，纯文本 @ 不算）
 
