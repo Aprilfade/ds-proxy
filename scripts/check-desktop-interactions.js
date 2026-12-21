@@ -152,6 +152,7 @@ async function checkDashboardSettingsSaveFeedback(browser, baseUrl, failures) {
     if (route.request().method() === 'POST') {
       saves++;
       if (saves === 1) return route.fulfill({ status: 500, json: { success: false, error: '模拟保存失败' } });
+      if (saves === 3) return route.abort('failed');
       return route.fulfill({ json: { success: true } });
     }
     return route.fulfill({ json: {
@@ -175,8 +176,11 @@ async function checkDashboardSettingsSaveFeedback(browser, baseUrl, failures) {
     await page.locator('#toggleWarning').locator('xpath=ancestor::label').click();
     await page.waitForFunction(() => document.querySelector('#settingsFeedback')?.dataset.state === 'success');
     assert.equal(await page.locator('#toggleWarning').isChecked(), true, '成功后开关应保留新状态');
-    assert.equal(saves, 2);
-    console.log('通过 交互 /dashboard 设置保存反馈：失败回滚、错误原因提示、成功确认与开关恢复');
+    await page.locator('#toggleWarning').locator('xpath=ancestor::label').click();
+    await page.waitForFunction(() => document.querySelector('#settingsFeedback')?.dataset.state === 'error');
+    assert.equal(await page.locator('#toggleWarning').isChecked(), true, '网络异常后开关必须回滚');
+    assert.equal(saves, 3);
+    console.log('通过 交互 /dashboard 设置保存反馈：HTTP 失败、网络异常回滚、错误提示、成功确认与开关恢复');
   } catch (error) {
     failures.push('交互 /dashboard 设置保存反馈：' + error.message);
   } finally {
