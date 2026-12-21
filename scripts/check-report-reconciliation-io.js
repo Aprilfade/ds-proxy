@@ -113,6 +113,53 @@ function error(code, message) {
   assert.ok(logs.some(x => x.level === 'error'));
 }
 
+// 成功恢复结果必须清除此前残留的房间阻断标记。
+{
+  function runRestore(overrides, initiallyBlocked = true) {
+    const blocked = new Set(initiallyBlocked ? ['12345'] : []);
+    const sandbox = {
+      ROOM_ID: '12345',
+      REPORTS_DIR: '/isolated/reports',
+      checkpointBlockedRooms: blocked,
+      sessionStats: null,
+      sessionUsage: { calls: 0, in: 0, out: 0, cost: 0 },
+      pushLog() {},
+      ...overrides
+    };
+    vm.runInNewContext(restoreSource + '\nthis.restoreSessionCheckpoint = restoreSessionCheckpoint;', sandbox);
+    sandbox.restoreSessionCheckpoint();
+    return { sandbox, blocked };
+  }
+  const missing = runRestore({ readCheckpoint() { return null; } });
+  assert.equal(missing.blocked.has('12345'), false, '确认检查点不存在后应解除陈旧阻断');
+  const finalized = runRestore({
+    readCheckpoint() { return { stats: { startAt: 1 }, usage: {} }; },
+    findFinalizedSession() { return { sessionKey: '12345:1' }; },
+    removeCheckpoint() { return true; }
+  });
+  assert.equal(finalized.blocked.has('12345'), false, '已发布报告的残留检查点清理成功后应解除阻断');
+  const restored = runRestore({
+    readCheckpoint() {
+      return {
+        stats: {
+          roomId: '12345', startAt: 1, danmu: 1,
+          userCounts: [['viewer', 1]], words: [], hours: new Array(24).fill(0)
+        },
+        usage: { calls: 1, in: 10, out: 5, cost: 0.01 }
+      };
+    },
+    findFinalizedSession() { return null; }
+  });
+  assert.equal(restored.blocked.has('12345'), false, '有效检查点恢复成功后应解除阻断');
+  assert.equal(restored.sandbox.sessionStats.danmu, 1);
+  const cleanupFailed = runRestore({
+    readCheckpoint() { return { stats: { startAt: 1 }, usage: {} }; },
+    findFinalizedSession() { return { sessionKey: '12345:1' }; },
+    removeCheckpoint() { throw error('EACCES', 'cleanup denied'); }
+  });
+  assert.equal(cleanupFailed.blocked.has('12345'), true, '清理失败必须继续阻断');
+}
+
 // 收尾阶段报告对账失败：保留原场次并安排有界退避重试。
 {
   const originalSession = {
