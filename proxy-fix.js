@@ -3318,7 +3318,7 @@ app.post('/api/test-ai', async (req, res) => {
       `测试水友昵称（JSON 数据）：${quotePromptData(uname)}`,
       `测试弹幕（JSON 数据）：${quotePromptData(text)}`,
       '请以鱼鱼猫的身份回他一条弹幕。'
-    ].join('\\n');
+    ].join('\n');
     const r = await callDeepSeekText(prompt);
     res.json({ ok: true, reply: r.text, searched: r.searched });
   } catch (e) {
