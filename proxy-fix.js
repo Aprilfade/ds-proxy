@@ -5463,7 +5463,7 @@ app.get('/dashboard', (req, res) => {
 <style>
   /* P0 #57：压缩桌面端功能开关区，减少空白并提升首屏信息密度。 */
   .controls { align-items:start !important; }
-  .controls .control-group {
+  header .controls .control-group {
     align-content:start;
     min-height:0;
     height:fit-content;
@@ -5476,10 +5476,10 @@ app.get('/dashboard', (req, res) => {
     line-height:1.25;
   }
   @media(min-width:1500px) {
-    .controls .control-group { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    header .controls .control-group { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
   }
   @media(max-width:1499px) {
-    .controls .control-group { grid-template-columns:minmax(0,1fr); }
+    header .controls .control-group { grid-template-columns:minmax(0,1fr) !important; }
   }
 </style>
 <header>
