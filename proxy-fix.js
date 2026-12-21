@@ -1235,7 +1235,7 @@ async function sendDanmaku(text, replyUid) {
   }, BILI_REQUEST_TIMEOUT_MS);
   let data = parseBiliJson(buffer);
 
-  // 10030 = 发送频率过快，等一会儿再试一次（B 站对房管号也限频）
+（B 站对房管号也限频）
   if (data.code === 10030) {
     pushLog('req', '[弹幕] 被限频(10030)，等 15 秒后重试一次');
     await sleep(15000);
@@ -1246,7 +1246,7 @@ async function sendDanmaku(text, replyUid) {
         body: params.toString()
       }, BILI_REQUEST_TIMEOUT_MS);
       data = parseBiliJson(retryBuffer);
-    } catch (e) { /* 保持原结果 */ }
+ }
   }
   if (data.code === 0) { sendStats.ok++; markEchoSent(text); return true; }
 
@@ -1302,7 +1302,7 @@ async function banUser1Hour(uid, uname, msgContent, durationMs = BAN_DURATION_MS
     body: params.toString()
   }, BILI_REQUEST_TIMEOUT_MS);
   const data = parseBiliJson(buffer);
-  if (data.code === 0) {
+
     const permanent = !durationMs || durationMs <= 0;
     pushLog('req', permanent ? `[场控] 成功永久禁言 ${uname} (${uid})` : `[场控] 成功禁言 ${uname} (${uid})，${formatDuration(durationMs)}后自动解禁`);
     if (announce && enableBanAnnounce) {
@@ -1371,6 +1371,12 @@ async function fetchSilentPage(ps) {
     body: params.toString()
   }, BILI_REQUEST_TIMEOUT_MS);
   return parseBiliJson(buffer);
+`,
+      'Cookie': `SESSDATA=${ADMIN_SESSDATA}; bili_jct=${ADMIN_BILI_JCT};`
+    },
+    body: params.toString()
+  });
+  return res.json();
 }
 
 async function findSilentRecordBy(matchFn) {
@@ -1409,7 +1415,7 @@ async function unbanByRecord(item, reason = 'auto') {
       body: params.toString()
     }, BILI_REQUEST_TIMEOUT_MS);
     const j = parseBiliJson(buffer);
-    if (j.code === 0) {
+
       pushLog('req', reason === 'manual'
         ? `[场控] 手动解禁 ${item.uname}${item.tuid ? '（' + item.tuid + '）' : ''}`
         : `[场控] 已自动解禁 ${item.uname}（到点解禁）`);
