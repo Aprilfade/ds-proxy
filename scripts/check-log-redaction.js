@@ -13,7 +13,7 @@ const input = [
 ].join(' | ');
 const output = sanitizeSensitiveText(input, secrets);
 for (const secret of secrets) assert.equal(output.includes(secret), false, 'known runtime secret must be redacted');
-assert.match(output, /Bearer \[REDACTED\]/);
+assert.match(output, /Authorization: \[REDACTED\]/);
 assert.match(output, /SESSDATA=\[REDACTED\]/);
 assert.match(output, /password.*REDACTED/);
 assert.match(output, /token.*REDACTED/);
