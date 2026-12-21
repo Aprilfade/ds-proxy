@@ -1491,7 +1491,7 @@ async function callDeepSeekText(userText, persona = AI_PERSONA, forceSearch = fa
     return { text: '集成测试 AI 回复：收到，继续聊！', searched: !!forceSearch };
   }
   const messages = [
-    { role: 'system', content: fillPersonaPlaceholders(persona) + buildEnvPrompt() + (replyPolicy ? '\\n\\n' + replyPolicy : '') },
+    { role: 'system', content: fillPersonaPlaceholders(persona) + buildEnvPrompt() + (replyPolicy ? '\n\n' + replyPolicy : '') },
     { role: 'user', content: userText }
   ];
   const body = {
@@ -1977,7 +1977,7 @@ function buildReplyPolicyPrompt(tier, medalLevel, guardLevel, sameUserContext) {
     '6. 不要无故提主播，不要每次都阴阳；连续回复要变化句式和梗，避免模板化、过度热情和机械感谢。',
     '7. 主播或水友明显不悦时停止调侃，不争辩、不拱火，简短缓和。',
     '8. 只给一条可直接发送的中文弹幕，最多40字；优先简洁、具体、有回应感，不加前缀、引号或解释。'
-  ].join('\\n');
+  ].join('\n');
 }
 
 async function autoReply(uid, uname, text, medalLevel = 0, medalName = '', isKeyword = false, guardLevel = 0, viaAt = false, intent = '') {
@@ -2024,7 +2024,7 @@ async function autoReply(uid, uname, text, medalLevel = 0, medalName = '', isKey
     // 防复读：和最近 20 条太像就重说一次，还重复就跳过
     if (isRepeatReply(reply)) {
       pushLog('req', '[AI] 回复和最近说过的话重复，换一种说法重试');
-      const retry = await callDeepSeekText(task + '\n【注意】你刚才已经说过类似的话了，这次必须换一个完全不同的说法。', AI_PERSONA, needSearch);
+      const retry = await callDeepSeekText(task + '\n【注意】你刚才已经说过类似的话了，这次必须换一个完全不同的说法。', AI_PERSONA, needSearch, replyPolicy);
       reply = retry.text;
       if (isRepeatReply(reply)) {
         aiReplyState.skipped += 1;
