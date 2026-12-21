@@ -3556,6 +3556,7 @@ async function switchRoom(newRoomId) {
   // 断开旧连接
   socketSeq++;
   clearInterval(heartbeatTimer); heartbeatTimer = null;
+  clearTimeout(heartbeatTimeoutTimer); heartbeatTimeoutTimer = null;
   clearTimeout(reconnectTimer); reconnectTimer = null;
   try { if (ws) ws.close(); } catch (e) {}
   ws = null;
@@ -6976,6 +6977,7 @@ function shutdown(signal) {
     connectAttemptSeq++;
     socketSeq++;
     clearInterval(heartbeatTimer); heartbeatTimer = null;
+    clearTimeout(heartbeatTimeoutTimer); heartbeatTimeoutTimer = null;
     clearTimeout(reconnectTimer); reconnectTimer = null;
     clearTimeout(loginRetryTimer); loginRetryTimer = null;
     for (const timer of [
