@@ -632,16 +632,38 @@ if (sseHeartbeatTimer.unref) sseHeartbeatTimer.unref();
 
 // 弹幕存档：默认关闭，开启后按天写 logs/danmu-YYYY-MM-DD.jsonl
 let enableDanmuLog = STARTUP_CFG.enableDanmuLog === true;
-const DANMU_LOG_DIR = path.join(__dirname, 'logs');
+const DANMU_LOG_DIR = process.env.DANMU_LOG_DIR
+  ? path.resolve(process.env.DANMU_LOG_DIR)
+  : path.join(__dirname, 'logs');
 const DANMU_KEEP_DAYS = Number(process.env.DANMU_KEEP_DAYS || 7); // 存档保留天数
+let lastDanmuLogWriteErrorAt = 0;
+let suppressedDanmuLogWriteErrors = 0;
+
+function reportDanmuLogWriteError(error) {
+  const now = Date.now();
+  if (now - lastDanmuLogWriteErrorAt < 60 * 1000) {
+    suppressedDanmuLogWriteErrors++;
+    return;
+  }
+  const count = suppressedDanmuLogWriteErrors + 1;
+  suppressedDanmuLogWriteErrors = 0;
+  lastDanmuLogWriteErrorAt = now;
+  const code = error && error.code ? String(error.code) : 'UNKNOWN';
+  pushLog('error', `[存档] 写入失败（近 60 秒 ${count} 次，错误码 ${code}）。请检查存档目录权限和磁盘空间。`);
+}
 
 function appendDanmuLog(entry) {
   try {
     if (!fs.existsSync(DANMU_LOG_DIR)) fs.mkdirSync(DANMU_LOG_DIR, { recursive: true });
     const d = new Date(entry.t);
     const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    fs.appendFile(path.join(DANMU_LOG_DIR, `danmu-${day}.jsonl`), JSON.stringify(entry) + '\n', () => {});
-  } catch (e) { /* 写盘失败不影响主流程 */ }
+    const file = path.join(DANMU_LOG_DIR, `danmu-${day}.jsonl`);
+    fs.appendFile(file, JSON.stringify(entry) + '\n', error => {
+      if (error) reportDanmuLogWriteError(error);
+    });
+  } catch (error) {
+    reportDanmuLogWriteError(error);
+  }
 }
 
 // 清理超过保留天数的存档
