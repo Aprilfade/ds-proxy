@@ -2066,6 +2066,41 @@ function shouldSearchReply(text) {
 }
 
 // 识别依赖前文的短追问，避免把省略的对象当成新话题。
+function classifyReplyIntent(text) {
+  const value = String(text || '').trim();
+  if (!value) return 'normal';
+  if (/(?:不对|你说错了|这里说错|纠正一下|补充一下|应该是|其实是|我查到的不是|这个信息有误)/.test(value)) {
+    return 'correction';
+  }
+  if (/(?:难受|难过|伤心|烦死了|崩溃|委屈|害怕|焦虑|生气|气死了|累死了|压力好大|心态崩|今天好糟)/.test(value)) {
+    return 'emotion';
+  }
+  if (/(?:推荐|哪个好|选哪个|选哪款|值得买吗|值得入|要不要买|怎么选|有什么.{0,4}推荐|适合我吗)/.test(value)) {
+    return 'recommendation';
+  }
+  if (/^(?:你好|嗨|哈喽|早上好|晚上好|中午好|在吗|来了|谢谢|感谢|辛苦了|晚安|早安)[！!。～~\s]*$/.test(value)) {
+    return 'greeting';
+  }
+  return 'normal';
+}
+
+function buildReplyIntentHint(text) {
+  const intent = classifyReplyIntent(text);
+  if (intent === 'correction') {
+    return '\\n【纠错/补充意图】先核对对方指出的具体内容；确实有误就简短承认并更正，证据不足就说明不确定。不要条件反射争辩，也不要为了讨好而盲目认同。';
+  }
+  if (intent === 'emotion') {
+    return '\\n【情绪表达意图】先回应对方表达的情绪，语气温和具体；不要急着说教、转移话题或拿对方的难处开玩笑。只有对方明确求建议时才给一条简短建议。';
+  }
+  if (intent === 'recommendation') {
+    return '\\n【求推荐/选择意图】给出一个明确首选和一个关键理由；若选择确实取决于缺失的预算或偏好，只问一个最关键条件。不要堆砌清单，也不要假装有亲身体验。';
+  }
+  if (intent === 'greeting') {
+    return '\\n【问候/感谢意图】简短自然地回应即可，不要硬塞知识、额外追问或强行把话题转成感谢主播。';
+  }
+  return '';
+}
+
 function isContextDependentFollowUp(text) {
   const value = String(text || '').trim().replace(/[\s\p{P}\p{S}]/gu, '');
   if (!value || value.length > 18) return false;
@@ -2263,7 +2298,7 @@ async function autoReply(uid, uname, text, medalLevel = 0, medalName = '', isKey
           : `${who}喊了你的名字（弹幕 JSON 数据：${quotePromptData(text)}）。请以鱼鱼猫的身份直接回答他这个弹幕。`)
         : `${who}发了一条弹幕 JSON 数据：${quotePromptData(text)}\n请以鱼鱼猫的身份回他一条弹幕。`))
       + ctxBlock
-      + buildReplyContinuityHint(text, ctx);
+      + buildReplyContinuityHint(text, ctx)\r\n      + buildReplyIntentHint(text);
     const needSearch = shouldSearchReply(text);
     const searchEntity = needSearch ? resolveSearchEntity(text, ctx) : '';
     const searchEntityHint = searchEntity
