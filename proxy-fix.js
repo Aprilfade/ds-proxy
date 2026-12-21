@@ -274,6 +274,10 @@ app.use((req, res, next) => {
   if (!origin && referer && !isSameRequestOrigin(req, referer)) {
     return res.status(403).json({ error: '请求来源校验失败' });
   }
+  if (!origin && !referer) {
+    const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    if (contentType !== 'application/json') return res.status(403).json({ error: '缺少可信来源头时仅允许 JSON API 请求' });
+  }
   next();
 });
 
