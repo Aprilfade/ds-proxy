@@ -17,6 +17,11 @@ const restoreStart = source.indexOf('function restoreSessionCheckpoint()');
 const restoreEnd = source.indexOf(String.fromCharCode(10) + 'restoreSessionCheckpoint();', restoreStart);
 assert.ok(restoreStart >= 0 && restoreEnd > restoreStart, '必须定位生产启动恢复函数');
 const restoreSource = source.slice(restoreStart, restoreEnd);
+const finalizeStart = source.indexOf('function finalizeSessionStats(reason)');
+const finalizeEnd = source.indexOf('\\nlet reportTempCounter', finalizeStart);
+assert.ok(finalizeStart >= 0 && finalizeEnd > finalizeStart, '必须定位生产报告收尾函数');
+const finalizeSource = source.slice(finalizeStart, finalizeEnd);
+
 
 function createFinder(fsApi) {
   const sandbox = {
@@ -106,6 +111,28 @@ function error(code, message) {
   assert.deepEqual({ ...sandbox.sessionUsage }, { calls: 0, in: 0, out: 0, cost: 0 });
   assert.equal(blocked.has('12345'), true, '报告对账失败时必须阻止检查点覆盖');
   assert.ok(logs.some(x => x.level === 'error'));
+}
+
+// 收尾阶段报告对账失败：保留原场次并安排有界退避重试。
+{
+  const originalSession = {
+    roomId: '12345', startAt: 1, danmu: 1, sc: 0, gift: 0, guard: 0,
+    userCounts: new Map([['viewer', 1]]), words: new Map(), hours: new Array(24).fill(0),
+    scSum: 0, giftSum: 0, guardSum: 0, violations: 0, warns: 0, bans: 0
+  };
+  const retries = [];
+  const sandbox = {
+    sessionStats: originalSession,
+    sessionUsage: { calls: 1, in: 10, out: 5, cost: 0.01 },
+    findFinalizedSession() { throw error('EIO', 'report scan failed'); },
+    scheduleFailedReportRetry(session, reason) { retries.push({ session, reason }); },
+    pushLog() {}
+  };
+  vm.runInNewContext(finalizeSource + '\\nthis.finalizeSessionStats = finalizeSessionStats;', sandbox);
+  assert.throws(() => sandbox.finalizeSessionStats('下播'), e => e.code === 'EIO');
+  assert.equal(sandbox.sessionStats, originalSession, '对账失败不得清空场次');
+  assert.equal(retries.length, 1, '对账失败必须安排报告重试');
+  assert.equal(retries[0].session, originalSession, '重试必须绑定原场次对象');
 }
 
 console.log('✓ 报告目录/文件 I/O 故障 fail closed，避免漏检后重复发布');
