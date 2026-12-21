@@ -316,7 +316,10 @@ header h1::before { animation:ui3-live-ping 2.4s ease-in-out infinite; }
       }
       hint.textContent = result.existing ? '该日期的报告已存在，已打开原报告' : '报告生成成功';
     } catch (error) {
-      hint.textContent = '报告生成失败：' + (error.message || '网络异常');
+      const message = error && (error.name === 'TypeError' || /fetch|network|failed|网络/i.test(error.message || ''))
+        ? '网络异常，请检查连接后重试'
+        : (error.message || '未知错误');
+      hint.textContent = '报告生成失败：' + message;
     } finally {
       btn.disabled = false;
       btn.textContent = '生成';
