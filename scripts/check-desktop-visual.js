@@ -99,7 +99,7 @@ async function waitForServer(child) {
             const lastItem = items.reduce((last, item) => !last || item.getBoundingClientRect().bottom > last.getBoundingClientRect().bottom ? item : last, null);
             const groupRect = group.getBoundingClientRect();
             return {
-              columns: getComputedStyle(group).gridTemplateColumns.split(' ').length,
+              columns: new Set(items.map(item => Math.round(item.getBoundingClientRect().left))).size,
               height: groupRect.height,
               contentBottom: lastItem ? lastItem.getBoundingClientRect().bottom - groupRect.top : 0,
               itemCount: items.length,
