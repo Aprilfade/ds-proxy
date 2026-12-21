@@ -118,10 +118,18 @@ const liveContextEnd = source.indexOf('function liveCtxLine()', liveContextStart
 assert.ok(liveContextStart >= 0 && liveContextEnd > liveContextStart, '找不到本场语境时效规则');
 const liveContextHelper = new vm.Script(
   source.slice(liveContextStart, liveContextEnd) +
-  '\n;({ filterRecentLiveContextEntries, buildLiveContextLine })',
+  '\n;({ clearLiveContext, filterRecentLiveContextEntries, buildLiveContextLine })',
   { filename: 'proxy-fix.js:live-context-freshness' }
 ).runInNewContext();
 const liveContextSample = { game: '星穹铁道', topics: '正在讨论新角色', memes: ['开拓者'], updatedAt: 1000000 };
+const previousSessionContext = { game: '旧游戏', topics: '旧话题', memes: ['旧梗'], updatedAt: 123456 };
+const clearedSessionContext = liveContextHelper.clearLiveContext(previousSessionContext);
+assert.equal(clearedSessionContext, previousSessionContext, '清理函数应原地清空当前语境对象');
+assert.equal(clearedSessionContext.game, '');
+assert.equal(clearedSessionContext.topics, '');
+assert.deepEqual(clearedSessionContext.memes, []);
+assert.equal(clearedSessionContext.updatedAt, 0);
+assert.equal(liveContextHelper.clearLiveContext(null), undefined, '空对象应安全忽略');
 assert.match(liveContextHelper.buildLiveContextLine(liveContextSample, 1000000), /星穹铁道/);
 assert.match(liveContextHelper.buildLiveContextLine(liveContextSample, 1000000 + 10 * 60 * 1000), /星穹铁道/, '10分钟边界应仍有效');
 assert.equal(liveContextHelper.buildLiveContextLine(liveContextSample, 1000001 + 10 * 60 * 1000), '', '超过10分钟应丢弃旧语境');
