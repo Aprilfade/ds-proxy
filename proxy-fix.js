@@ -2977,7 +2977,7 @@ function makePacket(op, bodyStr) {
 }
 
 // 递归拆包（protover 2=zlib / 3=brotli 是打包的多条）
-function parsePackets(buf, depth = 0) {
+function parsePackets(buf, depth = 0, onAuthResult = null) {
   let off = 0;
   while (off + 16 <= buf.length) {
     const plen = buf.readUInt32BE(off);
@@ -2991,12 +2991,13 @@ function parsePackets(buf, depth = 0) {
     if (ver === 3) { try { body = zlib.brotliDecompressSync(body); } catch { continue; } }
     else if (ver === 2) { try { body = zlib.inflateSync(body); } catch { continue; } }
 
-    if (ver === 2 || ver === 3) { parsePackets(body, depth + 1); continue; }
+    if (ver === 2 || ver === 3) { parsePackets(body, depth + 1, onAuthResult); continue; }
     if (op === 8) {
       try {
         const r = JSON.parse(body.toString('utf8'));
+        if (onAuthResult && Number.isInteger(r.code)) onAuthResult(r.code);
         if (r.code === 0) pushLog('search', `[弹幕] 已连接房间 ${wsState.realRoomId}，开始接收全量弹幕`);
-      } catch { /* ignore */ }
+      } catch { /* ignore malformed auth response */ }
       continue;
     }
     if (op !== 5) continue;
@@ -3468,15 +3469,21 @@ async function connectDanmuWs() {
 
   socket.onmessage = ev => {
     if (mySeq !== socketSeq) return;
-    try { parsePackets(Buffer.from(ev.data)); } catch (e) { pushLog('error', `[弹幕] 拆包异常: ${e.message}`); }
-    if (!wsState.connected) {
-      wsState.connected = true;
-      reconnectDelay = 2000;
-      loginFailures = 0;
-      wsState.loginMode = useLogin ? 'login' : 'anon';
-      authOk = true;
-      if (useLogin) pushLog('search', `[弹幕] 已用房管身份(uid=${selfUid})登录，可获取完整 uid`);
-    }
+    try {
+      parsePackets(Buffer.from(ev.data), 0, code => {
+        if (mySeq !== socketSeq) return;
+        if (code === 0) {
+          authOk = true;
+          wsState.connected = true;
+          reconnectDelay = 2000;
+          loginFailures = 0;
+          wsState.loginMode = useLogin ? 'login' : 'anon';
+          if (useLogin) pushLog('search', `[弹幕] 已用房管身份(uid=${selfUid})登录，可获取完整 uid`);
+        } else {
+          scheduleReconnect(`danmu auth rejected: code=${code}`, mySeq);
+        }
+      });
+    } catch (e) { pushLog('error', `[弹幕] 拆包异常: ${e.message}`); }
   };
 
   socket.onerror = ev => {
