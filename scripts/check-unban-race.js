@@ -189,9 +189,9 @@ assert.deepEqual(firedUnbans.map(x => x.recordId), ['long-delay'],
 
 const staleItem = { recordId: 'replace-timer', unbanAt: fakeNow + 1000 };
 timerHarness.armUnban(staleItem);
-const staleTimer = fakeTimers[3];
+const staleTimer = fakeTimers[2];
 timerHarness.armUnban({ ...staleItem, unbanAt: fakeNow + 2000 });
-const replacementTimer = fakeTimers[4];
+const replacementTimer = fakeTimers[3];
 assert.ok(clearedFakeTimers.includes(staleTimer), '替换计时器时应清理旧计时器');
 staleTimer.callback();
 assert.equal(firedUnbans.length, 1, '旧回调即使已进入事件队列也不得提前触发解禁');
