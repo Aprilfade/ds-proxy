@@ -4745,6 +4745,19 @@ app.get('/dashboard', (req, res) => {
   .telemetry-panel svg { display:block; width:100%; height:150px; margin:12px 0 4px; overflow:hidden; }
   .telemetry-panel small { color:#a0b9d0; }
   .telemetry-panel polyline { fill:none; stroke-width:2.5; vector-effect:non-scaling-stroke; stroke-linejoin:round; stroke-linecap:round; }
+
+  .runtime-status { display:flex; flex-wrap:wrap; gap:10px; padding:10px 20px; border-bottom:1px solid #263d5b; background:linear-gradient(110deg,#101d31,#15182b 58%,#1b1630); }
+  .runtime-status .status-pill { display:inline-flex; align-items:center; gap:8px; min-height:34px; padding:6px 11px; border:1px solid #344b68; border-radius:9px; background:#101a2be8; color:#aebfd4; font-size:12px; }
+  .runtime-status .status-pill b { color:#dcecff; font-weight:650; }
+  .runtime-status .status-dot { width:8px; height:8px; flex:0 0 8px; border-radius:50%; background:#8b949e; box-shadow:0 0 8px currentColor; }
+  .runtime-status [data-state="ok"] .status-dot { background:#3fb950; color:#3fb950; }
+  .runtime-status [data-state="warn"] .status-dot { background:#d29922; color:#d29922; }
+  .runtime-status [data-state="bad"] .status-dot { background:#f85149; color:#f85149; }
+  .runtime-status [data-state="pending"] .status-dot { background:#8b949e; color:#8b949e; }
+  .runtime-status [data-state="ok"] b { color:#7ee787; }
+  .runtime-status [data-state="warn"] b { color:#eac55f; }
+  .runtime-status [data-state="bad"] b { color:#ff8b85; }
+  @media(max-width:760px) { .runtime-status { padding:8px 12px; gap:7px; } .runtime-status .status-pill { min-height:32px; padding:5px 8px; font-size:11px; } }
 </style>
 
 </head>
@@ -4886,7 +4899,13 @@ app.get('/dashboard', (req, res) => {
       </label>
       <label class="switch-label" title="命中违禁词后再让 AI 判一次，减少误杀">
         <span>AI复核</span>
-        <span class="switch-state" aria-hidden="true">已关闭</span>
+        <span class="switch-state" ari<section class="runtime-status" aria-label="系统连接状态" aria-live="polite">
+  <span class="status-pill" id="statusBiliWatch" data-state="pending"><i class="status-dot"></i>直播间监听 <b>检查中</b></span>
+  <span class="status-pill" id="statusBiliRole" data-state="pending"><i class="status-dot"></i>B站权限 <b>检查中</b></span>
+  <span class="status-pill" id="statusPanelStream" data-state="pending"><i class="status-dot"></i>面板实时通道 <b>连接中</b></span>
+  <span class="status-pill" id="statusBiliCookie" data-state="pending"><i class="status-dot"></i>B站 Cookie <b>检查中</b></span>
+</section>
+a-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleAiReview">
           <span class="slider"></span>
@@ -5106,9 +5125,20 @@ app.get('/dashboard', (req, res) => {
     if (followLogs && !div.hidden) logsEl.scrollTop = logsEl.scrollHeight;
   }
   updateLogView();
+  function setRuntimeStatus(id, label, state) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const value = el.querySelector('b');
+    if (value) value.textContent = label;
+    el.dataset.state = state;
+  }
   const es = new EventSource('/events');
+  es.onopen = () => setRuntimeStatus('statusPanelStream', '已连接', 'ok');
   es.onmessage = (event) => { try { addLog(JSON.parse(event.data)); } catch (e) {} };
-  es.onerror = () => { document.getElementById('conn').textContent = '连接断开，重连中...'; };
+  es.onerror = () => {
+    const closed = es.readyState === EventSource.CLOSED;
+    setRuntimeStatus('statusPanelStream', closed ? '连接已关闭' : '断线，自动重连中', closed ? 'bad' : 'warn');
+  };
 
   const toggleAutoBan = document.getElementById('toggleAutoBan');
   const toggleWarning = document.getElementById('toggleWarning');
@@ -5221,20 +5251,27 @@ app.get('/dashboard', (req, res) => {
 
   async function refreshHealth() {
     try {
-      const h = await (await fetch('/api/health')).json();
+      const response = await fetch('/api/health');
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const h = await response.json();
+      const cookie = h.cookie || {};
+      if (cookie.ok === true) setRuntimeStatus('statusBiliCookie', '有效', 'ok');
+      else if (cookie.ok === false) setRuntimeStatus('statusBiliCookie', '已失效', 'bad');
+      else setRuntimeStatus('statusBiliCookie', '检查中', 'warn');
       const bar = document.getElementById('alertBar');
-      if (!bar) return;
-      if (h.cookie && h.cookie.ok === false) {
-        bar.style.display = 'block';
-        bar.textContent = '⚠ B站 Cookie 已失效（' + (h.cookie.msg || '') + '），禁言和发弹幕都会失败，请更新 SESSDATA';
-      } else if (h.cookie && h.cookie.ok === null) {
-        bar.style.display = 'block';
-        bar.style.background = '#9e6a03';
-        bar.textContent = 'Cookie 检查中...' + (h.cookie.msg || '');
-      } else {
-        bar.style.display = 'none';
+      if (bar) {
+        if (cookie.ok === false) {
+          bar.style.display = 'block';
+          bar.textContent = '⚠ B站 Cookie 已失效（' + (cookie.msg || '') + '），禁言和发弹幕都会失败，请更新 SESSDATA';
+        } else if (cookie.ok === null) {
+          bar.style.display = 'block';
+          bar.style.background = '#9e6a03';
+          bar.textContent = 'Cookie 检查中...' + (cookie.msg || '');
+        } else bar.style.display = 'none';
       }
-    } catch (e) {}
+    } catch (e) {
+      setRuntimeStatus('statusBiliCookie', '状态获取失败', 'warn');
+    }
   }
 
   const btnFinalize = document.getElementById('btnFinalize');
@@ -5345,21 +5382,33 @@ app.get('/dashboard', (req, res) => {
 
   async function refreshWatch() {
     try {
-      const d = await (await fetch('/api/danmu-watch')).json();
-      const el = document.getElementById('watchState');
-      el.textContent = d.connected ? '已连接' : ('未连接' + (d.lastError ? ' - ' + d.lastError : ''));
-      el.style.color = d.connected ? '#3fb950' : '#f85149';
+      const response = await fetch('/api/danmu-watch');
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const d = await response.json();
+      const watch = document.getElementById('watchState');
+      const watchLabel = !d.enabled ? '监听已关闭' : (d.connected ? '已连接' : ('未连接' + (d.lastError ? ' · ' + d.lastError : '')));
+      watch.textContent = watchLabel;
+      watch.style.color = d.enabled && d.connected ? '#3fb950' : '#f85149';
+      setRuntimeStatus('statusBiliWatch', !d.enabled ? '监听已关闭' : (d.connected ? '已连接' : '未连接'), !d.enabled || !d.connected ? 'bad' : 'ok');
+      const live = d.liveStatus === 1 ? '直播中' : (d.liveStatus === 0 ? '未开播' : (d.liveStatus === 2 ? '轮播/已下播' : '未知'));
       document.getElementById('roomId').textContent = d.realRoomId || '--';
-      document.getElementById('liveState').textContent = d.liveStatus === 1 ? '直播中' : (d.liveStatus === 0 ? '未开播' : (d.liveStatus === 2 ? '轮播(已下播)' : '--'));
+      document.getElementById('liveState').textContent = live;
       document.getElementById('danmuCount').textContent = d.danmuCount;
       document.getElementById('scCount').textContent = d.scExempt || 0;
       const lm = document.getElementById('loginMode');
-      lm.textContent = d.loginMode === 'login' ? '房管（可禁言）' : '游客（拿不到部分 uid）';
-      lm.style.color = d.loginMode === 'login' ? '#3fb950' : '#f85149';
+      const admin = d.loginMode === 'login';
+      lm.textContent = admin ? '房管（可禁言）' : '游客（拿不到部分 uid）';
+      lm.style.color = admin ? '#3fb950' : '#f85149';
+      setRuntimeStatus('statusBiliRole', admin ? '房管身份' : '游客身份', admin ? 'ok' : 'warn');
       document.getElementById('lastDanmu').textContent = d.lastDanmu || '--';
       document.getElementById('aiSent').textContent = d.aiReply ? d.aiReply.sent : 0;
       document.getElementById('aiLast').textContent = (d.aiReply && d.aiReply.lastReply) || '--';
-    } catch(e) {}
+    } catch(e) {
+      setRuntimeStatus('statusBiliWatch', '状态获取失败', 'warn');
+      setRuntimeStatus('statusBiliRole', '状态未知', 'warn');
+      const watch = document.getElementById('watchState');
+      if (watch) { watch.textContent = '状态获取失败'; watch.style.color = '#d29922'; }
+    }
   }
 
   document.getElementById('tBtn').addEventListener('click', async () => {
