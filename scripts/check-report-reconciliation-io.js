@@ -14,7 +14,7 @@ function extractFunction(name, nextName) {
 }
 const findSource = extractFunction('findFinalizedSession', 'finalizeSessionStats');
 const restoreStart = source.indexOf('function restoreSessionCheckpoint()');
-const restoreEnd = source.indexOf('\\nrestoreSessionCheckpoint();', restoreStart);
+const restoreEnd = source.indexOf(String.fromCharCode(10) + 'restoreSessionCheckpoint();', restoreStart);
 assert.ok(restoreStart >= 0 && restoreEnd > restoreStart, '必须定位生产启动恢复函数');
 const restoreSource = source.slice(restoreStart, restoreEnd);
 
