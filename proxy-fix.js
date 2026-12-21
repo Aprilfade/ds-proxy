@@ -26,6 +26,7 @@ const { spawn } = require('child_process');
 const { truncateLogIfNeeded } = require('./scripts/log-rotation');
 const { sanitizeSensitiveText } = require('./scripts/sanitize-log');
 const { resolveMineDir } = require('./scripts/mine-dir');
+const { fetchBufferWithTimeout } = require('./scripts/fetch-buffer-timeout');
 
 // 集成测试模式：只在独立测试进程启用，禁止读取/写入运行时文件或访问外部服务。
 const UI_INTEGRATION_TEST = process.env.UI_INTEGRATION_TEST === '1';
@@ -1056,7 +1057,7 @@ function isViolation(text) {
 // ===== 通用：调一次模型，返回解析后的 JSON（失败返回 null） =====
 async function callAIJson(sys, user, kind = 'review') {
   try {
-    const r = await fetch(DEEPSEEK_URL, {
+    const { response: r, buffer: responseBuffer } = await fetchBufferWithTimeout(DEEPSEEK_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${DEEPSEEK_API_KEY}`, 'Accept-Encoding': 'identity' },
       body: JSON.stringify({
@@ -1068,7 +1069,7 @@ async function callAIJson(sys, user, kind = 'review') {
       })
     });
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    let buf = Buffer.from(await r.arrayBuffer());
+    let buf = responseBuffer;
     const enc = (r.headers.get('content-encoding') || '').toLowerCase();
     if (enc.includes('gzip') || (buf[0] === 0x1f && buf[1] === 0x8b)) buf = zlib.gunzipSync(buf);
     const j = JSON.parse(buf.toString('utf8'));
@@ -1100,7 +1101,7 @@ async function aiReview(text, matchedWord) {
   const user = `命中的敏感词：「${matchedWord}」\n弹幕原文：${text}\n\n注意：正常聊天里顺带提到这个词（比如水友互相调侃、讨论游戏机制）不算违规；只有带联系方式、引导加群/私聊、推销代练外挂、刷屏引流才算。`;
 
   try {
-    const r = await fetch(DEEPSEEK_URL, {
+    const { response: r, buffer: responseBuffer } = await fetchBufferWithTimeout(DEEPSEEK_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${DEEPSEEK_API_KEY}`, 'Accept-Encoding': 'identity' },
       body: JSON.stringify({
@@ -1112,7 +1113,7 @@ async function aiReview(text, matchedWord) {
       })
     });
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    let buf = Buffer.from(await r.arrayBuffer());
+    let buf = responseBuffer;
     const enc = (r.headers.get('content-encoding') || '').toLowerCase();
     if (enc.includes('gzip') || (buf[0] === 0x1f && buf[1] === 0x8b)) buf = zlib.gunzipSync(buf);
     const j = JSON.parse(buf.toString('utf8'));
@@ -1904,7 +1905,7 @@ async function aiAttackReview(text) {
     + '普通吐槽（打得菜、下饭、操作烂）、玩梗、抱怨游戏、催下播，都不算，输出 false。拿不准就 false。';
 
   try {
-    const r = await fetch(DEEPSEEK_URL, {
+    const { response: r, buffer: responseBuffer } = await fetchBufferWithTimeout(DEEPSEEK_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${DEEPSEEK_API_KEY}`, 'Accept-Encoding': 'identity' },
       body: JSON.stringify({
@@ -1916,7 +1917,7 @@ async function aiAttackReview(text) {
       })
     });
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    let buf = Buffer.from(await r.arrayBuffer());
+    let buf = responseBuffer;
     const enc = (r.headers.get('content-encoding') || '').toLowerCase();
     if (enc.includes('gzip') || (buf[0] === 0x1f && buf[1] === 0x8b)) buf = zlib.gunzipSync(buf);
     const j = JSON.parse(buf.toString('utf8'));
