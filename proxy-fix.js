@@ -5218,7 +5218,7 @@ a-hidden="true">已关闭</span>
       if (!response.ok || !data.success) {
         throw new Error(data.error || ('HTTP ' + response.status));
       }
-      showSettingsFeedback('设置已保存：' + (control ? control.closest('.switch-label').querySelector('span').textContent : key), 'success');
+      showSettingsFeedback('设置已保存：' + (control && control.closest('.switch-label') ? control.closest('.switch-label').querySelector('span').textContent : key), 'success');
     } catch (error) {
       if (control) {
         control.checked = !val;
