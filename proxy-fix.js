@@ -1931,6 +1931,7 @@ function withMention(uname, text) {
 
 const ASSISTANT_REPLY_HISTORY_TTL_MS = 3 * 60 * 1000;
 const ASSISTANT_REPLY_HISTORY_MAX = 2;
+const ASSISTANT_REPLY_HISTORY_USERS_MAX = 500;
 const assistantReplyHistory = new Map();
 
 function rememberAssistantReply(history, uid, text, now = Date.now()) {
@@ -1942,7 +1943,11 @@ function rememberAssistantReply(history, uid, text, now = Date.now()) {
     now - entry.t <= ASSISTANT_REPLY_HISTORY_TTL_MS && typeof entry.text === 'string'
   );
   recent.push({ text: value.slice(0, 40), t: now });
+  history.delete(key);
   history.set(key, recent.slice(-ASSISTANT_REPLY_HISTORY_MAX));
+  while (history.size > ASSISTANT_REPLY_HISTORY_USERS_MAX) {
+    history.delete(history.keys().next().value);
+  }
   return true;
 }
 
