@@ -3789,14 +3789,16 @@ async function startDanmuWatch() {
 // 面板上改房间号：断开旧房间、清状态、连新房间（并写进 config.json，重启也生效）
 // 不限制格式：数字、短号、甚至整条直播间链接都行，只要求非空
 async function switchRoom(newRoomId) {
-  finalizeSessionStats('换房间');
-  clearLiveContext(liveCtx);
   let id = String(newRoomId == null ? '' : newRoomId).trim();
   if (!id) throw new Error('房间号不能为空');
   // 顺手支持整条链接：https://live.bilibili.com/31511973?xxx -> 31511973
   const m = id.match(/live\.bilibili\.com\/(\d+)/i);
   if (m) id = m[1];
   if (id === ROOM_ID) { pushLog('req', `[系统] 房间号没变，还是 ${id}`); return; }
+
+  // 只有确认目标房间有效且确实发生切换后，才结束当前场次并清理旧语境。
+  finalizeSessionStats('换房间');
+  clearLiveContext(liveCtx);
 
   const old = ROOM_ID;
   const switchGeneration = ++roomGeneration;
