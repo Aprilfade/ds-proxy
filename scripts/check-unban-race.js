@@ -204,3 +204,31 @@ assert.deepEqual(firedUnbans.map(x => x.recordId), ['long-delay', 'replace-timer
 
 console.log('✓ 解禁定时器：超长延迟分段等待、到期触发及旧回调失效通过');
 
+const upsertStart = source.indexOf('function upsertPendingUnban');
+const upsertEnd = source.indexOf('async function scheduleUnban', upsertStart);
+assert.ok(upsertStart >= 0 && upsertEnd > upsertStart, '找不到按 recordId 更新待解禁任务的函数');
+const upsert = new vm.Script(source.slice(upsertStart, upsertEnd) +
+  '\\n;({ upsertPendingUnban })')
+  .runInNewContext({});
+const sameUserPending = [
+  { recordId: 'record-old', tuid: 'uid-7', uname: '测试用户', unbanAt: 1000 },
+];
+upsert.upsertPendingUnban(sameUserPending, {
+  recordId: 'record-new', tuid: 'uid-7', uname: '测试用户', unbanAt: 2000
+});
+assert.equal(sameUserPending.length, 2, '同一 uid 的不同 recordId 必须同时保留');
+assert.deepEqual(sameUserPending.map(item => item.recordId), ['record-old', 'record-new'],
+  '新增禁言记录不得删除同一用户已有的待解禁任务');
+const updatedRecord = upsert.upsertPendingUnban(sameUserPending, {
+  recordId: 'record-new', tuid: 'uid-7', uname: '测试用户', unbanAt: 3000
+});
+assert.equal(sameUserPending.length, 2, '同一 recordId 更新不得产生重复任务');
+assert.equal(updatedRecord.unbanAt, 3000, '同一 recordId 应更新为最新的解禁时间');
+const scheduleStart = source.indexOf('async function scheduleUnban');
+const scheduleEnd = source.indexOf('function restoreUnbans', scheduleStart);
+const scheduleBody = source.slice(scheduleStart, scheduleEnd);
+assert.match(scheduleBody, /upsertPendingUnban\\(pendingUnbans/,
+  '新禁言应按 recordId 写入待解禁队列');
+assert.doesNotMatch(scheduleBody, /pendingUnbans\\s*=\\s*pendingUnbans\\.filter\\(x\\s*=>\\s*String\\(x\\.tuid\\)/,
+  '安排新禁言时不得按 uid 删除其他 recordId 的任务');
+console.log('✓ 待解禁队列：同一 uid 的不同 recordId 独立保留，同一 recordId 更新不重复通过');
