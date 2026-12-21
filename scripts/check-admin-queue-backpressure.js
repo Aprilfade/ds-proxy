@@ -16,6 +16,7 @@ const code = source.slice(start, end);
   const executed = [];
   const sandbox = {
     Set, Array, Error,
+    shutdownRequested: false,
     pushLog: (type, message) => logs.push(message),
     sleep: async () => {},
     ADMIN_SEND_GAP_MS: 0
@@ -42,6 +43,7 @@ const code = source.slice(start, end);
   // 非关键但显式标记 priority 的任务也必须 FIFO。
   const prioritySandbox = {
     Set, Array, Error,
+    shutdownRequested: false,
     pushLog: (type, message) => logs.push(message),
     sleep: async () => {},
     ADMIN_SEND_GAP_MS: 0
@@ -57,6 +59,7 @@ const code = source.slice(start, end);
   // 关键处罚不能被先到达的非关键优先播报挡在后面；三个优先级分别保持 FIFO。
   const tierSandbox = {
     Set, Array, Error,
+    shutdownRequested: false,
     pushLog: (type, message) => logs.push(message),
     sleep: async () => {},
     ADMIN_SEND_GAP_MS: 0
@@ -75,6 +78,7 @@ const code = source.slice(start, end);
   // 单独创建空队列，验证任务异常不会卡死后续任务。
   const sandbox2 = {
     Set, Array, Error,
+    shutdownRequested: false,
     pushLog: (type, message) => logs.push(message),
     sleep: async () => {},
     ADMIN_SEND_GAP_MS: 0
@@ -85,6 +89,34 @@ const code = source.slice(start, end);
   await new Promise(resolve => setImmediate(resolve));
   assert.ok(executed.includes('after-failure'), '任务失败后队列必须继续执行');
   assert.ok(logs.some(line => line.includes('simulated failure')), '任务异常必须记录');
+
+  // 退出时丢弃尚未发送的普通互动，但必须排空已入队的关键场控任务。
+  const shutdownSandbox = {
+    Set, Array, Error, Date,
+    shutdownRequested: false,
+    pushLog: (type, message) => logs.push(message),
+    sleep: async ms => new Promise(resolve => setTimeout(resolve, ms)),
+    ADMIN_SEND_GAP_MS: 0
+  };
+  const shutdownQueue = new vm.Script(code + '\\nadminBusy = true;\\n;({ adminQueue, enqueueAdminTask, drainCriticalAdminQueueOnShutdown, release: () => { adminBusy = false; } })')
+    .runInNewContext(shutdownSandbox);
+  shutdownQueue.enqueueAdminTask('AI回复', async () => executed.push('discarded-ai'), false);
+  shutdownQueue.enqueueAdminTask('老板播报', async () => executed.push('discarded-notice'), true);
+  shutdownQueue.enqueueAdminTask('禁言', async () => executed.push('shutdown-ban-1'), true);
+  shutdownQueue.enqueueAdminTask('护主禁言', async () => executed.push('shutdown-ban-2'), true);
+  shutdownSandbox.shutdownRequested = true;
+  assert.equal(shutdownQueue.enqueueAdminTask('新禁言', async () => {}, true), false,
+    '服务退出后必须拒绝新的队列任务');
+  shutdownQueue.release();
+  assert.equal(await shutdownQueue.drainCriticalAdminQueueOnShutdown(1000), true,
+    '关键场控任务应在退出前排空');
+  assert.deepEqual(executed.slice(-2), ['shutdown-ban-1', 'shutdown-ban-2'],
+    '关键场控任务应保持 FIFO 并全部执行');
+  assert.ok(!executed.includes('discarded-ai') && !executed.includes('discarded-notice'),
+    '退出时不应继续发送普通互动或非关键播报');
+  assert.ok(logs.some(line => line.includes('关键场控队列已排空')),
+    '成功排空关键任务应留下可诊断日志');
+
   console.log('✓ 队列背压：互动容量上限、关键场控保留、关键任务 FIFO 通过');
   console.log('✓ 队列恢复：单个任务失败后后续任务继续执行');
 })().catch(error => { console.error(error); process.exitCode = 1; });
