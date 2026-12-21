@@ -207,12 +207,13 @@ header h1::before { animation:ui3-live-ping 2.4s ease-in-out infinite; }
       ).join('');
       listEl.querySelectorAll('.report-item').forEach(el => { el.onclick = () => loadDetail(el.dataset.id); });
       const nextId = d.list.some(r => r.id === selectedId) ? selectedId : d.list[0].id;
-      await loadDetail(nextId);
+      return await loadDetail(nextId);
     } catch (error) {
       hint.textContent = '报告列表加载失败';
       listEl.innerHTML = '<div class="empty">报告列表加载失败：' + esc(error.message || '网络异常') + '<br><button id="retryReports" type="button">重试</button></div>';
       detailEl.innerHTML = '<div class="empty">暂时无法加载报告</div>';
       document.getElementById('retryReports')?.addEventListener('click', () => loadList());
+      return false;
     } finally {
       listEl.setAttribute('aria-busy', 'false');
     }
@@ -227,12 +228,14 @@ header h1::before { animation:ui3-live-ping 2.4s ease-in-out infinite; }
       const response = await fetch('/api/reports/' + encodeURIComponent(id));
       const r = await response.json().catch(() => ({}));
       if (!response.ok || r.error) throw new Error(r.error || ('HTTP ' + response.status));
-      if (currentId !== requestedId) return;
+      if (currentId !== requestedId) return false;
       renderDetail(r);
+      return true;
     } catch (error) {
-      if (currentId !== requestedId) return;
+      if (currentId !== requestedId) return false;
       detailEl.innerHTML = '<div class="empty">报告详情加载失败：' + esc(error.message || '网络异常') + '<br><button id="retryReportDetail" type="button">重试</button></div>';
       document.getElementById('retryReportDetail')?.addEventListener('click', () => loadDetail(requestedId));
+      return false;
     }
   }
 
@@ -305,8 +308,12 @@ header h1::before { animation:ui3-live-ping 2.4s ease-in-out infinite; }
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok || result.error) throw new Error(result.error || ('HTTP ' + response.status));
-      await loadList({ preserveSelection: false });
-      if (result.report && result.report.id) await loadDetail(result.report.id);
+      const listReady = await loadList({ preserveSelection: false });
+      if (!listReady) throw new Error('报告已生成，但列表刷新失败；请重试刷新列表');
+      if (result.report && result.report.id) {
+        const detailReady = await loadDetail(result.report.id);
+        if (!detailReady) throw new Error('报告已生成，但详情加载失败；请从列表重新打开');
+      }
       hint.textContent = result.existing ? '该日期的报告已存在，已打开原报告' : '报告生成成功';
     } catch (error) {
       hint.textContent = '报告生成失败：' + (error.message || '网络异常');
