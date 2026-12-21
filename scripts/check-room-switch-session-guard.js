@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
 const start = source.indexOf('async function switchRoom(newRoomId)');
-const end = source.indexOf('\\nfunction recordRoomHistory', start);
+const end = source.indexOf('\nfunction recordRoomHistory', start);
 assert.ok(start >= 0 && end > start, '必须定位生产房间切换函数');
 const implementation = source.slice(start, end);
 const validation = implementation.indexOf("if (!id) throw new Error('房间号不能为空')");
@@ -26,7 +26,7 @@ function createSandbox() {
     clearLiveContext() { calls.clearContext++; },
     pushLog(level, message) { calls.logs.push({ level, message }); }
   };
-  vm.runInNewContext(implementation + '\\nthis.switchRoom = switchRoom;', sandbox);
+  vm.runInNewContext(implementation + '\nthis.switchRoom = switchRoom;', sandbox);
   return { sandbox, calls };
 }
 
