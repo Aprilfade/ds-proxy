@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
 const start = source.indexOf('const recentDanmu = new Map();');
-const end = source.indexOf('\n\nfunction onDanmu', start);
+const end = source.indexOf('function onDanmu', start);
 assert.ok(start >= 0 && end > start, '找不到场控去重实现');
 
 let now = 100000;
