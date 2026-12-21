@@ -3444,8 +3444,23 @@ async function connectDanmuWs() {
         buvid: (buvidCookie.match(/buvid3=([^;]+)/) || [])[1] || ''
       })));
     } catch (e) { pushLog('error', `[弹幕] 认证包发送失败: ${e.message}`); }
+    clearInterval(heartbeatTimer);
     heartbeatTimer = setInterval(() => {
-      try { socket.send(makePacket(2, '{}')); } catch {}
+      // 旧 socket 的心跳回调即使已排队，也不能影响当前连接。
+      if (mySeq !== socketSeq) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+        return;
+      }
+      if (socket.readyState !== WebSocket.OPEN) {
+        scheduleReconnect('heartbeat socket not open', mySeq);
+        return;
+      }
+      try {
+        socket.send(makePacket(2, '{}'));
+      } catch (e) {
+        scheduleReconnect(`heartbeat send failed: ${e.message}`, mySeq);
+      }
     }, 30000);
   };
 
