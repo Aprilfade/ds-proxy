@@ -50,7 +50,7 @@ const buildContext = new vm.Script(
 });
 const mixedContext = buildContext('current-1', '小明', '现在有答案了吗？');
 assert.equal(mixedContext.sameUser, false);
-assert.deepEqual(mixedContext.lines.map(entry => [entry.speaker, entry.relation]), [
+assert.deepEqual(JSON.parse(JSON.stringify(mixedContext.lines.map(entry => [entry.speaker, entry.relation]))), [
   ['小红', 'otherViewer'],
   ['小明', 'sameUser']
 ]);
