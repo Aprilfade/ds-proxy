@@ -307,7 +307,8 @@ async function runUnbanOutcomeScenario({ begin = true, responseCode = 0, throwFe
     ADMIN_BILI_JCT: 'test-csrf',
     ADMIN_SESSDATA: 'test-session',
     BILI_UA: 'test-agent',
-    BILI_REQUEST_TIMEOUT_MS: 1000
+    BILI_REQUEST_TIMEOUT_MS: 1000,
+    URLSearchParams
   };
   const unbanByRecord = new vm.Script(unbanFunctionSource + '\n;({ unbanByRecord })')
     .runInNewContext(sandbox).unbanByRecord;
