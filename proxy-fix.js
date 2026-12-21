@@ -1576,7 +1576,7 @@ function buildEnvPrompt() {
 }
 
 // 调 DeepSeek，拿一段纯文本（非流式）
-async function callDeepSeekText(userText, persona = AI_PERSONA, forceSearch = false, replyPolicy = '') {
+async function callDeepSeekText(userText, persona = AI_PERSONA, forceSearch = false, replyPolicy = '', disableSearch = false) {
   if (UI_INTEGRATION_TEST) {
     pushLog('req', '[测试] AI 调用已使用确定性模拟回复');
     return { text: '集成测试 AI 回复：收到，继续聊！', searched: !!forceSearch };
@@ -1587,7 +1587,7 @@ async function callDeepSeekText(userText, persona = AI_PERSONA, forceSearch = fa
   ];
   const body = {
     model: TARGET_MODEL, input: messages,
-    tools: [{ type: 'deepseek_web_search' }], tool_choice: forceSearch ? 'required' : 'auto',
+    tools: [{ type: 'deepseek_web_search' }], tool_choice: forceSearch ? 'required' : (disableSearch ? 'none' : 'auto'),
     reasoning: { effort: 'none' }, stream: false
   };
 
@@ -2205,7 +2205,7 @@ async function autoReply(uid, uname, text, medalLevel = 0, medalName = '', isKey
 
     pushLog('req', `[AI] ${viaAt ? '@我' : isKeyword ? '关键词' : '回复'} ${uname}${medalLevel ? `(牌${medalLevel})` : ''}${guardLevel > 0 ? '(大航海)' : ''}[${tier === 'boss' ? '老板' : tier === 'veteran' ? '老粉' : '普通'}]: ${text}` + (ctx.lines.length ? `（带上 ${ctx.lines.length} 条上下文）` : ''));
 
-    const callRes = await callDeepSeekText(requestTask, AI_PERSONA, forceSearch, replyPolicy);
+    const callRes = await callDeepSeekText(requestTask, AI_PERSONA, forceSearch, replyPolicy, needSearch && !searchEntity);
     let reply = callRes.text;
     if (callRes.searched) pushLog('search', `[AI] 联网查证: ${text.slice(0, 20)}`);
     // 答不上来就先去查，不要直接说不知道
@@ -2223,7 +2223,7 @@ async function autoReply(uid, uname, text, medalLevel = 0, medalName = '', isKey
     // 防复读：和最近 20 条太像就重说一次，还重复就跳过
     if (isRepeatReply(reply)) {
       pushLog('req', '[AI] 回复和最近说过的话重复，换一种说法重试');
-      const retry = await callDeepSeekText(requestTask + '\\n【注意】你刚才已经说过类似的话了，这次必须换一个完全不同的说法。', AI_PERSONA, forceSearch, replyPolicy);
+      const retry = await callDeepSeekText(requestTask + '\\n【注意】你刚才已经说过类似的话了，这次必须换一个完全不同的说法。', AI_PERSONA, forceSearch, replyPolicy, needSearch && !searchEntity);
       reply = retry.text;
       if (isRepeatReply(reply)) {
         aiReplyState.skipped += 1;
