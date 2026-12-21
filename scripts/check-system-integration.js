@@ -40,6 +40,37 @@ async function waitUntil(check, message, timeoutMs = 6000) {
   throw new Error(message);
 }
 
+async function assertSseHeartbeat(route) {
+  const controller = new AbortController();
+  const response = await fetch(baseUrl + route, { signal: controller.signal });
+  assert.equal(response.status, 200, route + ' 应返回 HTTP 200');
+  assert.match(response.headers.get('content-type') || '', /text\/event-stream/i, route + ' Content-Type 不正确');
+  assert.match(response.headers.get('cache-control') || '', /no-cache/, route + ' 未禁用缓存');
+  assert.equal(response.headers.get('x-accel-buffering'), 'no', route + ' 未关闭代理缓冲');
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let received = '';
+  const deadline = Date.now() + 2000;
+  try {
+    while (Date.now() < deadline) {
+      const remaining = deadline - Date.now();
+      const result = await Promise.race([
+        reader.read(),
+        delay(remaining).then(() => ({ timeout: true }))
+      ]);
+      assert.notEqual(result.timeout, true, route + ' 未在期限内收到 SSE 心跳');
+      if (result.done) break;
+      received += decoder.decode(result.value, { stream: true });
+      if (received.includes(': keep-alive\n\n')) return;
+    }
+    assert.fail(route + ' SSE 流提前结束或未收到心跳');
+  } finally {
+    await reader.cancel().catch(() => {});
+    controller.abort();
+  }
+}
+
 (async () => {
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'proxy-fix.js')], {
     cwd: path.join(__dirname, '..'),
@@ -61,6 +92,12 @@ async function waitUntil(check, message, timeoutMs = 6000) {
 
   try {
     await waitForServer(child);
+
+    // SSE 长连接：两个工作区通道均应发送正确响应头和心跳；客户端主动断开后服务仍可用。
+    await assertSseHeartbeat('/events');
+    await assertSseHeartbeat('/events/danmu');
+    await requestJson('/api/settings');
+    console.log('✓ SSE：Dashboard 日志流与弹幕流响应头、心跳、客户端断开恢复通过');
 
     // A. 词库 API -> 实时弹幕 -> 场控阶梯：只在内存改词库/违规记录，禁言走 DRY_RUN。
     await requestJson('/api/settings', {
