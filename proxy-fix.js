@@ -2298,7 +2298,8 @@ async function autoReply(uid, uname, text, medalLevel = 0, medalName = '', isKey
           : `${who}喊了你的名字（弹幕 JSON 数据：${quotePromptData(text)}）。请以鱼鱼猫的身份直接回答他这个弹幕。`)
         : `${who}发了一条弹幕 JSON 数据：${quotePromptData(text)}\n请以鱼鱼猫的身份回他一条弹幕。`))
       + ctxBlock
-      + buildReplyContinuityHint(text, ctx)\r\n      + buildReplyIntentHint(text);
+      + buildReplyContinuityHint(text, ctx)
+      + buildReplyIntentHint(text);
     const needSearch = shouldSearchReply(text);
     const searchEntity = needSearch ? resolveSearchEntity(text, ctx) : '';
     const searchEntityHint = searchEntity
