@@ -42,7 +42,7 @@ const bossPolicy = rules.buildReplyPolicyPrompt('boss', 0, 1);
 assert.match(ordinaryPolicy, /普通水友/);
 assert.match(veteranPolicy, /老粉/);
 assert.match(veteranPolicy, /same_user 可作为本人经历或省略指代的证据/);
-assert.match(ordinaryPolicy, /逐条依据 JSON 中的 relation 和 speaker 区分本人/);
+assert.match(ordinaryPolicy, /必须逐条依据 JSON 中的 relation 和 speaker 区分来源/);
 const assistantHistoryStart = source.indexOf('const ASSISTANT_REPLY_HISTORY_TTL_MS =');
 const assistantHistoryEnd = source.indexOf('function sendReplyChunks', assistantHistoryStart);
 assert.ok(assistantHistoryStart >= 0 && assistantHistoryEnd > assistantHistoryStart, '找不到逐用户 assistant 回复历史');
