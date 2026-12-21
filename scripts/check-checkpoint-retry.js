@@ -38,3 +38,12 @@ controller.cancel();
 assert.equal(controller.pending, false);
 assert.equal(controller.attemptCount, 0);
 console.log('✓ 场次检查点失败重试：身份隔离、阻断保护、指数退避、封顶与取消');
+
+const finalizeStart = source.indexOf('function finalizeSessionStats(reason)');
+const finalizeEnd = source.indexOf('let reportTempCounter', finalizeStart);
+const finalize = source.slice(finalizeStart, finalizeEnd);
+const emptyBranch = finalize.slice(finalize.indexOf('if (s.danmu === 0'), finalize.indexOf('const end = Date.now()'));
+assert.match(emptyBranch, /checkpointRetryController\.cancel\(\)/, '空场次收尾必须取消检查点重试');
+const roomSwitch = source.slice(source.indexOf('const old = ROOM_ID'), source.indexOf('// 断开旧连接', source.indexOf('const old = ROOM_ID')));
+assert.match(roomSwitch, /checkpointRetryController\.cancel\(\)/, '切换房间必须取消旧场次检查点重试');
+console.log('✓ 场次收尾与房间切换会清理旧检查点重试任务');
