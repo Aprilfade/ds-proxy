@@ -453,6 +453,74 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
     }
   }
 
+  // 复盘生成：隔离验证成功、防重复、HTTP 失败、网络中断和请求锁恢复。
+  {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    let postCount = 0;
+    let stage = '打开报告页';
+    let releaseFirst;
+    let signalFirstRoute;
+    const firstRouteStarted = new Promise(resolve => { signalFirstRoute = resolve; });
+    await page.route('**/api/reports/generate', async route => {
+      postCount++;
+      if (postCount === 1) {
+        signalFirstRoute();
+        await new Promise(resolve => { releaseFirst = resolve; });
+        return route.fulfill({ json: { ok: true, report: { id: '20261218-120000' } } });
+      }
+      if (postCount === 2) return route.fulfill({ json: { ok: true, existing: true, report: { id: '20261218-120000' } } });
+      if (postCount === 3) return route.fulfill({ status: 400, json: { ok: false, error: '存档为空' } });
+      return route.abort('failed');
+    });
+    await page.route('**/api/reports', route => route.fulfill({ json: { list: [
+      { id: '20261218-120000', startAt: 1797552000000, durationMin: 30, danmu: 10, users: 3, income: 0, violations: 0, roomTitle: '测试场', reason: '存档 2026-12-18' }
+    ] } }));
+    await page.route(/\/api\/reports\/\d{8}-\d{6}$/, route => route.fulfill({ json: {
+      id: '20261218-120000', startAt: 1797552000000, endAt: 1797553800000, roomId: 'test',
+      durationMin: 30, danmu: 10, users: 3, avgPerUser: 3, sc: {count:0,sum:0},
+      gift:{count:0,sum:0},guard:{count:0,sum:0},income:0,
+      violations:{total:0,warns:0,bans:0},hourly:new Array(24).fill(0),topUsers:[],topWords:[]
+    } }));
+    await page.route('**/api/archive/list', route => route.fulfill({ json: { list: [{ date: '2026-12-18', count: 10 }] } }));
+    try {
+      await page.goto(baseUrl + '/reports', { waitUntil: 'domcontentloaded' });
+      stage = '等待日期存档选项';
+      await page.locator('#dateSel').waitFor();
+      await page.waitForFunction(() => document.getElementById('dateSel')?.value === '2026-12-18');
+      stage = '点击首次生成';
+      const button = page.locator('#genBtn');
+      const first = button.click();
+      stage = '等待生成按钮锁定';
+      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === true, undefined, { timeout: 8000 });
+      stage = '等待生成 API 请求';
+      await Promise.race([firstRouteStarted, new Promise((_, reject) => setTimeout(() => reject(new Error('生成 API 路由未命中')), 8000))]);
+      assert.equal(await button.innerText(), '生成中...');
+      stage = '释放首次生成响应';
+      releaseFirst();
+      await first;
+      stage = '等待首次生成按钮恢复';
+      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === false, undefined, { timeout: 8000 });
+      stage = '确认首次生成成功反馈';
+      assert.match(await page.locator('#hint').innerText(), /生成成功/);
+      stage = '重复生成返回已有报告';
+      await button.click();
+      await page.waitForFunction(() => document.getElementById('hint').textContent.includes('原报告'), undefined, { timeout: 8000 });
+      stage = 'HTTP 失败恢复';
+      await button.click();
+      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === false && document.getElementById('hint').textContent.includes('存档为空'), undefined, { timeout: 8000 });
+      stage = '网络失败恢复';
+      await button.click();
+      await page.waitForFunction(() => document.getElementById('genBtn')?.disabled === false && document.getElementById('hint').textContent.includes('网络'), undefined, { timeout: 8000 });
+      assert.equal(postCount, 4);
+      console.log('通过 交互 /reports 生成：请求锁、防重复报告、HTTP 错误与网络失败恢复（API 已拦截）');
+    } catch (error) {
+      failures.push('交互 /reports 生成 [' + stage + ', API 请求数=' + postCount + ']：' + error.message);
+    } finally {
+      await context.close();
+    }
+  }
+
   // 弹幕操作：假弹幕打开弹窗，禁言/解禁 POST 都由浏览器路由拦截。
   {
     const context = await browser.newContext();
