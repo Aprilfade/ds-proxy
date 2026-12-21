@@ -221,7 +221,23 @@ app.post('/api/login', (req, res) => {
 });
 
 // 登录态校验：没设密码就全放开
+const PROXY_API_KEY = String(process.env.PROXY_API_KEY || '').trim();
+const PROXY_CHAT_PATHS = new Set(['/v1/chat/completions', '/chat/completions']);
+
 app.use((req, res, next) => {
+  if (PROXY_CHAT_PATHS.has(req.path)) {
+    if (!PROXY_API_KEY) {
+      return res.status(503).json({ error: { message: 'proxy API authentication is not configured' } });
+    }
+    const auth = String(req.headers.authorization || '');
+    const match = auth.match(/^Bearer ([^\\s]+)$/i);
+    const supplied = Buffer.from(match ? match[1] : '', 'utf8');
+    const expected = Buffer.from(PROXY_API_KEY, 'utf8');
+    if (!match || supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
+      return res.status(401).json({ error: { message: 'unauthorized' } });
+    }
+    return next();
+  }
   if (req.path === '/login' || req.path === '/api/login' || req.path === '/favicon.ico') return next();
   if (isPanelAuthed(req)) return next();
   if (req.path.startsWith('/api/') || req.path.startsWith('/events') || req.path.startsWith('/chat/')) {
