@@ -5549,9 +5549,9 @@ app.listen(PORT, () => {
 });
 
 // ===== HTTPS（手机常亮需要安全上下文） =====
-const HTTPS_PORT = Number(process.env.HTTPS_PORT) || 9443;
+const HTTPS_PORT = (process.env.HTTPS_PORT === undefined || process.env.HTTPS_PORT === '') ? 9443 : Number(process.env.HTTPS_PORT); // 0 = 关闭 HTTPS（集成测试用）
 const CERT_PATH = path.join(__dirname, 'cert.pfx');
-if (fs.existsSync(CERT_PATH)) {
+if (HTTPS_PORT > 0 && fs.existsSync(CERT_PATH)) {
   try {
     const https = require('https');
     const tlsOpts = { pfx: fs.readFileSync(CERT_PATH), passphrase: process.env.CERT_PASS || 'yuyumao' };
