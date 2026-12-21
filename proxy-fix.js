@@ -1508,6 +1508,7 @@ async function findSilentRecordById(recordId) {
   return findSilentRecordBy(r => String(r.id) === String(recordId));
 }
 
+const MAX_UNBAN_TIMER_DELAY_MS = 2_147_483_647;
 const unbanTimers = new Map();
 const unbanInFlight = new Set();
 const unbanCompleted = new Set();
@@ -1599,9 +1600,24 @@ function armUnban(item) {
   const key = String(item.recordId);
   const previous = unbanTimers.get(key);
   if (previous) clearTimeout(previous);
-  const delay = Math.max(0, item.unbanAt - Date.now());
+  const unbanAt = Number(item.unbanAt);
+  if (!Number.isFinite(unbanAt) || unbanAt <= 0) {
+    pushLog('error', `[场控] 解禁记录 ${key} 的到期时间无效，未挂载定时器`);
+    return;
+  }
+
+  const remaining = Math.max(0, unbanAt - Date.now());
+  const delay = Math.min(MAX_UNBAN_TIMER_DELAY_MS, remaining);
   const t = setTimeout(() => {
-    if (unbanTimers.get(key) === t) unbanTimers.delete(key);
+    // 已被替换/取消的旧回调即使进入事件队列，也不能触发解禁。
+    if (unbanTimers.get(key) !== t) return;
+    unbanTimers.delete(key);
+
+    // Node.js 定时器延迟上限约为 24.8 天；超长等待分段挂载，直到真正到期。
+    if (unbanAt > Date.now()) {
+      armUnban(item);
+      return;
+    }
     unbanByRecord(item);
   }, delay);
   unbanTimers.set(key, t);
