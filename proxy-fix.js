@@ -1067,7 +1067,7 @@ async function callAIJson(sys, user, kind = 'review') {
         temperature: 0.2,
         stream: false
       })
-    });
+    }, UPSTREAM_TIMEOUT_MS);
     if (!r.ok) throw new Error('HTTP ' + r.status);
     let buf = responseBuffer;
     const enc = (r.headers.get('content-encoding') || '').toLowerCase();
@@ -1111,7 +1111,7 @@ async function aiReview(text, matchedWord) {
         temperature: 0.2,
         stream: false
       })
-    });
+    }, UPSTREAM_TIMEOUT_MS);
     if (!r.ok) throw new Error('HTTP ' + r.status);
     let buf = responseBuffer;
     const enc = (r.headers.get('content-encoding') || '').toLowerCase();
@@ -1915,7 +1915,7 @@ async function aiAttackReview(text) {
         temperature: 0.1,
         stream: false
       })
-    });
+    }, UPSTREAM_TIMEOUT_MS);
     if (!r.ok) throw new Error('HTTP ' + r.status);
     let buf = responseBuffer;
     const enc = (r.headers.get('content-encoding') || '').toLowerCase();
