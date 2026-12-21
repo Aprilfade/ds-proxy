@@ -36,9 +36,9 @@ const code = source.slice(tierStart, tierEnd) + '\n' +
 const rules = new vm.Script(code, { filename: 'proxy-fix.js:reply-routing' })
   .runInNewContext({ STARTUP_CFG: { bossUids: ['boss-sample'] } });
 
-const ordinaryPolicy = rules.buildReplyPolicyPrompt('fan', 0, 0, false);
-const veteranPolicy = rules.buildReplyPolicyPrompt('veteran', 30, 0, true);
-const bossPolicy = rules.buildReplyPolicyPrompt('boss', 0, 1, false);
+const ordinaryPolicy = rules.buildReplyPolicyPrompt('fan', 0, 0);
+const veteranPolicy = rules.buildReplyPolicyPrompt('veteran', 30, 0);
+const bossPolicy = rules.buildReplyPolicyPrompt('boss', 0, 1);
 assert.match(ordinaryPolicy, /普通水友/);
 assert.match(veteranPolicy, /老粉/);
 assert.match(veteranPolicy, /自己的近期发言/);
@@ -80,7 +80,7 @@ assert.deepEqual(JSON.parse(JSON.stringify(mixedRecentContext.lines.map(entry =>
   ['小李', 'sameUser'],
   ['小红', 'otherViewer']
 ], '本人上下文存在时仍应保留少量公共讨论，并按时间顺序标记来源');
-const mixedPolicy = rules.buildReplyPolicyPrompt('fan', 0, 0, true);
+const mixedPolicy = rules.buildReplyPolicyPrompt('fan', 0, 0);
 assert.match(mixedPolicy, /只有 same_user 可作为本人经历或省略指代的证据/);
 assert.match(mixedPolicy, /other_viewer 仅作公共话题背景/);
 
