@@ -5330,6 +5330,136 @@ app.get('/dashboard', (req, res) => {
     .command-column[aria-label="实时运行日志"] #logs { height:clamp(300px,45vh,560px); }
   }
 </style>
+<style>
+  /* P0 #56：减少装饰噪声，让运行状态、操作和日志成为视觉主角。 */
+  body {
+    background:
+      radial-gradient(ellipse at 12% 0%,#172b4b 0%,transparent 46%),
+      radial-gradient(ellipse at 92% 12%,#211b3b 0%,transparent 38%),
+      #080e19;
+    color:#dce6f3;
+  }
+  body::before { opacity:.28; background-size:40px 40px; }
+  body::after { display:none; }
+  header {
+    border-color:#344a68;
+    border-top:1px solid #52708f;
+    background:linear-gradient(115deg,#142238 0%,#111b2d 58%,#1d1a31 100%);
+    box-shadow:0 10px 28px #0005,inset 0 1px #d8edff12;
+  }
+  header::before { animation:none; opacity:.35; }
+  header h1 { text-shadow:none; letter-spacing:1px; }
+  header h1::after { color:#8da9c7; text-shadow:none; letter-spacing:2px; }
+  header a {
+    border-color:#405a7b;
+    background:#1a2a42;
+    box-shadow:none;
+  }
+  header a:hover { box-shadow:0 0 0 2px #58eaff22; }
+  header .controls { gap:10px; }
+  header .control-group {
+    padding:12px;
+    border:1px solid #2e405a;
+    border-radius:12px;
+    background:#0d1727cc;
+  }
+  .control-group-title {
+    margin:0 0 9px;
+    color:#91a9c6;
+    font-size:11px;
+    font-weight:700;
+    letter-spacing:1.4px;
+  }
+  header .switch-label {
+    min-height:42px;
+    border-color:#30435e;
+    background:#142137;
+    box-shadow:none;
+    transition:border-color .16s ease,background .16s ease;
+  }
+  header .switch-label::after { display:none; }
+  header .switch-label:has(input:checked) {
+    border-color:#398e83;
+    background:#132c30;
+    box-shadow:inset 2px 0 #53cbb7;
+  }
+  .switch-state { color:#8ea2bb; font-size:11px; }
+  .switch-label:has(input:checked) .switch-state { color:#75d8c5; }
+  .status { animation:none; border:1px solid #315a54; background:#112a29; }
+  .status::before { animation:none; }
+  .runtime-status {
+    border:1px solid #2e405a;
+    border-radius:12px;
+    background:#101b2b;
+    box-shadow:0 6px 18px #0003;
+  }
+  .runtime-status .status-pill { background:#121f31; }
+  .hud-deck {
+    border-color:#344d6b;
+    background:linear-gradient(110deg,#122139,#142039 52%,#211b35);
+    box-shadow:inset 0 1px #d8edff12,0 8px 22px #0004;
+  }
+  .hud-ring,.hud-core::before { animation:none !important; }
+  .hud-ring { border-color:#5e9cb477; box-shadow:none; }
+  .hud-ring:nth-child(2) { border-top-color:#9a83cb; border-bottom-color:#5e9cb4; }
+  .hud-ring:nth-child(3) { background:none; }
+  .hud-core { filter:none; }
+  .hud-core-label { text-shadow:none; }
+  .hud-stat {
+    border-color:#344e6d;
+    background:#172941;
+    box-shadow:inset 0 1px #d8edff0c;
+  }
+  .hud-stat strong,.hud-wing:last-child .hud-stat strong {
+    color:#c6e5f5;
+    text-shadow:none;
+  }
+  .telemetry-panel {
+    border-color:#344b68;
+    background:#111d30;
+    box-shadow:0 8px 22px #0004;
+  }
+  .telemetry-head h2,.section-title {
+    color:#b7d1e8;
+    text-shadow:none;
+  }
+  .section-title::before { text-shadow:none; }
+  .command-column .bar {
+    border-color:#344963;
+    background:#111d30;
+    box-shadow:inset 0 1px #d8edff0c,0 6px 18px #0003;
+  }
+  .command-column .bar::before,.command-column .bar::after { display:none; }
+  .command-column .metrics > span {
+    border-color:#344963;
+    background:#17263b;
+    box-shadow:none;
+  }
+  .command-column .metrics > span b,
+  .command-column .metrics > span:has(#liveState) b,
+  .command-column .metrics > span:has(#watchState) b {
+    color:#c5e3f3;
+    text-shadow:none;
+  }
+  .command-column #logs {
+    border-color:#3d5270;
+    background:#0d1727;
+    box-shadow:inset 0 1px #d8edff0c,0 8px 22px #0004;
+  }
+  .command-column #logs::before {
+    background:#17243a;
+    color:#a9c6df;
+  }
+  .log-entry:hover { background:#21344a; box-shadow:inset 2px 0 #58b9c9; }
+  button {
+    box-shadow:none;
+    transition:background .16s ease,border-color .16s ease;
+  }
+  button:hover { transform:none; box-shadow:0 0 0 2px #58eaff20; }
+  @media(prefers-reduced-motion:reduce) {
+    .hud-ring,.status::before { animation:none !important; }
+  }
+</style>
 <header>
   <div style="display:flex; align-items:center; gap:20px;">
     <h1>🐟 鱼鱼猫代理监控</h1>
