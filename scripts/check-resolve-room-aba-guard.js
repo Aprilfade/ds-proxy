@@ -41,22 +41,6 @@ function createHarness(roomId, generation) {
   return { context, pending, resolveRoom };
 }
 
-async function respond(harness, roomId, data = {}) {
-  harness.pending.resolve({
-    json: async () => ({
-      code: 0,
-      data: {
-        room_id: Number(roomId),
-        live_status: 1,
-        uid: 42,
-        title: 'room-' + roomId,
-        ...data
-      }
-    })
-  });
-  return harness.resolvePromise;
-}
-
 async function complete(harness, promise, roomId) {
   harness.pending.resolve({
     json: async () => ({
@@ -71,6 +55,7 @@ async function complete(harness, promise, roomId) {
   // A→B→A：第一次 A 的延迟响应不能覆盖第二次 A 的状态。
   const aba = createHarness('100', 1);
   const staleA = aba.resolveRoom();
+  await Promise.resolve(); // 确保 mock HTTP 请求已发出，再切换房间。
   aba.context.ROOM_ID = '200';
   aba.context.roomGeneration = 2;
   aba.context.ROOM_ID = '100';
@@ -85,6 +70,7 @@ async function complete(harness, promise, roomId) {
   // 当前代次的 A 响应应正常写入。
   const currentA = createHarness('100', 3);
   const currentPromise = currentA.resolveRoom();
+  await Promise.resolve();
   await complete(currentA, currentPromise, '100');
   assert.deepEqual(
     [currentA.context.wsState.realRoomId, currentA.context.wsState.liveStatus, currentA.context.wsState.anchorUid, currentA.context.wsState.roomTitle],
@@ -95,6 +81,7 @@ async function complete(harness, promise, roomId) {
   // 普通 A→B 切换后，A 的旧响应不得写入。
   const ordinary = createHarness('100', 4);
   const staleOrdinary = ordinary.resolveRoom();
+  await Promise.resolve();
   ordinary.context.ROOM_ID = '200';
   ordinary.context.roomGeneration = 5;
   await complete(ordinary, staleOrdinary, '100');
@@ -104,6 +91,7 @@ async function complete(harness, promise, roomId) {
   // 退出后即使房间号与代次未变，也不得写入。
   const shutdown = createHarness('300', 6);
   const afterShutdown = shutdown.resolveRoom();
+  await Promise.resolve();
   shutdown.context.shutdownRequested = true;
   await complete(shutdown, afterShutdown, '300');
   assert.equal(shutdown.context.wsState.realRoomId, 'unchanged',
