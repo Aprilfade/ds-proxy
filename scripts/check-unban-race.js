@@ -149,3 +149,57 @@ assert.match(source.slice(normalizeLoadStart, normalizeLoadEnd), /normalizePendi
 console.log('✓ 启动恢复：待解禁记录字段校验、recordId 去重、最早到期与最高重试次数保留通过');
 console.log('✓ 解禁状态持久化：原子替换、写入/替换失败保留旧文件并清理临时文件通过');
 console.log('✓ 解禁幂等：手动触发取消计时器、并发互斥、成功去重、失败可重试通过');
+const timerStart = source.indexOf('const MAX_UNBAN_TIMER_DELAY_MS');
+const timerEnd = source.indexOf('async function scheduleUnban', timerStart);
+assert.ok(timerStart >= 0 && timerEnd > timerStart, '找不到解禁定时器调度实现');
+let fakeNow = 1000;
+const fakeTimers = [];
+const clearedFakeTimers = [];
+const firedUnbans = [];
+const timerHarness = new vm.Script(source.slice(timerStart, timerEnd) +
+  '\\n;({ armUnban, unbanTimers, MAX_UNBAN_TIMER_DELAY_MS })')
+  .runInNewContext({
+    Map, Set,
+    Date: { now: () => fakeNow },
+    setTimeout: (callback, delay) => {
+      const timer = { callback, delay, unref() {} };
+      fakeTimers.push(timer);
+      return timer;
+    },
+    clearTimeout: timer => clearedFakeTimers.push(timer),
+    unbanByRecord: item => { firedUnbans.push(item); },
+    pushLog: () => {}
+  });
+const longDelayItem = { recordId: 'long-delay', unbanAt: fakeNow + 2_147_483_647 + 5000 };
+timerHarness.armUnban(longDelayItem);
+assert.equal(fakeTimers[0].delay, timerHarness.MAX_UNBAN_TIMER_DELAY_MS,
+  '超长解禁时间必须将单次 setTimeout 延迟限制在 Node.js 安全上限');
+fakeTimers[0].callback();
+assert.equal(firedUnbans.length, 0, '第一个时间片结束时不能提前解禁');
+assert.equal(fakeTimers[1].delay, 5000, '第一个时间片结束后应重新挂载剩余延迟');
+fakeNow += timerHarness.MAX_UNBAN_TIMER_DELAY_MS;
+fakeTimers[1].callback();
+assert.equal(firedUnbans.length, 0, '最后到期前仍不能触发解禁');
+assert.equal(fakeTimers[2].delay, 5000, '应继续等待精确剩余时间');
+fakeNow += 5000;
+fakeTimers[2].callback();
+assert.deepEqual(firedUnbans.map(x => x.recordId), ['long-delay'],
+  '到达目标时间后应且仅应触发一次解禁');
+
+const staleItem = { recordId: 'replace-timer', unbanAt: fakeNow + 1000 };
+timerHarness.armUnban(staleItem);
+const staleTimer = fakeTimers[3];
+timerHarness.armUnban({ ...staleItem, unbanAt: fakeNow + 2000 });
+const replacementTimer = fakeTimers[4];
+assert.ok(clearedFakeTimers.includes(staleTimer), '替换计时器时应清理旧计时器');
+staleTimer.callback();
+assert.equal(firedUnbans.length, 1, '旧回调即使已进入事件队列也不得提前触发解禁');
+assert.equal(timerHarness.unbanTimers.get('replace-timer'), replacementTimer,
+  '旧回调不得删除新计时器引用');
+fakeNow += 2000;
+replacementTimer.callback();
+assert.deepEqual(firedUnbans.map(x => x.recordId), ['long-delay', 'replace-timer'],
+  '新计时器到期后应正常触发解禁');
+
+console.log('✓ 解禁定时器：超长延迟分段等待、到期触发及旧回调失效通过');
+
