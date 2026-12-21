@@ -106,7 +106,7 @@ async function waitForServer(child) {
               rowCount: firstRowTops.size
             };
           }));
-          const expectedControlColumns = viewport.width >= 1500 ? 2 : 1;
+          const expectedControlColumns = 2;
           for (const [index, group] of controlLayout.entries()) {
             if (group.columns !== expectedControlColumns) failures.push(`${viewport.name} /dashboard: 第 ${index + 1} 个功能组列数错误（${group.columns}，预期 ${expectedControlColumns}）`);
             if (group.height - group.contentBottom > 28) failures.push(`${viewport.name} /dashboard: 第 ${index + 1} 个功能组存在异常底部空白（${Math.round(group.height - group.contentBottom)}px）`);
