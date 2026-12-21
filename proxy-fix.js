@@ -1500,28 +1500,32 @@ async function findSilentRecordBy(matchFn) {
   return null;
 }
 
+function selectLatestSilentRecord(records, tuid) {
+  const matches = (Array.isArray(records) ? records : [])
+    .filter(record => String(record?.tuid) === String(tuid));
+  matches.sort((a, b) => {
+    const timeA = Date.parse(String(a.ctime || '').replace(' ', 'T'));
+    const timeB = Date.parse(String(b.ctime || '').replace(' ', 'T'));
+    if (Number.isFinite(timeA) && Number.isFinite(timeB) && timeA !== timeB) return timeB - timeA;
+    const idA = Number(a.id);
+    const idB = Number(b.id);
+    if (Number.isFinite(idA) && Number.isFinite(idB) && idA !== idB) return idB - idA;
+    return 0;
+  });
+  return matches[0] || null;
+}
+
 async function findSilentRecord(tuid) {
-  return findSilentRecordBy(r => String(r.tuid) === String(tuid));
-}
-
-async function findSilentRecordById(recordId) {
-  return findSilentRecordBy(r => String(r.id) === String(recordId));
-}
-
-const MAX_UNBAN_TIMER_DELAY_MS = 2_147_483_647;
-const unbanTimers = new Map();
-const unbanInFlight = new Set();
-const unbanCompleted = new Set();
-const UNBAN_COMPLETED_LIMIT = 500;
-
-function beginUnban(recordId) {
-  const key = String(recordId);
-  if (!key || key === 'undefined' || unbanInFlight.has(key) || unbanCompleted.has(key)) return false;
-  unbanInFlight.add(key);
-  const timer = unbanTimers.get(key);
-  if (timer) clearTimeout(timer);
-  unbanTimers.delete(key);
-  return true;
+  const first = await fetchSilentPage(1);
+  if (first.code !== 0) throw new Error(`查询禁言列表失败: ${first.message || first.code}`);
+  const totalPage = Math.min(first.data?.total_page || 1, 6);
+  const records = [...(first.data?.data || [])];
+  for (let ps = 2; ps <= totalPage; ps++) {
+    const page = await fetchSilentPage(ps);
+    if (page.code !== 0) throw new Error(`查询禁言列表失败: ${page.message || page.code}`);
+    records.push(...(page.data?.data || []));
+  }
+  return selectLatestSilentRecord(records, tuid);
 }
 
 function finishUnban(recordId, succeeded) {
