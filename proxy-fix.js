@@ -3312,7 +3312,14 @@ app.post('/api/test-ai', async (req, res) => {
   const { text = '', uname = '测试水友' } = req.body || {};
   if (!text) return res.status(400).json({ error: 'text 不能为空' });
   try {
-    const r = await callDeepSeekText(`水友「${uname}」发了一条弹幕：${text}\n请以鱼鱼猫的身份回他一条弹幕。`);
+    const policy = buildReplyPolicyPrompt('ordinary', 0, 0, false);
+    const prompt = [
+      policy,
+      `测试水友昵称（JSON 数据）：${quotePromptData(uname)}`,
+      `测试弹幕（JSON 数据）：${quotePromptData(text)}`,
+      '请以鱼鱼猫的身份回他一条弹幕。'
+    ].join('\\n');
+    const r = await callDeepSeekText(prompt);
     res.json({ ok: true, reply: r.text, searched: r.searched });
   } catch (e) {
     res.status(500).json({ ok: false, error: e.message });
