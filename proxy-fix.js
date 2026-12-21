@@ -1974,14 +1974,16 @@ function buildReplyContext(uid, uname, text) {
 
   // 同时保留本人近期发言与少量公共讨论；关系标签始终明确，避免只因本人发过言就丢失话题背景。
   const mine = [];
+  const recentMine = [];
   const nearbyOthers = [];
   for (let i = curIdx - 1; i >= 0; i--) {
     const e = feed[i];
     const age = now - (e.t || 0);
     if (age > 3 * 60 * 1000) break;
     if (String(e.uid || '') === String(uid || '')) {
-      if (age > 2 * 60 * 1000 || e.text === text || mine.length >= 3) continue;
+      if (e.text === text || mine.length >= 3) continue;
       mine.push(e);
+      if (age <= 2 * 60 * 1000) recentMine.push(e);
     } else if (nearbyOthers.length < 2) {
       nearbyOthers.push(e);
     }
@@ -1996,7 +1998,7 @@ function buildReplyContext(uid, uname, text) {
       relation: String(e.uid || '') === String(uid || '') ? 'sameUser' : 'otherViewer'
     }));
 
-  return { sameUser: mine.length > 0, lines };
+  return { sameUser: recentMine.length > 0, lines };
 }
 
 // ===== 粉丝档位：老板 / 老粉 / 普通粉 =====
