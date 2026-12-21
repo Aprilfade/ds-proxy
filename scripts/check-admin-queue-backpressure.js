@@ -1,0 +1,58 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
+const start = source.indexOf('const adminQueue = [];');
+const end = source.indexOf('// 发一条弹幕（房管账号）', start);
+assert.ok(start >= 0 && end > start, '找不到管理员发送队列');
+const code = source.slice(start, end);
+
+(async () => {
+  const logs = [];
+  const executed = [];
+  const sandbox = {
+    Set, Array, Error,
+    pushLog: (type, message) => logs.push(message),
+    sleep: async () => {},
+    ADMIN_SEND_GAP_MS: 0
+  };
+  const queue = new vm.Script(code + '\n;({ adminQueue, enqueueAdminTask, runAdminQueue })').runInNewContext(sandbox);
+
+  // 暂时占住队列，确定性验证背压，不依赖真实网络/定时器。
+  sandbox.adminBusy = true;
+  for (let i = 0; i < 100; i++) {
+    assert.equal(queue.enqueueAdminTask('AI回复', async () => {}, false), true);
+  }
+  assert.equal(queue.adminQueue.length, 100, '互动队列应达到配置上限');
+  assert.equal(queue.enqueueAdminTask('SC回答', async () => {}, false), false, '超过上限的普通互动应被拒绝');
+  assert.equal(queue.adminQueue.length, 100, '拒绝后队列长度不得增长');
+  assert.ok(logs.some(line => line.includes('互动队列已满')), '拒绝时必须留下可诊断日志');
+
+  // 关键场控任务即使互动队列满也必须保留，并按 FIFO 排在互动任务之前。
+  assert.equal(queue.enqueueAdminTask('禁言', async () => executed.push('ban-1'), true), true);
+  assert.equal(queue.enqueueAdminTask('护主禁言', async () => executed.push('ban-2'), true), true);
+  assert.equal(queue.adminQueue.length, 102, '关键场控任务不得因互动队列满而丢弃');
+  assert.deepEqual(queue.adminQueue.slice(0, 2).map(x => x.label), ['禁言', '护主禁言'],
+    '关键场控任务应 FIFO 排队');
+  assert.equal(queue.adminQueue[0].critical, true);
+
+  // 单独创建空队列，验证任务异常不会卡死后续任务。
+  const sandbox2 = {
+    Set, Array, Error,
+    pushLog: (type, message) => logs.push(message),
+    sleep: async () => {},
+    ADMIN_SEND_GAP_MS: 0
+  };
+  const runner = new vm.Script(code + '\n;({ enqueueAdminTask })').runInNewContext(sandbox2);
+  runner.enqueueAdminTask('禁言', async () => { throw new Error('simulated failure'); }, true);
+  runner.enqueueAdminTask('AI回复', async () => { executed.push('after-failure'); }, false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(executed.includes('after-failure'), '任务失败后队列必须继续执行');
+  assert.ok(logs.some(line => line.includes('simulated failure')), '任务异常必须记录');
+  console.log('✓ 队列背压：互动容量上限、关键场控保留、关键任务 FIFO 通过');
+  console.log('✓ 队列恢复：单个任务失败后后续任务继续执行');
+})().catch(error => { console.error(error); process.exitCode = 1; });
