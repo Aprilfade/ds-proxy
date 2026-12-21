@@ -93,6 +93,25 @@ async function waitForServer(child) {
           const expectedColumns = viewport.width > 1350 ? 3 : viewport.width > 1050 ? 2 : 1;
           if (workspace.columns !== expectedColumns) failures.push(`${viewport.name} /dashboard: 工作区列数错误（${workspace.columns}，预期 ${expectedColumns}）`);
           if (JSON.stringify(workspace.labels) !== JSON.stringify(['直播与房间管理', '场控与策略', '实时运行日志'])) failures.push(`${viewport.name} /dashboard: 工作区分区或顺序错误`);
+          const controlLayout = await page.locator('.controls .control-group').evaluateAll(groups => groups.map(group => {
+            const items = [...group.querySelectorAll('.switch-label')];
+            const firstRowTops = new Set(items.map(item => Math.round(item.getBoundingClientRect().top)));
+            const lastItem = items.reduce((last, item) => !last || item.getBoundingClientRect().bottom > last.getBoundingClientRect().bottom ? item : last, null);
+            const groupRect = group.getBoundingClientRect();
+            return {
+              columns: getComputedStyle(group).gridTemplateColumns.split(' ').length,
+              height: groupRect.height,
+              contentBottom: lastItem ? lastItem.getBoundingClientRect().bottom - groupRect.top : 0,
+              itemCount: items.length,
+              rowCount: firstRowTops.size
+            };
+          }));
+          const expectedControlColumns = viewport.width >= 1500 ? 2 : 1;
+          for (const [index, group] of controlLayout.entries()) {
+            if (group.columns !== expectedControlColumns) failures.push(`${viewport.name} /dashboard: 第 ${index + 1} 个功能组列数错误（${group.columns}，预期 ${expectedControlColumns}）`);
+            if (group.height - group.contentBottom > 28) failures.push(`${viewport.name} /dashboard: 第 ${index + 1} 个功能组存在异常底部空白（${Math.round(group.height - group.contentBottom)}px）`);
+            if (group.itemCount === 0 || group.rowCount < 1) failures.push(`${viewport.name} /dashboard: 功能开关组内容缺失`);
+          }
           const settingsFeedback = await page.locator('#settingsFeedback').evaluate(el => ({
             insideLabel: !!el.closest('label'),
             insideControls: !!el.closest('.controls'),
