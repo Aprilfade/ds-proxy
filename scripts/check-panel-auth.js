@@ -35,6 +35,21 @@ async function waitForServer(child) {
     assert.match(cookie, /HttpOnly/i);
     assert.match(cookie, /SameSite=Strict/i);
     assert.doesNotMatch(cookie, /; Secure(?:;|$)/i, 'HTTP 测试不应声明 Secure');
+    const token = cookie.match(/panel_token=([^;]+)/)?.[1] || '';
+    assert.match(token, /^[a-f0-9]{64}$/, '会话令牌应为 256 位随机值的十六进制表示');
+
+    const changed = await fetch(baseUrl + '/api/panel/password', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: 'panel_token=' + token },
+      body: JSON.stringify({ password: 'rotated-panel-test-password' })
+    });
+    assert.equal(changed.status, 200, '已登录用户应能修改面板密码');
+    const newCookie = changed.headers.get('set-cookie') || '';
+    assert.match(newCookie, /panel_token=([a-f0-9]{64})/);
+    assert.notEqual(newCookie.match(/panel_token=([^;]+)/)?.[1], token, '修改密码后会话令牌必须轮换');
+    assert.equal((await fetch(baseUrl + '/api/settings', { headers: { cookie: 'panel_token=' + token } })).status, 401, '旧令牌必须失效');
+    assert.equal((await fetch(baseUrl + '/api/settings', { headers: { cookie: newCookie.split(';')[0] } })).status, 200, '新令牌应能访问受保护 API');
+
     for (let attempt = 1; attempt <= 5; attempt++) {
       assert.equal((await login('wrong-password-' + attempt)).status, 403, '错误密码应返回 403');
     }
