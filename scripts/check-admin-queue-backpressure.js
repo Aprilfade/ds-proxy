@@ -20,10 +20,9 @@ const code = source.slice(start, end);
     sleep: async () => {},
     ADMIN_SEND_GAP_MS: 0
   };
-  const queue = new vm.Script(code + '\n;({ adminQueue, enqueueAdminTask, runAdminQueue })').runInNewContext(sandbox);
+  const queue = new vm.Script(code + '\nadminBusy = true;\n;({ adminQueue, enqueueAdminTask, runAdminQueue })').runInNewContext(sandbox);
 
   // 暂时占住队列，确定性验证背压，不依赖真实网络/定时器。
-  sandbox.adminBusy = true;
   for (let i = 0; i < 100; i++) {
     assert.equal(queue.enqueueAdminTask('AI回复', async () => {}, false), true);
   }
