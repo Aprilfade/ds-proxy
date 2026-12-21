@@ -1152,6 +1152,10 @@ const ADMIN_INTERACTION_QUEUE_LIMIT = 100;
 const CRITICAL_ADMIN_TASKS = new Set(['禁言', '护主禁言', '发送警告', '护主警告']);
 
 function enqueueAdminTask(label, task, priority = false) {
+  if (shutdownRequested) {
+    pushLog('error', `[队列] 服务正在退出，拒绝新任务「${label}」`);
+    return false;
+  }
   const critical = CRITICAL_ADMIN_TASKS.has(label);
   if (!critical) {
     const interactionCount = adminQueue.reduce((count, item) => count + (item.critical ? 0 : 1), 0);
@@ -1193,6 +1197,40 @@ async function runAdminQueue() {
     // 防止 finally 与新入队任务交错时遗漏启动。
     if (adminQueue.length > 0) runAdminQueue();
   }
+}
+
+// 退出时跳过尚未执行的普通互动，尽可能排空关键场控任务，避免静默丢弃禁言/警告。
+async function drainCriticalAdminQueueOnShutdown(timeoutMs = 120000) {
+  let droppedInteractions = 0;
+  for (let i = adminQueue.length - 1; i >= 0; i--) {
+    if (!adminQueue[i].critical) {
+      adminQueue.splice(i, 1);
+      droppedInteractions++;
+    }
+  }
+  if (droppedInteractions > 0) {
+    pushLog('req', `[系统] 退出时跳过 ${droppedInteractions} 个尚未发送的非关键互动任务`);
+  }
+
+  const pendingCritical = adminQueue.filter(item => item.critical).length;
+  if (pendingCritical > 0) {
+    pushLog('req', `[系统] 正在排空 ${pendingCritical} 个关键场控任务`);
+    runAdminQueue();
+  }
+
+  const deadline = Date.now() + timeoutMs;
+  while (adminBusy || adminQueue.length > 0) {
+    if (Date.now() >= deadline) {
+      const remaining = adminQueue.filter(item => item.critical).length;
+      pushLog('error', `[系统] 等待关键场控队列超时，仍有 ${remaining} 个关键任务未执行`);
+      return false;
+    }
+    await sleep(25);
+  }
+  if (pendingCritical > 0) {
+    pushLog('req', `[系统] 关键场控队列已排空，共完成 ${pendingCritical} 个待处理任务`);
+  }
+  return true;
 }
 // 发一条弹幕（房管账号）
 // replyUid：传了就是真正的「@某人」（B 站用 reply_mid 生成紫色可点的 @，纯文本 @ 不算）
@@ -6652,6 +6690,9 @@ function shutdown(signal) {
       if (forceSocketTimer.unref) forceSocketTimer.unref();
       ws = null;
     }
+
+    // 先处理已经入队的关键场控，再关闭 HTTP 服务；退出期间拒绝新入队任务。
+    await drainCriticalAdminQueueOnShutdown();
 
     if (usageDirty) saveUsage();
 
