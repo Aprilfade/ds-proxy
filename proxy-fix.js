@@ -1388,7 +1388,35 @@ async function findSilentRecordById(recordId) {
   return findSilentRecordBy(r => String(r.id) === String(recordId));
 }
 
+const unbanTimers = new Map();
+const unbanInFlight = new Set();
+const unbanCompleted = new Set();
+const UNBAN_COMPLETED_LIMIT = 500;
+
+function beginUnban(recordId) {
+  const key = String(recordId);
+  if (!key || key === 'undefined' || unbanInFlight.has(key) || unbanCompleted.has(key)) return false;
+  unbanInFlight.add(key);
+  const timer = unbanTimers.get(key);
+  if (timer) clearTimeout(timer);
+  unbanTimers.delete(key);
+  return true;
+}
+
+function finishUnban(recordId, succeeded) {
+  const key = String(recordId);
+  unbanInFlight.delete(key);
+  if (!succeeded || unbanCompleted.has(key)) return;
+  unbanCompleted.add(key);
+  if (unbanCompleted.size > UNBAN_COMPLETED_LIMIT) unbanCompleted.delete(unbanCompleted.values().next().value);
+}
+
 async function unbanByRecord(item, reason = 'auto') {
+  if (!beginUnban(item.recordId)) {
+    pushLog('req', `[场控] 忽略重复解禁请求（记录 ${String(item.recordId)}）`);
+    return false;
+  }
+  let succeeded = false;
   try {
     const params = new URLSearchParams({
       roomid: item.roomId || ROOM_ID, id: String(item.recordId), csrf: ADMIN_BILI_JCT, csrf_token: ADMIN_BILI_JCT, visit_id: ''
@@ -1419,14 +1447,22 @@ async function unbanByRecord(item, reason = 'auto') {
   } catch (e) {
     pushLog('error', `[场控] 自动解禁异常(${item.uname}): ${e.message}`);
   } finally {
+    finishUnban(item.recordId, succeeded);
     pendingUnbans = pendingUnbans.filter(x => String(x.recordId) !== String(item.recordId));
     savePendingUnbans();
   }
 }
 
 function armUnban(item) {
+  const key = String(item.recordId);
+  const previous = unbanTimers.get(key);
+  if (previous) clearTimeout(previous);
   const delay = Math.max(0, item.unbanAt - Date.now());
-  const t = setTimeout(() => unbanByRecord(item), delay);
+  const t = setTimeout(() => {
+    if (unbanTimers.get(key) === t) unbanTimers.delete(key);
+    unbanByRecord(item);
+  }, delay);
+  unbanTimers.set(key, t);
   if (t.unref) t.unref();
 }
 
