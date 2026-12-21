@@ -27,8 +27,7 @@ try {
   const file = path.join(dir, 'session-12345.json');
   fs.writeFileSync(file, '{broken');
   assert.throws(() => readCheckpoint(dir, '12345'), SyntaxError, '损坏检查点必须显式报错');
-  fs.unlinkSync(file);
-
+  writeCheckpoint(dir, sample);
   const previous = fs.readFileSync(file, 'utf8');
   const failingFs = Object.create(fs);
   failingFs.renameSync = () => { const e = new Error('simulated rename failure'); e.code = 'EIO'; throw e; };
