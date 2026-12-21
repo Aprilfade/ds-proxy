@@ -388,8 +388,9 @@ const absentRecordScan = await inspectWithPages([
   { code: 0, data: { total_page: 2, data: [{ id: 'older' }] } },
   { code: 0, data: { total_page: 2, data: [{ id: 'newer' }] } }
 ]);
-assert.deepEqual(absentRecordScan.result, { complete: true, record: null },
+assert.equal(absentRecordScan.result.complete, true,
   '遍历全部页面后确认 recordId 不存在，才允许判定已解禁');
+assert.equal(absentRecordScan.result.record, null);
 assert.deepEqual(absentRecordScan.calls, [1, 2],
   '完整核验必须遍历服务端声明的所有页面');
 const foundRecordScan = await inspectWithPages([
