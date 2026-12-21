@@ -814,7 +814,7 @@ function sessionTick(e) {
       }
     }
   }
-  scheduleSessionCheckpoint();
+  if (typeof scheduleSessionCheckpoint === 'function') scheduleSessionCheckpoint();
 }
 
 function findFinalizedSession(sessionKey) {
