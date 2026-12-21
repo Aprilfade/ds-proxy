@@ -3664,16 +3664,18 @@ async function checkCookieHealth() {
 const LIVE_CONTEXT_TTL_MS = 10 * 60 * 1000;
 const liveCtx = { game: "", topics: "", memes: [], updatedAt: 0 };
 
+function filterRecentLiveContextEntries(entries, now = Date.now()) {
+  if (!Array.isArray(entries)) return [];
+  return entries.filter(e => {
+    if (!e || (e.type && e.type !== "danmu") || !e.text) return false;
+    const age = now - Number(e.t || 0);
+    return Number.isFinite(age) && age >= 0 && age <= LIVE_CONTEXT_TTL_MS;
+  }).slice(-200);
+}
+
 async function refreshLiveContext() {
   if (!enableLiveLearn) return null;
-  const now = Date.now();
-  const recent = danmuFeed
-    .filter(e => {
-      if (!e || (e.type && e.type !== "danmu") || !e.text) return false;
-      const age = now - Number(e.t || 0);
-      return Number.isFinite(age) && age >= 0 && age <= LIVE_CONTEXT_TTL_MS;
-    })
-    .slice(-200);
+  const recent = filterRecentLiveContextEntries(danmuFeed);
   if (recent.length < 15) return null;
   const texts = recent.map(e => String(e.text).slice(0, 40)).join("\n");
   const sys = "你在帮直播间的AI助手理解当前直播。根据弹幕总结三点，只输出 JSON：{\"game\":\"现在在播/在聊的游戏或内容\",\"topics\":\"一句话概括大家在聊什么（不超过20字）\",\"memes\":[\"最多5个反复出现的梗/黑话/对主播的称呼\"]}。没有就给空字符串或空数组，不要编。";
