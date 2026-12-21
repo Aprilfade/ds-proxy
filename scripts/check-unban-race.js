@@ -36,7 +36,7 @@ const body = source.slice(fnStart, fnEnd);
 assert.match(body, /if \(!beginUnban\(item\.recordId\)\)/, '自动/手动入口必须共用记录级互斥');
 assert.match(body, /finishUnban\(item\.recordId, succeeded\)/, '请求结束必须释放锁并记录成功状态');
 assert.match(body, /unbanTimers\.set\(key, t\)/, '自动解禁计时器必须按 recordId 管理');
-assert.match(body, /unbanTimers\.get\(key\) === t/, '旧计时器回调不得删除新计时器引用');
+assert.match(body, /if \(unbanTimers\.get\(key\) !== t\) return;/, '旧计时器回调必须在计时器引用不匹配时直接退出');
 
 const outcomeStart = source.indexOf('function persistUnbanOutcome');
 const outcomeEnd = source.indexOf('async function unbanByRecord', outcomeStart);
