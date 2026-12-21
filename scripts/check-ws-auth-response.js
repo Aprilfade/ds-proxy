@@ -9,7 +9,7 @@ const parserStart = source.indexOf('function parsePackets(buf, depth = 0, onAuth
 const parserEnd = source.indexOf('\nfunction ', parserStart + 10);
 assert.ok(parserStart >= 0 && parserEnd > parserStart, '必须找到带认证回调的协议解析器');
 const parser = source.slice(parserStart, parserEnd);
-assert.ok(parser.includes('parsePackets(body, depth + 1, onAuthResult)'), '压缩包递归解析必须传递认证回调');
+assert.ok(parser.includes('parsePackets(body, depth + 1, onAuthResult, onHeartbeatPong)'), '压缩包递归解析必须传递认证回调');
 assert.ok(parser.includes('if (op === 8)'), '必须识别认证响应 op=8');
 assert.ok(parser.includes('onAuthResult(r.code)'), '认证响应必须把服务端 code 交给当前 socket');
 assert.ok(parser.includes('if (r.code === 0)'), '只有 code=0 才能记录认证成功');
