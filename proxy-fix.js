@@ -230,7 +230,7 @@ app.use((req, res, next) => {
       return res.status(503).json({ error: { message: 'proxy API authentication is not configured' } });
     }
     const auth = String(req.headers.authorization || '');
-    const match = auth.match(/^Bearer ([^\\s]+)$/i);
+    const match = auth.match(/^Bearer ([^\s]+)$/i);
     const supplied = Buffer.from(match ? match[1] : '', 'utf8');
     const expected = Buffer.from(PROXY_API_KEY, 'utf8');
     if (!match || supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
