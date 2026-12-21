@@ -197,12 +197,18 @@ assert.equal(rules.resolveSearchEntity('那多少钱？', {
 assert.equal(rules.resolveSearchEntity('那多少钱？', {
   lines: [{ relation: 'assistant', text: '《原神》' }]
 }), '原神', 'assistant 回复中只有一个明确作品时可安全补全');
-assert.equal(rules.resolveSearchEntity('那第二个多少钱？', {
+assert.equal(rules.resolveSearchEntity('那多少钱？', {
   lines: [
     { relation: 'assistant', text: '《原神》和《鸣潮》' },
     { relation: 'assistant', text: '刚才还提到了《绝区零》' }
   ]
-}), '绝区零', '只使用最近一条 assistant 回复，避免跨轮拼接候选');
+}), '绝区零', '无序号时只使用最近一条 assistant 回复中的唯一作品');
+assert.equal(rules.resolveSearchEntity('那第二个多少钱？', {
+  lines: [{ relation: 'assistant', text: '刚才还提到了《绝区零》' }]
+}), '', '单一候选无法满足第二个的序号引用，必须澄清');
+assert.equal(rules.resolveSearchEntity('那第二个多少钱？', {
+  lines: [{ relation: 'sameUser', text: '我最近在玩《绝区零》' }]
+}), '', '明确序号没有 assistant 列表可对应时不得猜测');
 assert.equal(rules.resolveSearchEntity('那第二个多少钱？', {
   lines: [
     { relation: 'assistant', text: '《原神》和《鸣潮》' },
