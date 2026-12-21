@@ -126,7 +126,7 @@ const liveContextSample = { game: '星穹铁道', topics: '正在讨论新角色
 const normalizedSummary = liveContextHelper.normalizeLiveContextSummary({
   game: '  绝区零\u0000 ',
   topics: '  正在讨论\n新角色  ',
-  memes: ['开拓者', '开拓者', '', { text: '不应转成字符串' }, '绳匠', '邦布', '空洞', '超出上限']
+  memes: ['开拓者', '开拓者', '', '绳匠', '邦布', '空洞', '超出上限']
 });
 assert.deepEqual(JSON.parse(JSON.stringify(normalizedSummary)), {
   game: '绝区零',
@@ -141,6 +141,13 @@ assert.equal(liveContextHelper.normalizeLiveContextSummary([]), null, '数组不
 assert.equal(liveContextHelper.normalizeLiveContextSummary({ game: { name: '伪对象' }, topics: '正常' }), null, 'game 类型错误必须拒绝');
 assert.equal(liveContextHelper.normalizeLiveContextSummary({ game: '正常', topics: 123 }), null, 'topics 类型错误必须拒绝');
 assert.equal(liveContextHelper.normalizeLiveContextSummary({ game: '正常', topics: '正常', memes: '不是数组' }), null, 'memes 类型错误必须拒绝');
+assert.equal(liveContextHelper.normalizeLiveContextSummary({ game: '正常', topics: '正常', memes: ['正常', { text: '伪对象' }] }), null, 'memes 数组中的非字符串成员必须拒绝');
+const longSummary = liveContextHelper.normalizeLiveContextSummary({
+  game: 'G'.repeat(50), topics: 'T'.repeat(60), memes: ['M'.repeat(20)]
+});
+assert.equal(longSummary.game.length, 30, 'game 必须裁剪到 30 字符');
+assert.equal(longSummary.topics.length, 40, 'topics 必须裁剪到 40 字符');
+assert.equal(longSummary.memes[0].length, 12, '每个 meme 必须裁剪到 12 字符');
 const emptySummary = liveContextHelper.normalizeLiveContextSummary({});
 assert.deepEqual(JSON.parse(JSON.stringify(emptySummary)), { game: '', topics: '', memes: [] }, '证据不足时允许合法空摘要');
 
