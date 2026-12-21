@@ -2076,6 +2076,12 @@ function buildSearchReplyTask(task, contextLine, searchEntityHint, roomTitle) {
   return String(task || '') + String(contextLine || '') + String(searchEntityHint || '') +
     `\n【联网】这条问题需要事实信息（当前直播标题：${quotePromptData(roomTitle || '')}），请先联网搜索再回答，一句话说清楚（不超过 30 字），不要编；优先使用已解析的搜索对象；没有唯一对象时，只能从当前发言者 same_user 的明确作品名中补全，不得使用 other_viewer 的作品名；仍无法唯一确定就先让水友说清作品名。`;
 }
+
+// 事实问题没有唯一搜索对象时，先澄清；直播标题只能作为背景，不能替代作品实体。
+function buildUnresolvedSearchReplyTask(task, contextLine, searchEntityHint, roomTitle) {
+  return String(task || '') + String(contextLine || '') + String(searchEntityHint || '') +
+    `\n【事实问题对象待澄清】当前问题需要事实信息，但尚无唯一搜索对象（当前直播标题：${quotePromptData(roomTitle || '')}）。直播标题仅是背景，不代表提问对象；不得调用联网搜索、不得从 other_viewer 推断，也不得猜测。请先用一句简短问题询问水友具体指哪部作品。`;
+}
 function buildReplyContinuityHint(text, context) {
   if (!isContextDependentFollowUp(text)) return '';
   const lines = context && Array.isArray(context.lines) ? context.lines : [];
@@ -2186,17 +2192,24 @@ async function autoReply(uid, uname, text, medalLevel = 0, medalName = '', isKey
       ? `\n【已解析的搜索对象】${searchEntity}。仅使用这个由当前发言者明确提及的对象进行查证。`
       : '\n【搜索对象限制】当前弹幕未能唯一确定对象；只能从 same_user 上下文中的唯一明确作品名补全，否则先向水友澄清，不得借用 other_viewer 的作品名。';
     const ctxLine = liveCtxLine();
-    const searchTask = needSearch
+    const forceSearch = needSearch && !!searchEntity;
+    const searchTask = forceSearch
       ? buildSearchReplyTask(task, ctxLine, searchEntityHint, wsState.roomTitle || ROOM_ID)
       : '';
+    const clarificationTask = needSearch && !searchEntity
+      ? buildUnresolvedSearchReplyTask(task, ctxLine, searchEntityHint, wsState.roomTitle || ROOM_ID)
+      : '';
+    const requestTask = needSearch
+      ? (forceSearch ? searchTask : clarificationTask)
+      : task + ctxLine;
 
     pushLog('req', `[AI] ${viaAt ? '@我' : isKeyword ? '关键词' : '回复'} ${uname}${medalLevel ? `(牌${medalLevel})` : ''}${guardLevel > 0 ? '(大航海)' : ''}[${tier === 'boss' ? '老板' : tier === 'veteran' ? '老粉' : '普通'}]: ${text}` + (ctx.lines.length ? `（带上 ${ctx.lines.length} 条上下文）` : ''));
 
-    const callRes = await callDeepSeekText(needSearch ? searchTask : task + ctxLine, AI_PERSONA, needSearch, replyPolicy);
+    const callRes = await callDeepSeekText(requestTask, AI_PERSONA, forceSearch, replyPolicy);
     let reply = callRes.text;
     if (callRes.searched) pushLog('search', `[AI] 联网查证: ${text.slice(0, 20)}`);
     // 答不上来就先去查，不要直接说不知道
-    if (!callRes.searched && /不知道|不清楚|不了解|没法确认|无法确定|没听说过/.test(reply)) {
+    if (forceSearch && !callRes.searched && /不知道|不清楚|不了解|没法确认|无法确定|没听说过/.test(reply)) {
       pushLog('req', '[AI] 回复是「不知道」，改为联网查一次');
       const searched = await callDeepSeekText(
         searchTask + '\n【重要】不要直接说不知道，先联网搜索再回答，一句话不超过 30 字；如果确实查不到，就说「我查了没查到」。',
