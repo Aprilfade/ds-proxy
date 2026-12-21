@@ -43,6 +43,28 @@ assert.match(ordinaryPolicy, /普通水友/);
 assert.match(veteranPolicy, /老粉/);
 assert.match(veteranPolicy, /只有 same_user 可作为本人经历或省略指代的证据/);
 assert.match(ordinaryPolicy, /逐条依据 JSON 中的 relation 和 speaker 区分本人/);
+const assistantHistoryStart = source.indexOf('const ASSISTANT_REPLY_HISTORY_TTL_MS =');
+const assistantHistoryEnd = source.indexOf('function sendReplyChunks', assistantHistoryStart);
+assert.ok(assistantHistoryStart >= 0 && assistantHistoryEnd > assistantHistoryStart, '找不到逐用户 assistant 回复历史');
+const assistantHistory = new vm.Script(
+  source.slice(assistantHistoryStart, assistantHistoryEnd) +
+    String.fromCharCode(10) +
+    '({ assistantReplyHistory, rememberAssistantReply, getRecentAssistantReplies })',
+  { filename: 'proxy-fix.js:assistantReplyHistory' }
+).runInNewContext();
+const history = assistantHistory.assistantReplyHistory;
+assert.equal(assistantHistory.rememberAssistantReply(history, 'uid-a', '第一条回复', 1000), true);
+assert.equal(assistantHistory.rememberAssistantReply(history, 'uid-a', '第二条回复', 2000), true);
+assert.equal(assistantHistory.rememberAssistantReply(history, 'uid-a', '第三条回复', 3000), true);
+assert.deepEqual(JSON.parse(JSON.stringify(assistantHistory.getRecentAssistantReplies(history, 'uid-a', 3000).map(entry => entry.text))), [
+  '第二条回复', '第三条回复'
+], '只保留同一用户最近两条成功回复');
+assert.deepEqual(assistantHistory.getRecentAssistantReplies(history, 'uid-b', 3000), [], '不同 uid 之间必须隔离');
+assert.equal(assistantHistory.rememberAssistantReply(history, '', '无 uid 回复', 3000), false, '无 uid 不记录，避免身份串线');
+assert.equal(assistantHistory.rememberAssistantReply(history, '0', '游客 uid 回复', 3000), false, '零 uid 不记录');
+assert.deepEqual(assistantHistory.getRecentAssistantReplies(history, 'uid-a', 183001), [], '超过三分钟的回复必须过期');
+assert.equal(history.has('uid-a'), false, '读取过期历史后应清理该用户缓存');
+
 const contextStart = source.indexOf('function buildReplyContext(');
 const contextEnd = source.indexOf('// ===== 粉丝档位', contextStart);
 assert.ok(contextStart >= 0 && contextEnd > contextStart, '找不到 buildReplyContext');
@@ -55,7 +77,9 @@ const buildContext = new vm.Script(
     { uid: 'current-1', uname: '小明', text: '我之前问过那个游戏', t: Date.now() - 150000 },
     { uid: 'current-1', uname: '小明', text: '现在有答案了吗？', t: Date.now() }
   ],
-  Date
+  Date,
+  assistantReplyHistory: history,
+  getRecentAssistantReplies: assistantHistory.getRecentAssistantReplies
 });
 const mixedContext = buildContext('current-1', '小明', '现在有答案了吗？');
 assert.equal(mixedContext.sameUser, false);
@@ -72,8 +96,11 @@ const buildRecentMixedContext = new vm.Script(
     { uid: 'current-2', uname: '小李', text: '我也在说这个', t: Date.now() - 60000 },
     { uid: 'current-2', uname: '小李', text: '那这个呢？', t: Date.now() }
   ],
-  Date
+  Date,
+  assistantReplyHistory: history,
+  getRecentAssistantReplies: assistantHistory.getRecentAssistantReplies
 });
+assistantHistory.rememberAssistantReply(history, 'current-2', '刚才我提到第一个选项', Date.now() - 5000);
 const mixedRecentContext = buildRecentMixedContext('current-2', '小李', '那这个呢？');
 assert.equal(mixedRecentContext.sameUser, true, '存在本人近期发言时仍应标记 sameUser');
 assert.deepEqual(JSON.parse(JSON.stringify(mixedRecentContext.lines.map(entry => [entry.speaker, entry.relation]))), [
@@ -83,6 +110,13 @@ assert.deepEqual(JSON.parse(JSON.stringify(mixedRecentContext.lines.map(entry =>
 const mixedPolicy = rules.buildReplyPolicyPrompt('fan', 0, 0);
 assert.match(mixedPolicy, /只有 same_user 可作为本人经历或省略指代的证据/);
 assert.match(mixedPolicy, /other_viewer 仅作公共话题背景/);
+assert.match(mixedPolicy, /assistant 仅用于理解对话指代/);
+assert.match(mixedPolicy, /不是事实来源/);
+const assistantOnlyContext = buildRecentMixedContext('current-2', '小李', '那这个呢？');
+assert.ok(assistantOnlyContext.lines.some(entry => entry.relation === 'assistant' && entry.text === '刚才我提到第一个选项'));
+assert.match(rules.buildReplyContinuityHint('那第二个呢？', assistantOnlyContext), /近期已发送回复/);
+assert.match(rules.buildReplyContinuityHint('那第二个呢？', assistantOnlyContext), /不代表事实已核实/);
+assert.equal(JSON.parse(rules.serializeReplyContextEntry({ speaker: '鱼鱼猫', text: '刚才说的', relation: 'assistant' })).relation, 'assistant');
 
 assert.match(bossPolicy, /总督/);
 assert.match(bossPolicy, /不跪舔/);
