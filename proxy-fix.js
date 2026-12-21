@@ -4624,6 +4624,16 @@ app.get('/api/bans', async (req, res) => {
   });
 });
 
+function findPendingUnbanForManual(items, tuid, recordId) {
+  if (recordId) {
+    return items.find(item => String(item.recordId) === String(recordId)) || null;
+  }
+  if (tuid) {
+    return items.find(item => String(item.tuid) === String(tuid)) || null;
+  }
+  return null;
+}
+
 // 手动解禁：传 tuid 或 recordId 都行
 app.post('/api/unban', async (req, res) => {
   bansCache.at = 0;
@@ -4633,10 +4643,7 @@ app.post('/api/unban', async (req, res) => {
     let uname = '';
     let uid = String(tuid || '');
 
-    const item = pendingUnbans.find(x =>
-      (recordId && String(x.recordId) === String(recordId)) ||
-      (tuid && String(x.tuid) === String(tuid))
-    );
+    const item = findPendingUnbanForManual(pendingUnbans, tuid, recordId);
     if (item) { id = item.recordId; uname = item.uname || ''; uid = uid || String(item.tuid || ''); }
 
     // 名字一定要拿到真实昵称：优先按 uid 查，其次按记录 id 查，绝不拿 uid 当名字播报
