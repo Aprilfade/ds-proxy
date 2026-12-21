@@ -24,6 +24,10 @@ try {
   assert.deepEqual(restored.stats.words, sample.stats.words);
   assert.equal(restored.stats.danmu, 3);
   assert.deepEqual(restored.usage, sample.usage, 'AI 用量必须随检查点恢复');
+  const invalidUsage = { ...sample, usage: 'invalid' };
+  assert.throws(() => require('../session-checkpoint').validateSnapshot(invalidUsage, '12345'), /检查点用量对象无效/);
+  const negativeUsage = { ...sample, usage: { ...sample.usage, cost: -1 } };
+  assert.throws(() => require('../session-checkpoint').validateSnapshot(negativeUsage, '12345'), /检查点用量字段无效/);
   const legacy = { ...sample }; delete legacy.usage;
   writeCheckpoint(dir, legacy);
   assert.deepEqual(readCheckpoint(dir, '12345').usage, { calls: 0, in: 0, out: 0, cost: 0 }, '旧版检查点缺少用量字段时应兼容为零');
