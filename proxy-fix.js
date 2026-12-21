@@ -1481,7 +1481,9 @@ function buildEnvPrompt() {
   const timeStr = new Date().toLocaleString('zh-CN', {
     timeZone: 'Asia/Shanghai', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long', hour: '2-digit', minute: '2-digit'
   });
-  return `\n\n【环境信息】当前真实时间：${timeStr}。输出必须是一条可直接发送的直播弹幕，最多40字。事实问题必须以可靠搜索结果为依据；没有查到可靠信息就坦诚说明，不得猜测。`;
+  return `
+
+【环境信息】当前真实时间：${timeStr}。输出必须是一条可直接发送的直播弹幕，最多40字。事实问题必须以可靠搜索结果为依据；没有查到可靠信息就坦诚说明，不得猜测。`;
 }
 
 // 调 DeepSeek，拿一段纯文本（非流式）
