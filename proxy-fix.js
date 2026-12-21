@@ -2398,7 +2398,7 @@ function parsePackets(buf, depth = 0) {
     else if (json.cmd === 'PREPARING') {
       wsState.liveStatus = 0;
       finalizeSessionStats('下播');
-      liveCtx.updatedAt = 0;
+      clearLiveContext(liveCtx);
       clearScExempt('本场直播结束');
       pushLog('req', '[弹幕] 本场直播已结束（开播状态 → 未开播）');
       pauseAllFeatures();
@@ -2406,6 +2406,7 @@ function parsePackets(buf, depth = 0) {
     else if (json.cmd === 'ROOM_BLOCK_MSG') onRoomBlock(json);
     else if (json.cmd === 'LIVE') {
       wsState.liveStatus = 1;
+      clearLiveContext(liveCtx);
       clearScExempt('新一场直播开始');
       pushLog('req', '[弹幕] 本场直播已开始（开播状态 → 直播中）');
       resumeFeatures();
@@ -2848,7 +2849,7 @@ async function startDanmuWatch() {
 // 不限制格式：数字、短号、甚至整条直播间链接都行，只要求非空
 async function switchRoom(newRoomId) {
   finalizeSessionStats('换房间');
-  liveCtx.game = ''; liveCtx.topics = ''; liveCtx.memes = []; liveCtx.updatedAt = 0;
+  clearLiveContext(liveCtx);
   let id = String(newRoomId == null ? '' : newRoomId).trim();
   if (!id) throw new Error('房间号不能为空');
   // 顺手支持整条链接：https://live.bilibili.com/31511973?xxx -> 31511973
@@ -3663,6 +3664,15 @@ async function checkCookieHealth() {
 // ====== 本场语境：让回复知道现在在聊什么（主要目的：回复更贴） ======
 const LIVE_CONTEXT_TTL_MS = 10 * 60 * 1000;
 const liveCtx = { game: "", topics: "", memes: [], updatedAt: 0 };
+
+function clearLiveContext(context) {
+  if (!context || typeof context !== 'object') return;
+  context.game = '';
+  context.topics = '';
+  context.memes = [];
+  context.updatedAt = 0;
+  return context;
+}
 
 function filterRecentLiveContextEntries(entries, now = Date.now()) {
   if (!Array.isArray(entries)) return [];
