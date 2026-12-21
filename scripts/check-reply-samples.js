@@ -60,9 +60,9 @@ const buildContext = new vm.Script(
 const mixedContext = buildContext('current-1', '小明', '现在有答案了吗？');
 assert.equal(mixedContext.sameUser, false);
 assert.deepEqual(JSON.parse(JSON.stringify(mixedContext.lines.map(entry => [entry.speaker, entry.relation]))), [
-  ['小红', 'otherViewer'],
-  ['小明', 'sameUser']
-]);
+  ['小明', 'sameUser'],
+  ['小红', 'otherViewer']
+], '混合上下文必须按时间从旧到新排序');
 const buildRecentMixedContext = new vm.Script(
   source.slice(contextStart, contextEnd) + String.fromCharCode(10) + 'buildReplyContext',
   { filename: 'proxy-fix.js:buildReplyContext-mixed' }
