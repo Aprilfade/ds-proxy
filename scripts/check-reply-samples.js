@@ -36,12 +36,12 @@ const code = source.slice(tierStart, tierEnd) + '\n' +
 const rules = new vm.Script(code, { filename: 'proxy-fix.js:reply-routing' })
   .runInNewContext({ STARTUP_CFG: { bossUids: ['boss-sample'] } });
 
-const ordinaryPolicy = rules.buildReplyPolicyPrompt('fan', 0, 0, false);
-const veteranPolicy = rules.buildReplyPolicyPrompt('veteran', 30, 0, true);
-const bossPolicy = rules.buildReplyPolicyPrompt('boss', 0, 1, false);
+const ordinaryPolicy = rules.buildReplyPolicyPrompt('fan', 0, 0);
+const veteranPolicy = rules.buildReplyPolicyPrompt('veteran', 30, 0);
+const bossPolicy = rules.buildReplyPolicyPrompt('boss', 0, 1);
 assert.match(ordinaryPolicy, /普通水友/);
 assert.match(veteranPolicy, /老粉/);
-assert.match(veteranPolicy, /自己的近期发言/);
+assert.match(veteranPolicy, /只有 same_user 可作为本人经历或省略指代的证据/);
 assert.match(ordinaryPolicy, /逐条依据 JSON 中的 relation 和 speaker 区分本人/);
 const contextStart = source.indexOf('function buildReplyContext(');
 const contextEnd = source.indexOf('// ===== 粉丝档位', contextStart);
@@ -60,9 +60,29 @@ const buildContext = new vm.Script(
 const mixedContext = buildContext('current-1', '小明', '现在有答案了吗？');
 assert.equal(mixedContext.sameUser, false);
 assert.deepEqual(JSON.parse(JSON.stringify(mixedContext.lines.map(entry => [entry.speaker, entry.relation]))), [
-  ['小红', 'otherViewer'],
-  ['小明', 'sameUser']
-]);
+  ['小明', 'sameUser'],
+  ['小红', 'otherViewer']
+], '混合上下文必须按时间从旧到新排序');
+const buildRecentMixedContext = new vm.Script(
+  source.slice(contextStart, contextEnd) + String.fromCharCode(10) + 'buildReplyContext',
+  { filename: 'proxy-fix.js:buildReplyContext-mixed' }
+).runInNewContext({
+  danmuFeed: [
+    { uid: 'other-2', uname: '小红', text: '公共话题背景', t: Date.now() - 30000 },
+    { uid: 'current-2', uname: '小李', text: '我也在说这个', t: Date.now() - 60000 },
+    { uid: 'current-2', uname: '小李', text: '那这个呢？', t: Date.now() }
+  ],
+  Date
+});
+const mixedRecentContext = buildRecentMixedContext('current-2', '小李', '那这个呢？');
+assert.equal(mixedRecentContext.sameUser, true, '存在本人近期发言时仍应标记 sameUser');
+assert.deepEqual(JSON.parse(JSON.stringify(mixedRecentContext.lines.map(entry => [entry.speaker, entry.relation]))), [
+  ['小李', 'sameUser'],
+  ['小红', 'otherViewer']
+], '本人上下文存在时仍应保留少量公共讨论，并按时间顺序标记来源');
+const mixedPolicy = rules.buildReplyPolicyPrompt('fan', 0, 0);
+assert.match(mixedPolicy, /只有 same_user 可作为本人经历或省略指代的证据/);
+assert.match(mixedPolicy, /other_viewer 仅作公共话题背景/);
 
 assert.match(bossPolicy, /总督/);
 assert.match(bossPolicy, /不跪舔/);
