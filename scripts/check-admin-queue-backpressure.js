@@ -122,6 +122,17 @@ const code = source.slice(start, end);
   assert.match(source, /const criticalQueueDrained = await drainCriticalAdminQueueOnShutdown\(\);[\s\S]{0,220}if \(!criticalQueueDrained\)[\s\S]{0,180}process\.exitCode = 1;/,
     '关键队列排空超时必须导致非零退出');
 
+  assert.match(source, /adminCurrentTask = \{ label, critical: item\.critical, startedAt \}/,
+    '队列必须跟踪当前执行任务');
+  assert.match(source, /关键场控任务积压：/,
+    '关键任务达到积压阈值时必须产生告警');
+  assert.match(source, /未完成任务诊断：/,
+    '退出排空超时必须输出任务诊断');
+  assert.match(source, /已等待 \\d\+ms 才开始执行/,
+    '长时间等待任务必须留下耗时诊断');
+  assert.match(source, /执行耗时 \\d\+ms/,
+    '长时间执行任务必须留下耗时诊断');
+
   console.log('✓ 队列背压：互动容量上限、关键场控保留、关键任务 FIFO 通过');
   console.log('✓ 队列恢复：单个任务失败后后续任务继续执行');
 })().catch(error => { console.error(error); process.exitCode = 1; });
