@@ -10,6 +10,9 @@ const { setTimeout: delay } = require('node:timers/promises');
 const port = Number(process.env.PORT || 9981);
 const baseUrl = 'http://127.0.0.1:' + port;
 const danmuLogDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-proxy-integration-danmu-'));
+const failureDate = new Date();
+const failureDay = `${failureDate.getFullYear()}-${String(failureDate.getMonth() + 1).padStart(2, '0')}-${String(failureDate.getDate()).padStart(2, '0')}`;
+fs.mkdirSync(path.join(danmuLogDir, `danmu-${failureDay}.jsonl`));
 
 async function requestJson(route, body) {
   const response = await fetch(baseUrl + route, body === undefined ? undefined : {
@@ -103,7 +106,7 @@ async function assertSseHeartbeat(route) {
     await requestJson('/api/settings');
     console.log('✓ SSE：Dashboard 日志流与弹幕流响应头、心跳、客户端断开恢复通过');
 
-    // 存档目录故意指向当前 Node 可执行文件（不是目录），模拟异步 appendFile ENOTDIR。
+    // 当日 JSONL 文件路径预置为目录，模拟同步 appendFileSync 的 EISDIR。
     await requestJson('/api/settings', {
       enableDanmuLog: true,
       enableAutoBan: false,
@@ -114,7 +117,7 @@ async function assertSseHeartbeat(route) {
       enableDanmuWatch: false
     });
     await requestJson('/debug/danmu', { uid: '990099', uname: '存档写入失败测试', text: 'archive-write-failure' });
-    await waitUntil(async () => output.includes('[存档] 写入失败'), '存档异步写入失败没有产生可观测日志');
+    await waitUntil(async () => output.includes('[存档] 写入失败'), '存档同步写入失败没有产生可观测日志');
     assert(output.includes('ENOTDIR') || output.includes('EISDIR'), '存档写入错误没有记录明确错误码');
     await requestJson('/api/settings', { enableDanmuLog: false });
     assert((await requestJson('/api/settings')).enableDanmuLog === false, '存档写入失败影响了主 API');
