@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { createPendingTaskDedupe } = require('../admin-pending-task-dedupe');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
 const start = source.indexOf('const adminQueue = [];');
@@ -15,7 +16,7 @@ const code = source.slice(start, end);
   const logs = [];
   const executed = [];
   const sandbox = {
-    Set, Array, Error,
+    Set, Array, Error, createPendingTaskDedupe, createPendingTaskDedupe,
     shutdownRequested: false,
     pushLog: (type, message) => logs.push(message),
     sleep: async () => {},
@@ -42,7 +43,7 @@ const code = source.slice(start, end);
 
   // 非关键但显式标记 priority 的任务也必须 FIFO。
   const prioritySandbox = {
-    Set, Array, Error,
+    Set, Array, Error, createPendingTaskDedupe, createPendingTaskDedupe,
     shutdownRequested: false,
     pushLog: (type, message) => logs.push(message),
     sleep: async () => {},
@@ -58,7 +59,7 @@ const code = source.slice(start, end);
 
   // 关键处罚不能被先到达的非关键优先播报挡在后面；三个优先级分别保持 FIFO。
   const tierSandbox = {
-    Set, Array, Error,
+    Set, Array, Error, createPendingTaskDedupe,
     shutdownRequested: false,
     pushLog: (type, message) => logs.push(message),
     sleep: async () => {},
@@ -77,7 +78,7 @@ const code = source.slice(start, end);
 
   // 单独创建空队列，验证任务异常不会卡死后续任务。
   const sandbox2 = {
-    Set, Array, Error,
+    Set, Array, Error, createPendingTaskDedupe,
     shutdownRequested: false,
     pushLog: (type, message) => logs.push(message),
     sleep: async () => {},
@@ -92,7 +93,7 @@ const code = source.slice(start, end);
 
   // 退出时丢弃尚未发送的普通互动，但必须排空已入队的关键场控任务。
   const shutdownSandbox = {
-    Set, Array, Error, Date,
+    Set, Array, Error, createPendingTaskDedupe, Date,
     shutdownRequested: false,
     pushLog: (type, message) => logs.push(message),
     sleep: async ms => new Promise(resolve => setTimeout(resolve, ms)),

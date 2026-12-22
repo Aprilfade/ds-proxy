@@ -34,6 +34,7 @@ const { replaceCheckpointBlock } = require('./checkpoint-room-block');
 const { setPendingEcho, takeExpiredPendingEcho } = require('./pending-echo-cache');
 const { persistCheckpointWithRetry } = require('./shutdown-checkpoint');
 const { createBoundedDanmuLogWriter } = require('./danmu-log-writer');
+const { createPendingTaskDedupe } = require('./admin-pending-task-dedupe');
 
 // 集成测试模式：只在独立测试进程启用，禁止读取/写入运行时文件或访问外部服务。
 const UI_INTEGRATION_TEST = process.env.UI_INTEGRATION_TEST === '1';
@@ -1424,6 +1425,14 @@ const adminQueue = [];
 let adminBusy = false;
 const ADMIN_INTERACTION_QUEUE_LIMIT = 100;
 const CRITICAL_ADMIN_TASKS = new Set(['禁言', '护主禁言', '发送警告', '护主警告']);
+const pendingCriticalTaskDedupe = createPendingTaskDedupe();
+
+function enqueueDedupedCriticalTask(label, task, dedupeKey) {
+  return pendingCriticalTaskDedupe.enqueue(dedupeKey, wrapTask =>
+    enqueueAdminTask(label, wrapTask(task), true)
+  );
+}
+
 
 function enqueueAdminTask(label, task, priority = false) {
   if (shutdownRequested) {
@@ -2169,9 +2178,9 @@ function handleViolation(identifier, uid, uname, content, source = 'gui', dry = 
   }
 
   const durationMs = dur;
-  enqueueAdminTask('禁言', () => banUser1Hour(uid, uname, content, durationMs).then(ok => {
+  enqueueDedupedCriticalTask('禁言', () => banUser1Hour(uid, uname, content, durationMs).then(ok => {
     if (ok) { rec.unbanAt = Date.now() + durationMs; saveViolations(); }
-  }), true);
+  }), `mute:moderation:${String(uid)}:${durationMs}`);
   pushLog('error', `[场控/${source}] 第${plan.count}次违规${plan.observing ? '（观察期内）' : ''} -> ${step.label} | 用户:${uname}(${uid || '?'}) | 内容:${content}`);
   return 'banned';
 }
@@ -2404,7 +2413,7 @@ function registerAttack(uid, uname, text, word) {
     return;
   }
 
-  enqueueAdminTask('护主禁言', () => banUser1Hour(uid, uname, text, dur), true);
+  enqueueDedupedCriticalTask('护主禁言', () => banUser1Hour(uid, uname, text, dur), `mute:protect:${String(uid)}:${dur}`);
   pushLog('error', `[护主] ${uname} 第 ${round} 次攻击主播 → ${step.label}（${word}）：${text.slice(0, 24)}`);
 }
 
