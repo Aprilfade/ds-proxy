@@ -118,6 +118,10 @@ const code = source.slice(start, end);
   assert.ok(logs.some(line => line.includes('关键场控队列已排空')),
     '成功排空关键任务应留下可诊断日志');
 
+  // 超时不能被 shutdown 调用方忽略；源码必须将未排空状态转为非零退出。
+  assert.match(source, /const criticalQueueDrained = await drainCriticalAdminQueueOnShutdown\(\);[\s\S]{0,220}if \(!criticalQueueDrained\)[\s\S]{0,180}process\.exitCode = 1;/,
+    '关键队列排空超时必须导致非零退出');
+
   console.log('✓ 队列背压：互动容量上限、关键场控保留、关键任务 FIFO 通过');
   console.log('✓ 队列恢复：单个任务失败后后续任务继续执行');
 })().catch(error => { console.error(error); process.exitCode = 1; });
