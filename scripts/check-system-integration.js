@@ -3,10 +3,13 @@
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
+const os = require('node:os');
+const fs = require('node:fs');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const port = Number(process.env.PORT || 9981);
 const baseUrl = 'http://127.0.0.1:' + port;
+const danmuLogDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-proxy-integration-danmu-'));
 
 async function requestJson(route, body) {
   const response = await fetch(baseUrl + route, body === undefined ? undefined : {
@@ -78,7 +81,7 @@ async function assertSseHeartbeat(route) {
       ...process.env,
       PORT: String(port),
       HTTPS_PORT: '0',
-      DANMU_LOG_DIR: process.execPath,
+      DANMU_LOG_DIR: danmuLogDir,
       PROXY_DRY_RUN: '1',
       UI_INTEGRATION_TEST: '1',
       DEBUG_DANMU: '1',
@@ -206,6 +209,7 @@ async function assertSseHeartbeat(route) {
     let portReleased = false;
     try { await fetch(baseUrl + '/api/settings'); } catch { portReleased = true; }
     assert.equal(portReleased, true, '优雅退出后 HTTP 端口仍可访问');
+    fs.rmSync(danmuLogDir, { recursive: true, force: true });
     console.log('✓ 优雅退出：SIGTERM 幂等收尾、正常退出码与 HTTP 端口释放通过');
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
