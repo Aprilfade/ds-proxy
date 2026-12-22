@@ -712,7 +712,7 @@ function appendDanmuLog(entry) {
     const d = new Date(entry.t);
     const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const file = path.join(DANMU_LOG_DIR, `danmu-${day}.jsonl`);
-    const accepted = danmuLogWriter.append(file, JSON.stringify(entry) + '\\n');
+    const accepted = danmuLogWriter.append(file, JSON.stringify(entry) + '\n');
     if (!accepted) {
       reportDanmuLogWriteError(danmuLogWriter.lastError || new Error('存档待写队列已满且落盘失败'));
       process.exitCode = 1;
