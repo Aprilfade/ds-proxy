@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { createPendingUnbanPersistence } = require('../pending-unban-persistence');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
 const start = source.indexOf('const unbanTimers = new Map();');
@@ -11,7 +12,7 @@ const end = source.indexOf('async function unbanByRecord', start);
 assert.ok(start >= 0 && end > start, '找不到解禁幂等协调器');
 
 const cleared = [];
-const sandbox = { Map, Set, clearTimeout: timer => cleared.push(timer) };
+const sandbox = { Map, Set, clearTimeout: timer => cleared.push(timer), createPendingUnbanPersistence };
 const guard = new vm.Script(source.slice(start, end) +
   '\n;({ unbanTimers, beginUnban, finishUnban, unbanInFlight, unbanCompleted })')
   .runInNewContext(sandbox);
@@ -71,7 +72,7 @@ assert.match(unbanBody, /persistUnbanOutcome\(item, succeeded\)/, '解禁流程�
 assert.doesNotMatch(unbanBody, /pendingUnbans = pendingUnbans\.filter/, '解禁失败时不得无条件删除待处理记录');
 
 const atomicStart = source.indexOf('function writeFileAtomically');
-const atomicEnd = source.indexOf('function savePendingUnbans', atomicStart);
+const atomicEnd = source.indexOf('const pendingUnbanPersistence', atomicStart);
 assert.ok(atomicStart >= 0 && atomicEnd > atomicStart, '找不到解禁状态原子写入函数');
 const os = require('node:os');
 const atomicDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-proxy-unban-atomic-'));
@@ -111,8 +112,13 @@ try {
 
   const saveStart = source.indexOf('function savePendingUnbans');
   const saveEnd = source.indexOf('async function fetchSilentPage', saveStart);
-  assert.match(source.slice(saveStart, saveEnd), /writeFileAtomically\(BAN_STATE_FILE/,
-    '待解禁状态保存必须使用原子写入');
+  assert.match(source.slice(saveStart, saveEnd), /pendingUnbanPersistence\.save\(\)/,
+    '待解禁状态保存必须经过可重试持久化控制器');
+  const persistenceStart = source.indexOf('const pendingUnbanPersistence =');
+  const persistenceEnd = source.indexOf('function savePendingUnbans', persistenceStart);
+  assert.ok(persistenceStart >= 0 && persistenceEnd > persistenceStart, '必须定义待解禁持久化控制器');
+  assert.match(source.slice(persistenceStart, persistenceEnd), /write:\s*\(\)\s*=>\s*writeFileAtomically\(BAN_STATE_FILE/,
+    '持久化控制器必须将原子写盘作为实际写入操作');
 } finally {
   fs.rmSync(atomicDir, { recursive: true, force: true });
 }
