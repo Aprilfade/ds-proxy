@@ -30,6 +30,7 @@ const { fetchBufferWithTimeout } = require('./scripts/fetch-buffer-timeout');
 const { writeCheckpoint, readCheckpoint, removeCheckpoint, recordViolationStats, recordSessionUsage, createEmptySessionUsage } = require('./session-checkpoint');
 const { createReportRetryController } = require('./report-retry');
 const { createPendingUnbanPersistence } = require('./pending-unban-persistence');
+const { setPendingEcho, takeExpiredPendingEcho } = require('./pending-echo-cache');
 const { persistCheckpointWithRetry } = require('./shutdown-checkpoint');
 
 // 集成测试模式：只在独立测试进程启用，禁止读取/写入运行时文件或访问外部服务。
@@ -1497,11 +1498,8 @@ function normEcho(s) { return String(s || "").replace(/[\s\p{P}\p{S}]/gu, "").sl
 function markEchoSent(text) {
   const k = normEcho(text);
   if (!k) return;
-  pendingEcho.set(k, { at: Date.now(), text });
-  if (pendingEcho.size > 100) {
-    const now = Date.now();
-    for (const [key, v] of pendingEcho) if (now - v.at > 60000) pendingEcho.delete(key);
-  }
+  // 硬容量上限始终生效；高并发发送时淘汰最早的待确认项，避免短时间突发绕过容量限制。
+  setPendingEcho(pendingEcho, k, { at: Date.now(), text }, 100);
 }
 
 function markEchoSeen(text) {
@@ -1515,9 +1513,7 @@ function markEchoSeen(text) {
 }
 echoWatchTimer = setInterval(() => {
   const now = Date.now();
-  for (const [k, v] of pendingEcho) {
-    if (now - v.at < 6000) continue;
-    pendingEcho.delete(k);
+  for (const { value: v } of takeExpiredPendingEcho(pendingEcho, now, 6000)) {
     sendStats.silent++;
     pushLog("error", `[弹幕] 发出去了但房间没回显（可能被审核吞掉）：${String(v.text).slice(0, 30)}`);
   }
