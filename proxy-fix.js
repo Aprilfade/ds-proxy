@@ -2180,7 +2180,7 @@ function handleViolation(identifier, uid, uname, content, source = 'gui', dry = 
   const durationMs = dur;
   enqueueDedupedCriticalTask('禁言', () => banUser1Hour(uid, uname, content, durationMs).then(ok => {
     if (ok) { rec.unbanAt = Date.now() + durationMs; saveViolations(); }
-  }), `mute:${String(uid)}:${durationMs}`);
+  }), `mute:moderation:${String(uid)}:${durationMs}`);
   pushLog('error', `[场控/${source}] 第${plan.count}次违规${plan.observing ? '（观察期内）' : ''} -> ${step.label} | 用户:${uname}(${uid || '?'}) | 内容:${content}`);
   return 'banned';
 }
@@ -2413,7 +2413,7 @@ function registerAttack(uid, uname, text, word) {
     return;
   }
 
-  enqueueDedupedCriticalTask('护主禁言', () => banUser1Hour(uid, uname, text, dur), `mute:${String(uid)}:${dur}`);
+  enqueueDedupedCriticalTask('护主禁言', () => banUser1Hour(uid, uname, text, dur), `mute:protect:${String(uid)}:${dur}`);
   pushLog('error', `[护主] ${uname} 第 ${round} 次攻击主播 → ${step.label}（${word}）：${text.slice(0, 24)}`);
 }
 
