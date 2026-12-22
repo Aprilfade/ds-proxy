@@ -128,9 +128,9 @@ const code = source.slice(start, end);
     '关键任务达到积压阈值时必须产生告警');
   assert.match(source, /未完成任务诊断：/,
     '退出排空超时必须输出任务诊断');
-  assert.match(source, /已等待 \\d+ms 才开始执行/,
+  assert.ok(source.includes('已等待 ${waitMs}ms 才开始执行'),
     '长时间等待任务必须留下耗时诊断');
-  assert.match(source, /执行耗时 \\d+ms/,
+  assert.ok(source.includes('执行耗时 ${durationMs}ms'),
     '长时间执行任务必须留下耗时诊断');
 
   console.log('✓ 队列背压：互动容量上限、关键场控保留、关键任务 FIFO 通过');
