@@ -30,6 +30,7 @@ const { fetchBufferWithTimeout } = require('./scripts/fetch-buffer-timeout');
 const { writeCheckpoint, readCheckpoint, removeCheckpoint, recordViolationStats, recordSessionUsage, createEmptySessionUsage } = require('./session-checkpoint');
 const { createReportRetryController } = require('./report-retry');
 const { createPendingUnbanPersistence } = require('./pending-unban-persistence');
+const { replaceCheckpointBlock } = require('./checkpoint-room-block');
 const { setPendingEcho, takeExpiredPendingEcho } = require('./pending-echo-cache');
 const { persistCheckpointWithRetry } = require('./shutdown-checkpoint');
 
@@ -798,6 +799,8 @@ function scheduleFailedReportRetry(target, reason) {
 
 function restoreSessionCheckpoint() {
   const roomId = String(ROOM_ID);
+  // 只有当前监听房间可能写入检查点；切房时替换旧标记，避免失败房间 ID 长期累积。
+  replaceCheckpointBlock(checkpointBlockedRooms, roomId, false);
   try {
     const checkpoint = readCheckpoint(REPORTS_DIR, roomId);
     if (!checkpoint) {
@@ -813,7 +816,7 @@ function restoreSessionCheckpoint() {
         checkpointBlockedRooms.delete(roomId);
         pushLog('req', `[复盘] 房间 ${roomId} 的检查点对应报告已发布，启动时已清理残留检查点`);
       } catch (cleanupError) {
-        checkpointBlockedRooms.add(roomId);
+        replaceCheckpointBlock(checkpointBlockedRooms, roomId, true);
         pushLog('error', `[复盘] 房间 ${roomId} 的报告已发布，但启动时清理残留检查点失败；已保留文件并禁止覆盖：${cleanupError.message}`);
       }
       return;
@@ -823,7 +826,7 @@ function restoreSessionCheckpoint() {
     checkpointBlockedRooms.delete(roomId);
     pushLog('req', `[复盘] 已恢复房间 ${roomId} 的未完成场次：弹幕 ${s.danmu} 条 / ${s.userCounts.size} 人`);
   } catch (error) {
-    checkpointBlockedRooms.add(roomId);
+    replaceCheckpointBlock(checkpointBlockedRooms, roomId, true);
     pushLog('error', `[复盘] 房间 ${roomId} 的检查点无法恢复，已保留原文件且禁止自动覆盖：${error.message}`);
   }
 }
