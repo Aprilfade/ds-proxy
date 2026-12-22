@@ -7360,7 +7360,11 @@ function shutdown(signal) {
     }
 
     // 先处理已经入队的关键场控，再关闭 HTTP 服务；退出期间拒绝新入队任务。
-    await drainCriticalAdminQueueOnShutdown();
+    const criticalQueueDrained = await drainCriticalAdminQueueOnShutdown();
+    if (!criticalQueueDrained) {
+      console.error('[系统] 关键场控队列未能在退出期限内排空；进程将以非零状态退出');
+      process.exitCode = 1;
+    }
     // 解禁 POST 可能正在等待 B 站响应；先等它完成并持久化结果，再关闭服务。
     // 超时则继续安全退出，未确认记录仍保留在本地队列供重启恢复。
     await waitForUnbansInFlightOnShutdown();
