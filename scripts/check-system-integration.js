@@ -3,10 +3,16 @@
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
+const os = require('node:os');
+const fs = require('node:fs');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const port = Number(process.env.PORT || 9981);
 const baseUrl = 'http://127.0.0.1:' + port;
+const danmuLogDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-proxy-integration-danmu-'));
+const failureDate = new Date();
+const failureDay = `${failureDate.getFullYear()}-${String(failureDate.getMonth() + 1).padStart(2, '0')}-${String(failureDate.getDate()).padStart(2, '0')}`;
+fs.mkdirSync(path.join(danmuLogDir, `danmu-${failureDay}.jsonl`));
 
 async function requestJson(route, body) {
   const response = await fetch(baseUrl + route, body === undefined ? undefined : {
@@ -78,7 +84,7 @@ async function assertSseHeartbeat(route) {
       ...process.env,
       PORT: String(port),
       HTTPS_PORT: '0',
-      DANMU_LOG_DIR: process.execPath,
+      DANMU_LOG_DIR: danmuLogDir,
       PROXY_DRY_RUN: '1',
       UI_INTEGRATION_TEST: '1',
       DEBUG_DANMU: '1',
@@ -100,7 +106,7 @@ async function assertSseHeartbeat(route) {
     await requestJson('/api/settings');
     console.log('✓ SSE：Dashboard 日志流与弹幕流响应头、心跳、客户端断开恢复通过');
 
-    // 存档目录故意指向当前 Node 可执行文件（不是目录），模拟异步 appendFile ENOTDIR。
+    // 当日 JSONL 文件路径预置为目录，模拟同步 appendFileSync 的 EISDIR。
     await requestJson('/api/settings', {
       enableDanmuLog: true,
       enableAutoBan: false,
@@ -111,7 +117,7 @@ async function assertSseHeartbeat(route) {
       enableDanmuWatch: false
     });
     await requestJson('/debug/danmu', { uid: '990099', uname: '存档写入失败测试', text: 'archive-write-failure' });
-    await waitUntil(async () => output.includes('[存档] 写入失败'), '存档异步写入失败没有产生可观测日志');
+    await waitUntil(async () => output.includes('[存档] 写入失败'), '存档同步写入失败没有产生可观测日志');
     assert(output.includes('ENOTDIR') || output.includes('EISDIR'), '存档写入错误没有记录明确错误码');
     await requestJson('/api/settings', { enableDanmuLog: false });
     assert((await requestJson('/api/settings')).enableDanmuLog === false, '存档写入失败影响了主 API');
@@ -202,10 +208,11 @@ async function assertSseHeartbeat(route) {
       throw new Error('SIGTERM 后服务未在 7 秒内完成优雅退出');
     }
     assert.equal(child.signalCode, null, '服务不应被信号直接杀死');
-    assert.equal(child.exitCode, 0, '服务收到 SIGTERM 后应以 exitCode=0 退出');
+    assert.equal(child.exitCode, 1, '存档写入失败后应在 SIGTERM 收尾时以非零状态退出');
     let portReleased = false;
     try { await fetch(baseUrl + '/api/settings'); } catch { portReleased = true; }
     assert.equal(portReleased, true, '优雅退出后 HTTP 端口仍可访问');
-    console.log('✓ 优雅退出：SIGTERM 幂等收尾、正常退出码与 HTTP 端口释放通过');
+    fs.rmSync(danmuLogDir, { recursive: true, force: true });
+    console.log('✓ 优雅退出：SIGTERM 幂等收尾、存档失败非零退出与 HTTP 端口释放通过');
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

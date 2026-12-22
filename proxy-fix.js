@@ -33,6 +33,7 @@ const { createPendingUnbanPersistence } = require('./pending-unban-persistence')
 const { replaceCheckpointBlock } = require('./checkpoint-room-block');
 const { setPendingEcho, takeExpiredPendingEcho } = require('./pending-echo-cache');
 const { persistCheckpointWithRetry } = require('./shutdown-checkpoint');
+const { createBoundedDanmuLogWriter } = require('./danmu-log-writer');
 
 // 集成测试模式：只在独立测试进程启用，禁止读取/写入运行时文件或访问外部服务。
 const UI_INTEGRATION_TEST = process.env.UI_INTEGRATION_TEST === '1';
@@ -684,6 +685,13 @@ const DANMU_LOG_DIR = process.env.DANMU_LOG_DIR
 const DANMU_KEEP_DAYS = Number(process.env.DANMU_KEEP_DAYS || 7); // 存档保留天数
 let lastDanmuLogWriteErrorAt = 0;
 let suppressedDanmuLogWriteErrors = 0;
+const danmuLogWriter = createBoundedDanmuLogWriter({
+  maxPending: 256,
+  appendFileSync: fs.appendFileSync,
+  onError: reportDanmuLogWriteError
+});
+let danmuLogFlushTimer = null;
+
 
 function reportDanmuLogWriteError(error) {
   const now = Date.now();
@@ -704,15 +712,23 @@ function appendDanmuLog(entry) {
     const d = new Date(entry.t);
     const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const file = path.join(DANMU_LOG_DIR, `danmu-${day}.jsonl`);
-    fs.appendFile(file, JSON.stringify(entry) + '\n', error => {
-      if (error) reportDanmuLogWriteError(error);
-    });
+    const accepted = danmuLogWriter.append(file, JSON.stringify(entry) + '\n');
+    if (!accepted) {
+      reportDanmuLogWriteError(danmuLogWriter.lastError || new Error('存档待写队列已满且落盘失败'));
+      process.exitCode = 1;
+    }
   } catch (error) {
     reportDanmuLogWriteError(error);
+    process.exitCode = 1;
   }
 }
 
 // 清理超过保留天数的存档
+danmuLogFlushTimer = setInterval(() => {
+  if (!danmuLogWriter.flush()) process.exitCode = 1;
+}, 250);
+if (danmuLogFlushTimer.unref) danmuLogFlushTimer.unref();
+
 function cleanupDanmuLogs() {
   try {
     if (!fs.existsSync(DANMU_LOG_DIR)) return;
@@ -7341,6 +7357,13 @@ function shutdown(signal) {
     await waitForUnbansInFlightOnShutdown();
     if (!pendingUnbanPersistence.flush(3)) {
       console.error('[系统] 待解禁队列最终写盘失败；旧文件已保留，进程将以非零状态退出');
+      process.exitCode = 1;
+    }
+
+    if (danmuLogFlushTimer) clearInterval(danmuLogFlushTimer);
+    danmuLogFlushTimer = null;
+    if (!danmuLogWriter.flush()) {
+      console.error('[系统] 弹幕存档最终写入失败；待写记录仍保留在内存中，进程将以非零状态退出');
       process.exitCode = 1;
     }
 
