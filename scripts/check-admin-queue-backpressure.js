@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { createPendingTaskDedupe } = require('../admin-pending-task-dedupe');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
 const start = source.indexOf('const adminQueue = [];');
@@ -15,7 +16,7 @@ const code = source.slice(start, end);
   const logs = [];
   const executed = [];
   const sandbox = {
-    Set, Array, Error,
+    Set, Array, Error, createPendingTaskDedupe,
     shutdownRequested: false,
     pushLog: (type, message) => logs.push(message),
     sleep: async () => {},
@@ -42,7 +43,7 @@ const code = source.slice(start, end);
 
   // 非关键但显式标记 priority 的任务也必须 FIFO。
   const prioritySandbox = {
-    Set, Array, Error,
+    Set, Array, Error, createPendingTaskDedupe,
     shutdownRequested: false,
     pushLog: (type, message) => logs.push(message),
     sleep: async () => {},
