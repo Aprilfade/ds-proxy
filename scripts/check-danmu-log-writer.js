@@ -32,7 +32,7 @@ const failing = createBoundedDanmuLogWriter({
 });
 failing.append('day.jsonl', '{"n":1}\n');
 assert.equal(failing.append('day.jsonl', '{"n":2}\n'), false);
-assert.equal(failing.pendingCount, 1);
+assert.equal(failing.pendingCount, 2);
 assert.equal(failing.lastError.code, 'ENOSPC');
 assert.deepEqual(errors, ['ENOSPC']);
 fail = false;
