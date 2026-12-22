@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { writeCheckpoint, readCheckpoint, removeCheckpoint } = require('../session-checkpoint');
+const { replaceCheckpointBlock } = require('../checkpoint-room-block');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
 const start = source.indexOf('function restoreSessionCheckpoint()');
@@ -47,6 +48,7 @@ try {
       return key === sessionKey ? { sessionKey, id: 'published-report' } : null;
     },
     checkpointBlockedRooms: blocked,
+    replaceCheckpointBlock,
     sessionStats: null,
     sessionUsage: { calls: 0, in: 0, out: 0, cost: 0 },
     pushLog(level, message) { logs.push({ level, message }); }
