@@ -1425,7 +1425,6 @@ async function aiReview(text, matchedWord) {
 const adminQueue = [];
 let adminBusy = false;
 let adminCurrentTask = null;
-let lastCriticalBacklogWarningLevel = 0;
 const ADMIN_INTERACTION_QUEUE_LIMIT = 100;
 const CRITICAL_ADMIN_TASKS = new Set(['禁言', '护主禁言', '发送警告', '护主警告']);
 const pendingCriticalTaskDedupe = createPendingTaskDedupe();
@@ -1467,13 +1466,11 @@ function enqueueAdminTask(label, task, priority = false) {
   }
   if (critical) {
     const criticalCount = adminQueue.filter(entry => entry.critical).length;
-    const warningLevel = Math.floor(criticalCount / 10);
-    if (warningLevel > lastCriticalBacklogWarningLevel) {
-      lastCriticalBacklogWarningLevel = warningLevel;
-      const snapshot = summarizeAdminQueue(adminQueue, adminCurrentTask);
-      pushLog('error', `[队列告警] 关键场控任务积压：${snapshot.pendingCritical} 项，最老等待 ${snapshot.oldestWaitMs}ms`);
-    } else if (criticalCount < 10) {
-      lastCriticalBacklogWarningLevel = 0;
+    // 每次只新增一个关键任务，恰好到达整十即为向上跨档。
+    if (criticalCount % 10 === 0) {
+      // 关键任务在队首按 FIFO 排列，普通互动可能等待得更久。
+      const oldestCriticalWaitMs = Math.max(0, Date.now() - adminQueue[0].enqueuedAt);
+      pushLog('error', `[队列告警] 关键场控任务积压：${criticalCount} 项，最老等待 ${oldestCriticalWaitMs}ms`);
     }
   }
   runAdminQueue();
@@ -1489,16 +1486,19 @@ async function runAdminQueue() {
       const { label, task } = item;
       const startedAt = Date.now();
       const waitMs = Math.max(0, startedAt - Number(item.enqueuedAt || startedAt));
-      adminCurrentTask = { label, critical: item.critical, startedAt };
-      if (waitMs >= 30000) pushLog('error', `[队列告警] 任务「${label}」已等待 ${waitMs}ms 才开始执行`);
+      if (waitMs > 30000) pushLog('error', `[队列告警] 任务「${label}」已等待 ${waitMs}ms 才开始执行`);
+      adminCurrentTask = { label, critical: item.critical, startedAt: Date.now() };
+      let failed = false;
       try {
         await task();
-      } catch (e) {
-        pushLog('error', `[场控] ${label}异常: ${e.message}`);
+      } catch {
+        // 异常文本可能包含请求参数或弹幕正文。
+        failed = true;
       } finally {
-        const durationMs = Math.max(0, Date.now() - startedAt);
-        if (durationMs >= 10000) pushLog('error', `[队列告警] 任务「${label}」执行耗时 ${durationMs}ms`);
+        const durationMs = Math.max(0, Date.now() - adminCurrentTask.startedAt);
         adminCurrentTask = null;
+        if (failed) pushLog('error', `[场控] ${label}异常`);
+        if (durationMs > 10000) pushLog('error', `[队列告警] 任务「${label}」执行耗时 ${durationMs}ms`);
       }
       if (adminQueue.length > 0) await sleep(ADMIN_SEND_GAP_MS);
     }
@@ -1532,15 +1532,7 @@ async function drainCriticalAdminQueueOnShutdown(timeoutMs = 120000) {
   while (adminBusy || adminQueue.length > 0) {
     if (Date.now() >= deadline) {
       const snapshot = summarizeAdminQueue(adminQueue, adminCurrentTask);
-      const diagnostic = JSON.stringify({
-        pendingTotal: snapshot.pendingTotal,
-        pendingCritical: snapshot.pendingCritical,
-        pendingInteraction: snapshot.pendingInteraction,
-        oldestWaitMs: snapshot.oldestWaitMs,
-        currentLabel: snapshot.currentLabel,
-        currentRunMs: snapshot.currentRunMs,
-        pending: snapshot.pending
-      });
+      const diagnostic = JSON.stringify(snapshot);
       pushLog('error', `[系统] 等待关键场控队列超时，未完成任务诊断：${diagnostic}`);
       return false;
     }

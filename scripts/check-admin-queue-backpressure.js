@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { createPendingTaskDedupe } = require('../admin-pending-task-dedupe');
 
+const { summarizeAdminQueue } = require('../admin-queue-observability');
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
 const start = source.indexOf('const adminQueue = [];');
 const end = source.indexOf('// 发一条弹幕（房管账号）', start);
@@ -16,7 +17,7 @@ const code = source.slice(start, end);
   const logs = [];
   const executed = [];
   const sandbox = {
-    Set, Array, Error, createPendingTaskDedupe, createPendingTaskDedupe,
+    Set, Array, Error, createPendingTaskDedupe,
     shutdownRequested: false,
     pushLog: (type, message) => logs.push(message),
     sleep: async () => {},
@@ -43,7 +44,7 @@ const code = source.slice(start, end);
 
   // 非关键但显式标记 priority 的任务也必须 FIFO。
   const prioritySandbox = {
-    Set, Array, Error, createPendingTaskDedupe, createPendingTaskDedupe,
+    Set, Array, Error, createPendingTaskDedupe,
     shutdownRequested: false,
     pushLog: (type, message) => logs.push(message),
     sleep: async () => {},
@@ -89,7 +90,7 @@ const code = source.slice(start, end);
   runner.enqueueAdminTask('AI回复', async () => { executed.push('after-failure'); }, false);
   await new Promise(resolve => setImmediate(resolve));
   assert.ok(executed.includes('after-failure'), '任务失败后队列必须继续执行');
-  assert.ok(logs.some(line => line.includes('simulated failure')), '任务异常必须记录');
+  assert.ok(logs.some(line => line.includes('禁言异常')), '任务异常必须记录');
 
   // 退出时丢弃尚未发送的普通互动，但必须排空已入队的关键场控任务。
   const shutdownSandbox = {
@@ -122,16 +123,65 @@ const code = source.slice(start, end);
   assert.match(source, /const criticalQueueDrained = await drainCriticalAdminQueueOnShutdown\(\);[\s\S]{0,220}if \(!criticalQueueDrained\)[\s\S]{0,180}process\.exitCode = 1;/,
     '关键队列排空超时必须导致非零退出');
 
-  assert.match(source, /adminCurrentTask = \{ label, critical: item\.critical, startedAt \}/,
-    '队列必须跟踪当前执行任务');
-  assert.match(source, /关键场控任务积压：/,
-    '关键任务达到积压阈值时必须产生告警');
-  assert.match(source, /未完成任务诊断：/,
-    '退出排空超时必须输出任务诊断');
-  assert.ok(source.includes('已等待 ${waitMs}ms 才开始执行'),
-    '长时间等待任务必须留下耗时诊断');
-  assert.ok(source.includes('执行耗时 ${durationMs}ms'),
-    '长时间执行任务必须留下耗时诊断');
+  // 在任务内部重新入队，模拟 20→19→20 和 10→9→10，且不依赖真实时间。
+  let now = 1000;
+  const messages = [];
+  const context = {
+    createPendingTaskDedupe, shutdownRequested: false,
+    summarizeAdminQueue: (items, current) => summarizeAdminQueue(items, current, now),
+    Date: { now: () => now }, ADMIN_SEND_GAP_MS: 0,
+    pushLog: (_, line) => messages.push(line),
+    sleep: async () => assert.equal(observed.current(), null)
+  };
+  const observed = new vm.Script(code + `
+    adminBusy = true;
+    ({ enqueueAdminTask, drainCriticalAdminQueueOnShutdown,
+       current: () => adminCurrentTask,
+       run: () => { adminBusy = false; return runAdminQueue(); } })
+  `).runInNewContext(context);
+  const add = (task = () => {}) => observed.enqueueAdminTask('禁言', task);
+  const privateText = '模拟正文-UID123456-Cookie-测试密钥';
+  observed.enqueueAdminTask('AI回复', () => {});
+  now += 500;
+  for (let i = 0; i < 20; i++) {
+    add(async () => {
+      if (i === 0 || i === 11) add();
+      if (i === 0) now += 10000;
+      if (i === 1) {
+        now += 10001;
+        throw new Error(privateText);
+      }
+    });
+  }
+  assert.ok(messages[0].includes('积压：10 项，最老等待 0ms'));
+  now += 30000;
+  await observed.run();
+  assert.deepEqual(messages.flatMap(line => line.match(/积压：\d+ 项/g) || []),
+    ['积压：10 项', '积压：20 项', '积压：20 项', '积压：10 项']);
+  assert.equal(observed.current(), null);
+  assert.ok(!messages.some(line => /已等待 30000ms|执行耗时 10000ms/.test(line)));
+  assert.ok(messages.some(line => line.includes('已等待 40000ms')));
+  assert.deepEqual(messages.filter(line => line.includes('执行耗时')),
+    ['[队列告警] 任务「禁言」执行耗时 10001ms']);
+
+  let finish;
+  add(() => new Promise(resolve => { finish = resolve; }));
+  for (let i = 0; i < 21; i++) add();
+  observed.enqueueAdminTask('AI回复', () => {});
+  now += 1234;
+  context.shutdownRequested = true;
+  assert.equal(await observed.drainCriticalAdminQueueOnShutdown(0), false);
+  const line = messages.find(msg => msg.includes('未完成任务诊断：'));
+  const snapshot = JSON.parse(line.split('未完成任务诊断：')[1]);
+  assert.deepEqual(snapshot, {
+    pendingTotal: 21, pendingCritical: 21, pendingInteraction: 0, oldestWaitMs: 1234,
+    currentLabel: '禁言', currentRunMs: 1234,
+    pending: Array.from({ length: 20 }, () => ({ label: '禁言', critical: true, waitMs: 1234 }))
+  });
+  assert.ok(!messages.join('').includes(privateText));
+  finish();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(observed.current(), null);
 
   console.log('✓ 队列背压：互动容量上限、关键场控保留、关键任务 FIFO 通过');
   console.log('✓ 队列恢复：单个任务失败后后续任务继续执行');
