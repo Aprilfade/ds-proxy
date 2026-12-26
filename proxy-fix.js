@@ -35,6 +35,7 @@ const { setPendingEcho, takeExpiredPendingEcho } = require('./pending-echo-cache
 const { persistCheckpointWithRetry } = require('./shutdown-checkpoint');
 const { createBoundedDanmuLogWriter } = require('./danmu-log-writer');
 const { createPendingTaskDedupe } = require('./admin-pending-task-dedupe');
+const { summarizeAdminQueue } = require('./admin-queue-observability');
 
 // 集成测试模式：只在独立测试进程启用，禁止读取/写入运行时文件或访问外部服务。
 const UI_INTEGRATION_TEST = process.env.UI_INTEGRATION_TEST === '1';
@@ -1423,6 +1424,7 @@ async function aiReview(text, matchedWord) {
 // --- 管理员账号发弹幕/禁言的串行队列：一次只发一条，间隔 4 秒 ---
 const adminQueue = [];
 let adminBusy = false;
+let adminCurrentTask = null;
 const ADMIN_INTERACTION_QUEUE_LIMIT = 100;
 const CRITICAL_ADMIN_TASKS = new Set(['禁言', '护主禁言', '发送警告', '护主警告']);
 const pendingCriticalTaskDedupe = createPendingTaskDedupe();
@@ -1448,7 +1450,7 @@ function enqueueAdminTask(label, task, priority = false) {
     }
   }
   const priorityTask = critical || priority;
-  const item = { label, task, critical, priority: priorityTask };
+  const item = { label, task, critical, priority: priorityTask, enqueuedAt: Date.now() };
   if (critical) {
     // 真正的处罚/警告任务优先于所有提示播报，并在关键任务内部保持 FIFO。
     const firstNonCritical = adminQueue.findIndex(entry => !entry.critical);
@@ -1462,6 +1464,15 @@ function enqueueAdminTask(label, task, priority = false) {
   } else {
     adminQueue.push(item);
   }
+  if (critical) {
+    const criticalCount = adminQueue.filter(entry => entry.critical).length;
+    // 每次只新增一个关键任务，恰好到达整十即为向上跨档。
+    if (criticalCount % 10 === 0) {
+      // 关键任务在队首按 FIFO 排列，普通互动可能等待得更久。
+      const oldestCriticalWaitMs = Math.max(0, Date.now() - adminQueue[0].enqueuedAt);
+      pushLog('error', `[队列告警] 关键场控任务积压：${criticalCount} 项，最老等待 ${oldestCriticalWaitMs}ms`);
+    }
+  }
   runAdminQueue();
   return true;
 }
@@ -1471,8 +1482,24 @@ async function runAdminQueue() {
   adminBusy = true;
   try {
     while (adminQueue.length > 0) {
-      const { label, task } = adminQueue.shift();
-      try { await task(); } catch (e) { pushLog('error', `[场控] ${label}异常: ${e.message}`); }
+      const item = adminQueue.shift();
+      const { label, task } = item;
+      const startedAt = Date.now();
+      const waitMs = Math.max(0, startedAt - Number(item.enqueuedAt || startedAt));
+      if (waitMs > 30000) pushLog('error', `[队列告警] 任务「${label}」已等待 ${waitMs}ms 才开始执行`);
+      adminCurrentTask = { label, critical: item.critical, startedAt: Date.now() };
+      let failed = false;
+      try {
+        await task();
+      } catch {
+        // 异常文本可能包含请求参数或弹幕正文。
+        failed = true;
+      } finally {
+        const durationMs = Math.max(0, Date.now() - adminCurrentTask.startedAt);
+        adminCurrentTask = null;
+        if (failed) pushLog('error', `[场控] ${label}异常`);
+        if (durationMs > 10000) pushLog('error', `[队列告警] 任务「${label}」执行耗时 ${durationMs}ms`);
+      }
       if (adminQueue.length > 0) await sleep(ADMIN_SEND_GAP_MS);
     }
   } finally {
@@ -1504,8 +1531,9 @@ async function drainCriticalAdminQueueOnShutdown(timeoutMs = 120000) {
   const deadline = Date.now() + timeoutMs;
   while (adminBusy || adminQueue.length > 0) {
     if (Date.now() >= deadline) {
-      const remaining = adminQueue.filter(item => item.critical).length;
-      pushLog('error', `[系统] 等待关键场控队列超时，仍有 ${remaining} 个关键任务未执行`);
+      const snapshot = summarizeAdminQueue(adminQueue, adminCurrentTask);
+      const diagnostic = JSON.stringify(snapshot);
+      pushLog('error', `[系统] 等待关键场控队列超时，未完成任务诊断：${diagnostic}`);
       return false;
     }
     await sleep(25);
