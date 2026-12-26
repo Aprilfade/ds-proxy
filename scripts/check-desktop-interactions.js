@@ -332,7 +332,37 @@ async function checkDashboardRoomManagementFeedback(browser, baseUrl, failures) 
   }
 }
 
+async function checkClipRadar(browser, baseUrl, failures) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const page = await context.newPage();
+  let started = false;
+  try {
+    await page.route('**/api/clip-radar', route => {
+      if (route.request().method() === 'POST') started = true;
+      return route.fulfill({ json: started
+        ? { state: 'online', port: 19777, active: 3, candidates: 1 } : { state: 'offline' } });
+    });
+    await page.route('http://localhost:19777/**', route => route.fulfill({
+      contentType: 'text/html; charset=utf-8', body: '<h1>模拟切片雷达</h1>'
+    }));
+    await page.goto(baseUrl + '/dashboard', { waitUntil: 'domcontentloaded' });
+    await page.locator('#radarBtn').click({ timeout: 5000 });
+    await page.locator('#radarStart:enabled').click({ timeout: 5000 });
+    const title = page.frameLocator('#radarFrame').locator('h1');
+    assert.equal(await title.textContent({ timeout: 5000 }), '模拟切片雷达');
+    assert.equal(await page.locator('#radarSummary').innerText(), '3 场活跃 · 1 个候选');
+    await page.locator('#radarClose').click();
+    await page.waitForFunction(() => !document.querySelector('#radarFrame').hasAttribute('src'));
+    assert.ok(await page.locator('.controls').evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+    assert.equal(await page.locator('#radarDialog').isVisible(), false);
+    console.log('通过 交互 /dashboard 切片雷达：启动、数量、嵌入工作区与返回场控（模拟服务）');
+  } catch (error) {
+    failures.push('交互 /dashboard 切片雷达：' + error.message);
+  } finally { await context.close(); }
+}
+
 async function runDesktopInteractionChecks(browser, baseUrl, failures) {
+  await checkClipRadar(browser, baseUrl, failures);
   await checkDashboardFeatureControls(browser, baseUrl, failures);
   await checkDashboardLogWorkbench(browser, baseUrl, failures);
   await checkDashboardRuntimeStatuses(browser, baseUrl, failures);

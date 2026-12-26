@@ -5002,6 +5002,21 @@ app.get('/api/usage', (req, res) => {
 });
 
 
+const clipRadar = require('./clip-radar').createClipRadar({
+  root: __dirname, servicePort: PORT,
+  disabled: UI_SMOKE_TEST || UI_INTEGRATION_TEST || DRY_RUN
+});
+
+async function radarStatus(req, res) {
+  res.set('Cache-Control', 'no-store');
+  if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress))
+    return res.sendStatus(403);
+  if (req.method === 'POST' && shutdownRequested) return res.sendStatus(503);
+  res.json(await clipRadar(req.method === 'POST'));
+}
+app.get('/api/clip-radar', radarStatus);
+app.post('/api/clip-radar', radarStatus);
+
 app.get('/api/health', (req, res) => {
   res.json({ cookie: cookieHealth, panel: { password: !!PANEL_PASSWORD }, uptime: process.uptime() });
 });
@@ -6326,6 +6341,17 @@ app.get('/dashboard', (req, res) => {
   .runtime-status { padding:0; background:none; border:0; gap:6px 24px; }
   .runtime-status .status-pill { background:none; border:0; min-height:24px; padding:0; font-size:13px; }
   .runtime-status .status-dot { box-shadow:none; }
+  #radarBtn { margin-left:auto; padding:4px 12px; font-size:13px; }
+  #radarBtn[data-online=true] { background:#153932 !important; border-color:#337365 !important; color:#86efd2 !important; }
+  #radarSummary { margin-left:10px; color:#c2d3e4; font-weight:400; }
+  #radarDialog { margin:auto; width:96vw; height:94vh; max-width:none; max-height:none; border:1px solid #37516b; border-radius:16px; background:#101b2c; color:#e3ecfa; overflow:hidden; }
+  #radarDialog[open] { display:flex; flex-direction:column; }
+  #radarDialog::backdrop { background:#030812d9; }
+  .radar-toolbar { display:flex; align-items:center; gap:14px; padding:12px 18px; }
+  #radarHint { font-size:13px; color:#adccdf; }
+  #radarClose { margin-left:auto; }
+  #radarFrame { flex:1; width:100%; border:0; background:#0d1117; }
+  #radarFrame:not([src]) { display:none; }
   .overview { display:grid; grid-template-columns:1fr 1.1fr; gap:14px; }
   .hud-deck { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
   .metric,.telemetry-panel,header .control-group,.jump { border:1px solid #28374d; background:#111c2d; border-radius:14px; }
@@ -6400,7 +6426,17 @@ app.get('/dashboard', (req, res) => {
   <span class="status-pill" id="statusBiliRole" data-state="pending"><i class="status-dot"></i>B站权限 <b>检查中</b></span>
   <span class="status-pill" id="statusPanelStream" data-state="pending"><i class="status-dot"></i>面板实时通道 <b>连接中</b></span>
   <span class="status-pill" id="statusBiliCookie" data-state="pending"><i class="status-dot"></i>B站 Cookie <b>检查中</b></span>
+  <button id="radarBtn" hidden>切片雷达<span id="radarSummary"></span> ↗</button>
 </section>
+<dialog id="radarDialog" aria-label="切片雷达">
+  <div class="radar-toolbar">
+    <strong>切片雷达</strong><span id="radarHint" role="status">正在连接本机雷达</span>
+    <button id="radarStart" hidden>启动雷达</button>
+    <button id="radarClose" autofocus>返回场控</button>
+  </div>
+  <iframe id="radarFrame" title="切片雷达工作区" referrerpolicy="no-referrer"
+    sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads"></iframe>
+</dialog>
 <div class="overview">
   <section class="hud-deck" aria-label="实时遥测概览">
     <div class="metric"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v14H3z M8 2l4 5 4-5 M8 14h2l2-3 2 6 1-3h2"/></svg><div>直播状态<strong id="hudLive">--</strong></div></div>
@@ -6839,6 +6875,57 @@ app.get('/dashboard', (req, res) => {
   toggleBoss.addEventListener('change', () => updateSettings('enableReplyBoss', toggleBoss.checked, toggleBoss));
   toggleAttack.addEventListener('change', () => updateSettings('enableAttackGuard', toggleAttack.checked, toggleAttack));
   toggleLearn.addEventListener('change', () => updateSettings('enableLiveLearn', toggleLearn.checked, toggleLearn));
+  // 本机雷达使用独立源，切换时保留场控面板和实时连接。
+  const radarBtn = document.getElementById('radarBtn');
+  const radarDialog = document.getElementById('radarDialog');
+  const radarFrame = document.getElementById('radarFrame');
+  const radarHint = document.getElementById('radarHint');
+  const radarStart = document.getElementById('radarStart');
+  const radarSummary = document.getElementById('radarSummary');
+  let radarBusy = false;
+
+  async function refreshRadar(start = false) {
+    if (radarBusy) return;
+    radarBusy = true;
+    radarStart.disabled = true;
+    try {
+      const response = await fetch('/api/clip-radar', start
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }
+        : { cache: 'no-store' });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      radarBtn.hidden = !data.state || data.state === 'absent';
+      if (radarBtn.hidden) return;
+      const online = data.state === 'online';
+      const message = online ? data.active + ' 场活跃 · ' + data.candidates + ' 个候选' :
+        ({ starting: '雷达正在启动', conflict: '雷达端口被占用或响应异常', config: '请检查雷达配置与端口', offline: '雷达未启动' })[data.state];
+      radarBtn.dataset.online = String(online);
+      radarSummary.textContent = message;
+      radarHint.textContent = message;
+      radarStart.hidden = data.state !== 'offline';
+      if (online && radarDialog.open && Number.isInteger(data.port)) {
+        const host = location.hostname === '127.0.0.1' ? 'localhost' : '127.0.0.1';
+        const url = 'http://' + host + ':' + data.port + '/';
+        if (radarFrame.src !== url) radarFrame.src = url;
+      }
+      if (data.state === 'starting') setTimeout(refreshRadar, 2000);
+    } catch {
+      radarHint.textContent = radarSummary.textContent = '雷达状态暂不可用';
+      radarBtn.dataset.online = 'false';
+    } finally {
+      radarBusy = false;
+      radarStart.disabled = false;
+    }
+  }
+  radarBtn.onclick = () => { radarDialog.showModal(); refreshRadar(); };
+  radarStart.onclick = () => refreshRadar(true);
+  document.getElementById('radarClose').onclick = () => radarDialog.close();
+  radarDialog.onclose = () => { radarFrame.removeAttribute('src'); };
+  if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+    refreshRadar();
+    setInterval(() => { if (!document.hidden) refreshRadar(); }, 10000);
+  }
+
   const btnPanelPwd = document.getElementById('btnPanelPwd');
   if (btnPanelPwd) btnPanelPwd.onclick = async () => {
     const pwd = window.prompt('设置面板访问密码（留空=取消密码保护）');
@@ -7265,6 +7352,10 @@ httpServer = app.listen(PORT, () => {
     liveContextTimer = setInterval(refreshLiveContext, LEARN_INTERVAL_MS);
     archiveCleanupTimer = setInterval(cleanupDanmuLogs, 6 * 3600 * 1000);
     if (archiveCleanupTimer.unref) archiveCleanupTimer.unref();
+    clipRadar(true).then(({ state }) => {
+      if (state !== 'absent') pushLog(['online', 'starting'].includes(state) ? 'req' : 'error',
+        '[切片雷达] ' + ({ online: '已复用现有服务', starting: '已请求启动', offline: '启动失败', config: '配置异常', conflict: '端口或响应异常' })[state]);
+    }).catch(() => pushLog('error', '[切片雷达] 检查失败'));
     startDanmuWatch();
   }
 });

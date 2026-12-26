@@ -92,3 +92,9 @@ dotnet run --project desktop/FishDesk.csproj --no-build -c Release -- --smoke-te
 ```
 
 隔离验收在干净的开发副本中执行，使用临时端口、演练服务和独立浏览器数据目录。验收通过后可从 `desktop/bin/Release/net10.0-windows/FishDesk.exe` 启动。
+
+## 本机切片雷达
+
+在项目旁已有的 `clipboard/clip-watch.js` 和 `clipboard/clipboard.config.json` 继续独立维护，不随本仓库发布。场控服务启动时检测本机雷达（默认 9961），在线时复用，只有端口拒绝连接才请求启动。场控退出不停止雷达和录制。演练、界面测试和无雷达脚本的安装跳过检测。
+
+从本机 127.0.0.1 或 localhost 打开监控面板，在连接状态行点击“切片雷达”，可查看活跃场次和候选数量、打开完整工作区，关闭工作区后返回场控。原雷达的网络监听范围和访问控制保持原样，场控只提供本机摘要和启动入口，不转发录制文件。
