@@ -115,7 +115,7 @@ const MOBILE_SNIPPET = '<meta name="viewport" content="width=device-width, initi
   + 'var b1=document.createElement("button");b1.setAttribute("data-mm-awake","1");b1.textContent="常亮";b1.onclick=toggleAwake;nav.appendChild(b1);'
   + 'if(canFs){var b2=document.createElement("button");b2.setAttribute("data-mm-fs","1");b2.textContent=fsWanted?"恢复全屏":"全屏";b2.onclick=toggleFs;nav.appendChild(b2);}'
   + 'document.body.appendChild(nav);paint();if(awWanted){acq();}'
-  + 'var feed=document.getElementById("feed");if(feed&&window.MutationObserver){var stick=true;feed.addEventListener("scroll",function(){stick=(feed.scrollHeight-feed.scrollTop-feed.clientHeight)<80;});new MutationObserver(function(){if(stick){feed.scrollTop=feed.scrollHeight;}}).observe(feed,{childList:true});}}'
+  + 'var feed=document.getElementById("feed");if(feed&&!document.getElementById("pause")&&window.MutationObserver){var stick=true;feed.addEventListener("scroll",function(){stick=(feed.scrollHeight-feed.scrollTop-feed.clientHeight)<80;});new MutationObserver(function(){if(stick){feed.scrollTop=feed.scrollHeight;}}).observe(feed,{childList:true});}}'
   + 'document.addEventListener("DOMContentLoaded",boot);'
   + 'document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible"&&awWanted&&!awOn){acq();}});})();</script>';
 
@@ -624,6 +624,7 @@ function pushLog(type, message) {
 const danmuFeed = [];
 const FEED_MAX = 600;
 const feedClients = new Set();
+const feedSession = crypto.randomUUID();
 let feedTotal = 0;
 
 // SSE 长连接：心跳维持代理/浏览器连接，慢客户端积压超过上限时主动断开。
@@ -755,6 +756,7 @@ function pushFeed(entry) {
   if (danmuFeed.length > FEED_MAX) danmuFeed.shift();
   if (enableDanmuLog) appendDanmuLog(entry);
   sessionTick(entry);
+  entry.feedId = feedSession + '-' + feedTotal;
   if (!entry.type || entry.type === 'danmu') lastDanmuAt = Date.now();
   const data = `data: ${JSON.stringify(entry)}\n\n`;
   broadcastSse(feedClients, data);
@@ -5250,12 +5252,14 @@ app.get('/events', (req, res) => {
 // 弹幕流 SSE：先把最近的发一遍，再持续推送
 // 最近弹幕（首屏兜底，避免刚连上时空着）
 app.get('/api/danmu-recent', (req, res) => {
-  const n = Math.min(500, Number(req.query.limit) || 120);
+  const n = Math.min(FEED_MAX, Number(req.query.limit) || 120);
   res.json({ items: danmuFeed.slice(-n) });
 });
 
 app.get('/events/danmu', (req, res) => {
-  const initialFrames = danmuFeed.map(entry => `data: ${JSON.stringify(entry)}\n\n`);
+  const cursor = req.query.after;
+  const start = cursor ? danmuFeed.findIndex(entry => entry.feedId === cursor) + 1 : 0;
+  const initialFrames = danmuFeed.slice(start).map(entry => `data: ${JSON.stringify(entry)}\n\n`);
   attachSseClient(res, feedClients, initialFrames);
 });
 
@@ -5551,86 +5555,60 @@ app.get('/danmu', (req, res) => {
   .empty { color:#a0aec2; }
   button:focus-visible,a:focus-visible,input:focus-visible { outline:2px solid #7cb8ff; outline-offset:2px; }
 
-  /* UI 2.1 — live chat tactical console */
-  @keyframes live-glow { 0%,100% { box-shadow:0 0 12px #4beaff22; } 50% { box-shadow:0 0 26px #4beaff55; } }
-  body { background:radial-gradient(ellipse at 12% 0%,#1a4774,transparent 45%),radial-gradient(ellipse at 100% 30%,#54266f,transparent 38%),#050914 !important; background-attachment:fixed; }
-  body::before { content:""; position:fixed; inset:0; z-index:0; pointer-events:none; background-image:linear-gradient(#69eaff12 1px,transparent 1px),linear-gradient(90deg,#69eaff12 1px,transparent 1px); background-size:30px 30px; opacity:.3; }
-  header { position:relative; z-index:2; background:linear-gradient(110deg,#102640ee,#11172ced 55%,#28153bed) !important; border:1px solid #55dfffa0 !important; border-top:2px solid #7af5ff !important; box-shadow:0 12px 42px #0008,0 0 32px #3bdcff24,inset 0 1px #d8fbff24 !important; backdrop-filter:blur(18px); }
-  header h1 { color:#f2fbff !important; font-size:20px !important; letter-spacing:1.4px; text-shadow:0 0 8px #58eaff,0 0 24px #58eaff88; }
-  header a { color:#9cefff !important; border:1px solid #4c88a8; border-radius:7px; padding:5px 9px; background:linear-gradient(135deg,#173b58,#292044); }
-  .top,.feed,.panel,.box { border-color:#426b91 !important; background:linear-gradient(145deg,#142641ed,#0d172bed 65%,#1b1832ed) !important; box-shadow:inset 0 1px #e0f8ff17,0 10px 30px #0006,0 0 20px #36dfff16 !important; }
-  .row { border-bottom:1px solid #47709355 !important; transition:background .2s,box-shadow .2s; }
-  .row:hover { background:#3bdfff12 !important; box-shadow:inset 3px 0 #65edff,0 0 18px #36dfff18; }
-  .box { border:1px solid #7c69b5 !important; border-radius:16px !important; box-shadow:0 0 0 1px #a879ff22,0 0 42px #8152dc55,0 22px 70px #000b !important; }
-  .box h3 { color:#a5f2ff !important; text-shadow:0 0 14px #4ceaff66; }
-  .box button,button { border:1px solid #58a9c8 !important; border-radius:8px !important; background:linear-gradient(135deg,#12628a,#44306e) !important; color:#effcff !important; box-shadow:inset 0 1px #fff4,0 5px 16px #0007,0 0 13px #42dfff1e; }
-  .box button:hover,button:hover { border-color:#a2f9ff !important; box-shadow:0 0 0 1px #65eaff55,0 0 24px #42dfff66; }
-  input,select,textarea { background:#091427 !important; color:#e6f8ff !important; border:1px solid #42688c !important; border-radius:7px !important; }
-  input:focus,select:focus,textarea:focus { outline:1px solid #66edff !important; box-shadow:0 0 0 3px #55eaff24,0 0 18px #55eaff22 !important; }
-
-  /* UI 2.2 — immersive live event stream */
-  @keyframes feed-arrive { from { opacity:0; transform:translateY(5px); } to { opacity:1; transform:translateY(0); } }
-  header { min-height:66px; padding:14px 20px !important; }
-  header h1 { display:flex; align-items:center; gap:10px; }
-  header h1::before { content:""; width:8px; height:8px; border-radius:50%; background:#60ffda; box-shadow:0 0 8px #60ffda,0 0 18px #60ffda; }
-  header::after { content:"LIVE EVENT STREAM  /  MODERATION CONSOLE"; margin-left:auto; color:#7ecfe8; font:700 9px Consolas,monospace; letter-spacing:2px; opacity:.8; }
-  .tools { padding:8px 10px; border:1px solid #426b9188; border-radius:10px; background:linear-gradient(110deg,#142641dd,#1b1832dd); }
-  .tools b { color:#8df1ff !important; text-shadow:0 0 12px #43dcff66; }
-  #feed { position:relative; border:1px solid #477b9d !important; box-shadow:inset 0 1px #dffaff18,0 18px 42px #0008,0 0 26px #3bdfff18 !important; }
-  #feed::before { content:"INCOMING PACKETS  /  LIVE FEED"; display:block; position:sticky; top:-12px; z-index:3; padding:9px 12px; margin:-12px -20px 8px; border-bottom:1px solid #4b789a88; background:#101a2beF; color:#89efff; font:700 9px Consolas,monospace; letter-spacing:2px; backdrop-filter:blur(14px); }
-  .row { position:relative; border-radius:6px; margin:2px 0; padding:9px 10px !important; border-bottom:1px solid #47709333 !important; transition:background .18s ease,box-shadow .18s ease; }
-  .row:hover { background:linear-gradient(90deg,#3bdfff18,transparent) !important; box-shadow:inset 3px 0 #65edff,0 0 18px #36dfff18 !important; }
-  .row.sc { background:linear-gradient(90deg,#5b421a66,transparent) !important; }
-  .row.sc .text { color:#ffe09a !important; }
-  .name { color:#8deaff !important; text-shadow:0 0 10px #4ddfff44; }
-  .medal { color:#d0a7ff !important; }
-  .reply { color:#f0b0ff !important; }
-  .flag { border:1px solid #527da0; border-radius:5px; padding:2px 7px !important; background:#152a43; }
-  .flag.bad { border-color:#b85e83; background:#54243b; color:#ffb4c8; }
-  .flag.guard,.flag.guard2 { border-color:#9274d1; background:#332552; color:#d2baff; }
-  .modal { border:1px solid #8b70c4 !important; background:radial-gradient(ellipse at 100% 0%,#422a6655,transparent 55%),linear-gradient(145deg,#182943,#11172c) !important; box-shadow:0 0 0 1px #a879ff22,0 0 42px #8152dc55,0 22px 70px #000b !important; }
-  .modal h3 { color:#a5f2ff !important; text-shadow:0 0 14px #4ceaff66; }
-  .modal .who b { color:#9defff !important; }
-  .modal .quote { border-color:#4a7192 !important; background:#091427 !important; }
-  .modal button.danger { background:linear-gradient(135deg,#a83257,#6f2449) !important; border-color:#ff85a9 !important; box-shadow:0 0 18px #ff4e8c33; }
-  button:focus-visible,a:focus-visible,input:focus-visible { outline:2px solid #80f3ff !important; outline-offset:3px; box-shadow:0 0 0 5px #58eaff20,0 0 18px #58eaff44 !important; }
-  @media(max-width:900px) { header::after { display:none; } }
-  @media(prefers-reduced-motion:no-preference) { .row { animation:feed-arrive .22s ease both; } }
-
-  /* UI 3.0 — live signal choreography */
-  @keyframes ui3-row-enter { from { opacity:0; transform:translateY(7px) scale(.995); filter:blur(3px); } to { opacity:1; transform:translateY(0) scale(1); filter:blur(0); } }
-  @keyframes ui3-live-ping { 0%,100% { box-shadow:0 0 0 0 #5dffdc00,0 0 10px #5dffdc66; } 50% { box-shadow:0 0 0 5px #5dffdc10,0 0 20px #5dffdcaa; } }
-  header h1::before { animation:ui3-live-ping 2.4s ease-in-out infinite; }
-  .tools button { transition:transform .2s ease,filter .2s ease,box-shadow .2s ease; }
-  .tools button:active,.modal button:active { transform:translateY(1px) scale(.97); }
-  .row { animation:ui3-row-enter .3s cubic-bezier(.2,.75,.25,1) both; }
-  .row:hover { transform:translateX(2px); }
-  .flag,.medal { transition:filter .2s ease,box-shadow .2s ease; }
-  .row:hover .flag,.row:hover .medal { filter:brightness(1.25); box-shadow:0 0 12px #6deaff33; }
-  .modal { animation:ui3-row-enter .22s ease both; }
-  .modal button.danger:hover { transform:translateY(-2px); filter:brightness(1.15); }
-  @media(prefers-reduced-motion:reduce) { .row,.modal,header h1::before { animation:none !important; } .row,.tools button,.modal button,.flag,.medal { transition:none !important; } }
+  /* 桌面弹幕工作区 */
+  body { background:#0a101b; color:#e5edf8; padding:16px clamp(16px,3vw,56px) 18px; gap:14px; }
+  header { background:none; padding:0; border:0; gap:18px; }
+  header h1 { display:flex; gap:9px; align-items:center; font-size:21px; }
+  header h1 span { font-size:15px; font-weight:500; color:#a5b6cb; }
+  header .workspace-nav { margin-right:auto; }
+  header .workspace-nav a { color:#b4c4da; border:0; font-size:14px; background:none; text-decoration:none; }
+  header .workspace-nav a[aria-current="page"],header .workspace-nav a:hover { background:#163837!important; color:#83f2d3!important; box-shadow:none!important; }
+  .connection { font-size:13px; color:#9fb1c9; }
+  #connState::before { content:""; display:inline-block; width:7px; height:7px; background:currentColor; border-radius:50%; margin:0 7px; }
+  .tools { width:100%; gap:16px; border-top:1px solid #26354a; padding-top:16px; font-size:13px; }
+  .tools :is(select,button),.tools input#q { background:#111c2d; border:1px solid #30415a; border-radius:8px; padding:8px 12px; font:inherit; color:#dbe6f5; min-height:38px; }
+  .tools input#q { width:clamp(170px,21vw,350px); }
+  .tools label { display:flex; align-items:center; gap:6px; cursor:pointer; }
+  .tools input[type=checkbox] { width:15px; height:15px; accent-color:#51d3b3; }
+  .tools button:hover,.tools button[aria-pressed=true] { color:#80efd5; border-color:#4fc8b0; background:#163837; }
+  .tools .counts { margin-left:auto; font-variant-numeric:tabular-nums; }
+  .counts b { color:#75e6cb; font-size:15px; }
+  .stream { --cols:78px minmax(205px,24%) minmax(0,1fr) 70px; background:#101a2a; border:1px solid #27374e; border-radius:14px; overflow:hidden; display:flex; flex-direction:column; flex:1; min-height:0; }
+  .columns,.row { display:grid; grid-template-columns:var(--cols); gap:16px; padding:10px 20px; align-items:center; }
+  .columns { background:#172438; color:#9db0c9; font-size:13px; min-height:44px; padding-right:36px; }
+  .columns span:last-child { text-align:center; }
+  #feed { background:none; border:none; border-radius:0; padding:0; scrollbar-gutter:stable; overflow-anchor:none; }
+  .row { min-height:52px; padding-block:8px; border-bottom:1px solid #223147; line-height:1.6; }
+  .row:hover,.row:focus-within { background:#192a40; }
+  .row.sc,.row.bad { border:0; border-bottom:1px solid #2b3747; box-shadow:inset 3px 0 #f1b956; background:#31291f; }
+  .row.bad { background:#321f2d; box-shadow:inset 3px 0 #ff798f; }
+  .row.bad .text,.flag.bad { color:#ffadba; }
+  .t { color:#8fa3bf; font:13px Consolas,monospace; }
+  .identity { display:flex; align-items:center; flex-wrap:wrap; gap:5px; min-width:0; }
+  .name { max-width:100%; width:auto; color:#9bcbff; font-weight:600; }
+  .flag,.medal { font-size:12px; padding:2px 7px; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .medal { background:#282944; color:#c5b9ff; }
+  .reply { color:#f7abcc; }
+  .text { white-space:pre-wrap; font-size:15px; }
+  .manage { background:#1a2b40; color:#ace2df; border:1px solid #33475e; border-radius:8px; padding:6px; cursor:pointer; }
+  .manage:hover { background:#20504d; }
+  .feed-empty { background:#142136; border-color:#324964; }
+  .modal { background:#111d30; }
+  .modal .btns { display:grid; grid-template-columns:1fr 1fr; }
+  .modal button.danger { color:#ffb4c2; background:#412436; border-color:#833a55; }
+  .modal button.danger:hover { background:#642842; }
+  .modal #mCancel { grid-column:1/-1; }
+  @media(max-width:850px) {
+    .stream { --cols:62px minmax(0,1fr) 54px; }
+    .columns { display:none; }
+    .row { padding:10px; gap:8px; }
+    .text { grid-column:1/3; grid-row:2; }
+    .manage { grid-column:3; grid-row:1/3; }
+    .tools { gap:9px; }
+  }
 </style>
 </head>
 <body>
-<style>
-/* Dashboard feature controls: grouped, legible and state-explicit */
-header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
-.controls { display:grid !important; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px !important; width:100%; min-width:0; flex:1 1 100%; align-items:stretch !important; }
-.control-group { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-content:start; gap:8px; min-width:0; padding:11px; border:1px solid #31506e; border-radius:12px; background:linear-gradient(145deg,#13253b,#0d1728 72%); box-shadow:inset 0 1px #c4efff12,0 8px 22px #0003; }
-.control-group-title { grid-column:1/-1; margin:0 0 2px; padding:0 0 8px; border-bottom:1px solid #31506e; color:#91cfff; font-size:12px; font-weight:700; letter-spacing:.08em; }
-.controls .switch-label { display:grid !important; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto auto; align-items:center; gap:5px 10px !important; min-width:0; min-height:66px; padding:9px 10px !important; border:1px solid #344b68 !important; border-radius:9px !important; background:linear-gradient(145deg,#1a2b42,#111b2d) !important; box-shadow:inset 0 1px #fff1,0 3px 10px #0003 !important; }
-.controls .switch-label > span:first-child { grid-column:1; grid-row:1; min-width:0; color:#dce9f8; font-size:12px; line-height:1.35; }
-.controls .switch-label .switch-state { grid-column:1; grid-row:2; justify-self:start; padding:2px 7px; border:1px solid #536176; border-radius:999px; background:#263448; color:#aab8ca; font-size:10px; line-height:1.35; }
-.controls .switch-label:has(input:checked) { border-color:#328d87 !important; box-shadow:inset 3px 0 #48dfc1,0 0 14px #39d6b51c !important; }
-.controls .switch-label:has(input:checked) > span:first-child { color:#effffb; }
-.controls .switch-label:has(input:checked) .switch-state { border-color:#278f7d; background:#123d3b; color:#75f0d2; }
-.controls .switch { grid-column:2; grid-row:1 / span 2; }
-.controls .switch input:focus-visible + .slider { outline:2px solid #a3f7ff; outline-offset:4px; }
-@media(max-width:1050px) { .controls { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-@media(max-width:680px) { .controls { grid-template-columns:1fr; } .control-group { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-@media(prefers-reduced-motion:reduce) { .controls .switch-label,.controls .slider,.controls .slider:before { transition:none !important; } }
-</style>
 <style>
 .workspace-nav { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0; }
 .workspace-nav a { display:inline-flex; align-items:center; justify-content:center; min-height:34px; padding:6px 11px; border:1px solid #426b91; border-radius:8px; white-space:nowrap; text-decoration:none; }
@@ -5640,7 +5618,7 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
 </style>
 
 <header>
-  <h1>💬 弹幕流</h1>
+  <h1><svg width="36" height="36" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#68dfc5"/><path d="M7 15V8l9 5a22 22 0 0 1 8 0l9-5v14C33 36 7 36 7 22Z" fill="#0c2431"/><path d="M13 20v3m14-3v3m-9 2 2 1.5 2-1.5" fill="none" stroke="#8ef3da" stroke-width="2.4" stroke-linecap="round"/></svg>鱼鱼猫<span>弹幕流</span></h1>
   <nav class="workspace-nav" aria-label="工作区导航">
     <a href="/dashboard">监控面板</a>
     <a href="/danmu" aria-current="page">弹幕流</a>
@@ -5648,21 +5626,25 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
     <a href="/reports">复盘报告</a>
     <a href="/words">词库管理</a>
   </nav>
+  <span class="connection">实时通道 <b id="connState" style="color:#d29922">连接中</b></span>
   <div class="tools">
-    <span>已显示 <b id="cnt">0</b> 条 / 共收 <b id="total">0</b> 条</span>
-    <span>实时：<b id="connState" style="color:#d29922">连接中</b></span>
-    <input id="q" placeholder="过滤：昵称或内容">
+    <select id="kind" aria-label="消息类型"><option value="">全部消息</option><option value="chat">普通弹幕</option><option value="emote">含表情</option><option value="sc">醒目留言</option><option value="gift">礼物与上舰</option></select>
+    <input id="q" aria-label="搜索弹幕" placeholder="搜索昵称、弹幕或回复对象">
     <label><input type="checkbox" id="hideBot"> 隐藏自己发的</label>
     <label><input type="checkbox" id="onlyBad"> 只看违规</label>
-    <button id="pause">暂停滚动</button>
+    <span class="counts">显示 <b id="cnt">0</b> / 共收 <b id="total">0</b> 条</span>
+    <button id="pause" aria-pressed="false">暂停滚动</button>
     <button id="clear">清屏</button>
   </div>
 </header>
 <div id="alertBar" style="display:none;padding:8px 20px;background:#da3633;color:#fff;font-size:13px;"></div>
+<main class="stream">
+<div class="columns" aria-hidden="true"><span>时间</span><span>发言人 / 身份</span><span>消息内容</span><span>场控</span></div>
 <div id="feed"><div class="feed-empty" id="feedEmpty" role="status" aria-live="polite"><span class="feed-empty-mark">LIVE</span><h2>正在等待弹幕</h2><p>实时连接建立后，新弹幕会自动出现在这里。你可以先使用上方筛选器，或前往监控面板查看直播状态。</p><span class="empty-hint">LIVE FEED · WAITING FOR EVENTS</span></div></div>
-<div class="mask" id="mask">
+</main>
+<div class="mask" id="mask" role="dialog" aria-modal="true" aria-label="场控操作">
   <div class="modal">
-    <h3>操作这个水友</h3>
+    <h3>场控操作</h3>
     <div class="who" id="mWho"></div>
     <div class="quote" id="mQuote"></div>
     <div class="btns">
@@ -5680,6 +5662,8 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
 <script>
   const feedEl = document.getElementById('feed');
   const qEl = document.getElementById('q');
+  const pictograph = new RegExp('\\\\p{Extended_Pictographic}', 'u');
+  const kindEl = document.getElementById('kind');
   const hideBotEl = document.getElementById('hideBot');
   const onlyBadEl = document.getElementById('onlyBad');
   let paused = false, rows = 0, cleared = false;
@@ -5691,8 +5675,12 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
   }
 
   function matches(e) {
+    const kind = e.isSC || e.type === 'sc' ? 'sc' : ['gift', 'guard'].includes(e.type) ? 'gift' : 'chat';
+    if (kindEl.value === 'emote') {
+      if (!e.emotes?.length && !/\\[[^\\]]+\\]/.test(e.text) && !pictograph.test(e.text)) return false;
+    } else if (kindEl.value && kindEl.value !== kind) return false;
     const q = qEl.value.trim();
-    if (q && !(String(e.uname || '').includes(q) || String(e.text || '').includes(q))) return false;
+    if (q && !(String(e.uname || '').includes(q) || String(e.text || '').includes(q) || String(e.replyTo || '').includes(q))) return false;
     if (hideBotEl.checked && e.isSelf) return false;
     if (onlyBadEl.checked && !e.violation) return false;
     return true;
@@ -5700,7 +5688,7 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
 
   function appendRow(e) {
     const div = document.createElement('div');
-    div.className = 'row' + (e.isSC ? ' sc' : '');
+    div.className = 'row' + (e.isSC ? ' sc' : '') + (e.violation ? ' bad' : '');
 
     const t = document.createElement('span');
     t.className = 't'; t.textContent = hhmmss(e.t);
@@ -5710,24 +5698,27 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
     name.textContent = e.uname;
 
     div.appendChild(t);
-    div.appendChild(name);
+    const identity = document.createElement('div');
+    identity.className = 'identity';
+    identity.appendChild(name);
+    div.appendChild(identity);
 
     if (e.medal) {
       const m = document.createElement('span');
       m.className = 'medal';
-      m.textContent = '牌' + e.medal;
-      div.appendChild(m);
+      m.textContent = (e.medalName || '粉丝牌') + ' ' + e.medal;
+      identity.appendChild(m);
     }
 
     const flag = (cls, label) => {
       const s = document.createElement('span');
       s.className = 'flag ' + cls; s.textContent = label;
-      div.appendChild(s);
+      identity.appendChild(s);
     };
     if (e.isSelf) flag('self', '自己');
     if (e.isAdmin) flag('admin', '房管');
     if (e.isAnchor) flag('anchor', '主播');
-    if (e.guard) flag('guard', '舰长');
+    if (e.guard) flag('guard', ['', '总督', '提督', '舰长'][e.guard] || '大航海');
     if (e.isSC) flag('sc', 'SC ￥' + e.price);
     if (e.type === 'gift') flag('gift', '礼物 ￥' + e.price);
     if (e.type === 'guard') flag('guard2', '上舰 ￥' + e.price);
@@ -5739,7 +5730,7 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
       const r = document.createElement('span');
       r.className = 'reply';
       r.textContent = '@' + e.replyTo + ' ';
-      div.appendChild(r);
+      text.appendChild(r);
     }
     const icons = new Map((e.emotes || []).map(icon => [icon.token, icon]));
     const parts = icons.has(e.text) ? [e.text] : String(e.text).split(/(\\[[^\\[\\]]{1,80}\\])/g);
@@ -5757,6 +5748,11 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
     }
     div.appendChild(text);
 
+    const action = document.createElement('button');
+    action.className = 'manage';
+    action.textContent = '操作';
+    action.setAttribute('aria-label', '操作 ' + e.uname + ' 的弹幕');
+    div.appendChild(action);
     div.addEventListener('click', () => openModal(e));
 
     feedEl.appendChild(div);
@@ -5783,7 +5779,7 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
       const description = document.createElement('p');
       const hint = document.createElement('span');
       hint.className = 'empty-hint';
-      const filtered = !!(qEl.value.trim() || hideBotEl.checked || onlyBadEl.checked);
+      const filtered = !!(kindEl.value || qEl.value.trim() || hideBotEl.checked || onlyBadEl.checked);
       const connection = document.getElementById('connState').textContent;
       if (cleared) {
         title.textContent = '当前视图已清空';
@@ -5812,35 +5808,42 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
     if (!paused) feedEl.scrollTop = feedEl.scrollHeight;
   }
 
+  let lastId = '';
   function addRow(e) {
-    if (cleared) { feedItems.length = 0; cleared = false; }
+    if (e.feedId) lastId = e.feedId;
+    cleared = false;
     feedItems.push(e);
-    if (feedItems.length > 800) feedItems.shift();
-    if (matches(e)) {
-      if (!rows) renderFeed();
-      else {
-        appendRow(e);
-        rows++;
-        document.getElementById('cnt').textContent = rows;
-        while (feedEl.querySelectorAll('.row').length > 800) feedEl.querySelector('.row')?.remove();
-        if (!paused) feedEl.scrollTop = feedEl.scrollHeight;
-      }
-    } else if (!rows) {
-      renderFeed();
+    const expired = feedItems.length > 800 ? feedItems.shift() : null;
+    if (expired && matches(expired)) {
+      const first = feedEl.querySelector('.row');
+      const offset = first.offsetHeight;
+      first.remove();
+      if (paused) feedEl.scrollTop -= offset;
+      rows--;
     }
+    if (!rows) return renderFeed();
+    if (matches(e)) {
+      appendRow(e);
+      rows++;
+      if (!paused) feedEl.scrollTop = feedEl.scrollHeight;
+    }
+    document.getElementById('cnt').textContent = rows;
   }
 
-  // 首屏先把最近 120 条拉下来，避免刚打开是空的
-  fetch('/api/danmu-recent?limit=120').then(r => r.json()).then(d => {
-    const items = Array.isArray(d.items) ? d.items : [];
-    feedItems.push(...items.slice(-800));
-    document.getElementById('total').textContent = Number(document.getElementById('total').textContent || 0) + items.length;
-    renderFeed();
-  }).catch(() => { renderFeed(); });
+  // 先取历史，再从最后一个事件接续。真实重复发言拥有不同 ID，不能按正文去重。
+  fetch('/api/danmu-recent?limit=600', { cache: 'no-store', signal: AbortSignal.timeout(4000) })
+    .then(r => r.json()).then(d => {
+      const items = Array.isArray(d.items) ? d.items.slice(-800) : [];
+      lastId = items.at(-1)?.feedId || '';
+      if (cleared) return;
+      feedItems.push(...items);
+      document.getElementById('total').textContent = items.length;
+      renderFeed();
+    }).catch(renderFeed).finally(connectFeed);
 
   let es = null;
   function connectFeed() {
-    es = new EventSource('/events/danmu');
+    es = new EventSource('/events/danmu' + (lastId ? '?after=' + encodeURIComponent(lastId) : ''));
     es.onopen = () => { const s = document.getElementById('connState'); if (s) { s.textContent = '已连接'; s.style.color = '#3fb950'; } if (!rows) renderFeed(); };
     es.onmessage = ev => {
       try {
@@ -5856,16 +5859,19 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
       setTimeout(connectFeed, 3000);
     };
   }
-  connectFeed();
+
 
   document.getElementById('pause').addEventListener('click', (ev) => {
     paused = !paused;
+    ev.target.setAttribute('aria-pressed', String(paused));
+    if (!paused) feedEl.scrollTop = feedEl.scrollHeight;
     ev.target.textContent = paused ? '继续滚动' : '暂停滚动';
   });
   document.getElementById('clear').addEventListener('click', () => {
     feedItems.length = 0; rows = 0; cleared = true;
     renderFeed();
   });
+  kindEl.addEventListener('change', renderFeed);
   qEl.addEventListener('input', renderFeed);
   hideBotEl.addEventListener('change', renderFeed);
   onlyBadEl.addEventListener('change', renderFeed);
@@ -5888,6 +5894,7 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
     const noUid = !e.uid || e.uid === '0';
     tip(noUid ? '这个用户拿不到 uid（隐私保护），禁不了言' : '禁言到期会自动解禁，也可以在监控面板手动解禁', noUid ? '#f85149' : '#6e7681');
     mask.classList.add('on');
+    document.getElementById('mCancel').focus();
   }
 
   function closeModal() { mask.classList.remove('on'); current = null; }

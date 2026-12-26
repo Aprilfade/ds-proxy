@@ -104,6 +104,28 @@ async function assertSseHeartbeat(route) {
 
   try {
     await waitForServer(child);
+    // 模拟首屏和 SSE 建连之间的新消息，相同正文也必须逐条显示。
+    const message = { uid: 10002, admin: 1, text: '[测试表情]' };
+    await requestJson('/debug/danmu', message);
+    const previous = (await requestJson('/api/danmu-recent')).items.at(-1);
+    await requestJson('/debug/danmu', message);
+    const next = (await requestJson('/api/danmu-recent')).items.at(-1);
+    assert.equal(next.text, message.text);
+    assert.notEqual(previous.feedId, next.feedId);
+    const stream = await fetch(baseUrl + '/events/danmu?after=' + encodeURIComponent(previous.feedId),
+      { signal: AbortSignal.timeout(3000) });
+    const reader = stream.body.getReader();
+    let buffer = '';
+    const decoder = new TextDecoder();
+    try {
+      while (!/^data: .+$/m.test(buffer) || !buffer.slice(buffer.indexOf('data: ')).includes('\n\n')) {
+        const chunk = await reader.read();
+        assert.ok(!chunk.done);
+        buffer += decoder.decode(chunk.value, { stream: true });
+      }
+      assert.equal(JSON.parse(buffer.match(/^data: (.+)$/m)[1]).feedId, next.feedId);
+    } finally { await reader.cancel(); }
+
 
     // SSE 长连接：两个工作区通道均应发送正确响应头和心跳；客户端主动断开后服务仍可用。
     await assertSseHeartbeat('/events');
