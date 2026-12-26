@@ -394,6 +394,22 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
         document.querySelector('.row:last-child .text')?.textContent === '[赞]', undefined, { timeout: 5000 });
       assert.equal(await page.locator('.row .sticker').count(), 1);
       assert.equal(await page.locator('.row .text').first().innerText(), '好呀');
+      await page.locator('#kind').selectOption('emote');
+      assert.equal(await page.locator('.row').count(), 3);
+      await page.locator('#kind').selectOption('gift');
+      assert.equal(await page.locator('.row').count(), 0);
+      await page.locator('#kind').selectOption('');
+      await page.locator('#pause').click();
+      await page.evaluate(() => {
+        for (let i = 0; i < 30; i++) addRow({ t: i, uname: '模拟观众', text: '相同弹幕', guard: 2 });
+      });
+      assert.equal(await page.locator('#feed').evaluate(el => el.scrollTop), 0);
+      assert.equal(await page.locator('.row .guard').last().innerText(), '提督');
+      await page.locator('#pause').click();
+      assert.ok(await page.locator('#feed').evaluate(el => el.scrollTop > 0));
+      await page.locator('.manage').last().press('Enter');
+      assert.equal(await page.locator('#mQuote').innerText(), '相同弹幕');
+      await page.keyboard.press('Escape');
       console.log('通过 交互 /danmu 空状态：无弹幕提示、历史记录筛选、无匹配反馈与清屏状态（API 已拦截）');
     } catch (error) {
       failures.push('交互 /danmu 空状态：' + error.message);
