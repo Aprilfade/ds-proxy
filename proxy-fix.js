@@ -20,6 +20,7 @@
 const express = require('express');
 const zlib = require('zlib');
 const crypto = require('crypto');
+const { readDanmuDisplay } = require('./danmu-display');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -3535,6 +3536,7 @@ function isDuplicate(uid, text) {
 function onDanmu(json) {
   try {
     const info = json.info || [];
+    const display = readDanmuDisplay(info);
     const text = String(info[1] || '').replace(/\[[^\]]*\]/g, '').trim(); // 去掉表情 [dog]
     const user = info[2] || [];
     const uid = String(user[0] ?? '');
@@ -3557,29 +3559,26 @@ function onDanmu(json) {
     // 客户端要自己补回来，否则弹幕流里看不出他在跟谁说话。
     let replyTo = '';
     let replyMid = '';
-    try {
-      const rawExtra = info[0] && info[0][15] && info[0][15].extra;
-      if (rawExtra) {
-        const ex = JSON.parse(String(rawExtra).replace(/\\"/g, '"'));
-        if (ex && (ex.reply_uname || Number(ex.reply_mid) > 0)) {
-          replyMid = String(ex.reply_mid || '');
-          replyTo = String(ex.reply_uname || '');
-        }
-      }
-    } catch (e) { /* extra 结构异常就忽略 */ }
-
-    if (!text) return;
+    const ex = display.extra;
+    if (ex.reply_uname || Number(ex.reply_mid) > 0) {
+      replyMid = String(ex.reply_mid || '');
+      replyTo = String(ex.reply_uname || '');
+    }
+    if (!display.text) return;
 
     // 弹幕流：所有弹幕都记一份（含自己/房管/主播，带标记），给「弹幕流」页面看
     pushFeed({
-      t: Date.now(), uid: uid || '0', uname, text, replyTo,
+      t: Date.now(), uid: uid || '0', uname, text: display.text, replyTo,
+      ...(display.emotes.length ? { emotes: display.emotes } : {}),
       medal: medalLevel, medalName,
       isAdmin, guard: guardLevel,
       isAnchor: !!(uid && wsState.anchorUid && uid === wsState.anchorUid),
       isSelf: !!(uid && ((selfUid && uid === selfUid) || (BOT_UID && uid === BOT_UID))),
-      violation: isViolation(text)
+      violation: !!text && isViolation(text)
     });
 
+    // 仅有表情或展示备用字段时不触发指令、AI 或处罚。
+    if (!text) return;
     if (uid && selfUid && uid === selfUid) { markEchoSeen(text); return; }  // 自己发的：确认回显
     if (uid && BOT_UID && uid === BOT_UID) return;                 // 机器人账号
     if (uid && wsState.anchorUid && uid === wsState.anchorUid) return; // 主播本人
@@ -5488,6 +5487,8 @@ app.get('/danmu', (req, res) => {
   #feed { flex: 1; overflow-y: auto; padding: 10px 20px; font-size: 13px; line-height: 1.9; }
   .row { display: flex; gap: 10px; padding: 2px 0; border-bottom: 1px solid #161b22; cursor: pointer; }
   .row:hover { background: #161b22; }
+  .text .emote { width:28px; height:28px; vertical-align:middle; object-fit:contain; margin:0 2px; }
+  .text .sticker { width:88px; height:66px; }
   .row:hover .text::after { content: '  🚫点击禁言'; color: #f85149; font-size: 11px; }
   .t { color: #6e7681; width: 62px; flex-shrink: 0; font-family: Consolas, monospace; }
   .name { color: #58a6ff; width: 150px; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -5740,7 +5741,20 @@ header > div:first-child { width:100%; min-width:0; flex-wrap:wrap; }
       r.textContent = '@' + e.replyTo + ' ';
       div.appendChild(r);
     }
-    text.textContent = e.text;
+    const icons = new Map((e.emotes || []).map(icon => [icon.token, icon]));
+    const parts = icons.has(e.text) ? [e.text] : String(e.text).split(/(\\[[^\\[\\]]{1,80}\\])/g);
+    for (const part of parts) {
+      const icon = icons.get(part);
+      if (!icon) { text.append(part); continue; }
+      const img = document.createElement('img');
+      img.alt = img.title = part;
+      img.className = icon.large ? 'emote sticker' : 'emote';
+      img.referrerPolicy = 'no-referrer';
+      img.loading = 'lazy';
+      img.onerror = () => img.replaceWith(document.createTextNode(part));
+      img.src = icon.url;
+      text.appendChild(img);
+    }
     div.appendChild(text);
 
     div.addEventListener('click', () => openModal(e));
