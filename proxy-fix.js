@@ -5123,6 +5123,8 @@ app.get('/api/violations', (req, res) => {
 let bansCache = { at: 0, records: [], error: '' };
 
 app.get('/api/bans', async (req, res) => {
+  // 桌面验收会自动刷新列表，隔离模式下不向直播平台发起查询。
+  if (UI_SMOKE_TEST) return res.json({ pending: [], records: [], total: 0, error: '', banHours: BAN_HOURS });
   let records = [];
   let error = '';
   const force = String(req.query.fresh || '') === '1';
@@ -6164,23 +6166,6 @@ app.get('/dashboard', (req, res) => {
   @media(max-width:1050px) { header::after { display:none; } }
   @media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none !important; transition:none !important; } }
 
-  /* Tactical HUD: animated decorative core, real telemetry mirrors */
-  .hud-deck { position:relative; display:grid; grid-template-columns:minmax(0,1fr) 220px minmax(0,1fr); align-items:center; gap:18px; margin:16px 0; padding:18px; border:1px solid #50dfff88; border-radius:16px; background:radial-gradient(ellipse at center,#14435a88,transparent 60%),linear-gradient(110deg,#101a30,#10182b,#281938); box-shadow:0 0 32px #42dfff22,inset 0 0 45px #3deaff11; }
-  .hud-core { position:relative; width:180px; height:180px; margin:auto; display:grid; place-items:center; }
-  .hud-ring { position:absolute; inset:0; border-radius:50%; border:2px dashed #65eaff88; box-shadow:0 0 18px #55eaff33; animation:orbit-spin 24s linear infinite; }
-  .hud-ring:nth-child(2) { inset:13px; border:5px solid transparent; border-top-color:#ad80ff; border-bottom-color:#58eaff; animation-direction:reverse; animation-duration:7s; }
-  .hud-ring:nth-child(3) { inset:27px; border:1px solid #6deaff99; background:conic-gradient(from 0deg,transparent 0%,#4deaff33 15%,transparent 28%); animation-duration:4s; }
-  .hud-core-label { z-index:1; text-align:center; color:#b8faff; font:700 12px Consolas,monospace; letter-spacing:2px; text-shadow:0 0 12px #5deaff; }
-  .hud-core-label strong { display:block; font-size:24px; letter-spacing:1px; margin:6px 0; }
-  .hud-wing { display:grid; gap:12px; min-width:0; }
-  .hud-stat { padding:12px 16px; border-left:3px solid #5deaff; background:linear-gradient(90deg,#3edfff18,transparent); min-width:0; }
-  .hud-wing:last-child .hud-stat { border-color:#b68aff; background:linear-gradient(90deg,#b68aff18,transparent); }
-  .hud-stat small { display:block; color:#9fbdd9; font-size:11px; letter-spacing:1px; }
-  .hud-stat strong { display:block; color:#a0f7ff; font:800 28px Consolas,monospace; overflow-wrap:anywhere; }
-  .hud-wing:last-child .hud-stat strong { color:#d5baff; }
-  @media(max-width:700px) { .hud-deck { grid-template-columns:1fr 1fr; } .hud-core { grid-column:1/-1; grid-row:1; width:130px; height:130px; } .hud-stat strong { font-size:20px; } }
-
-
   /* Keep decorative orbital rings inside the header's scroll box. */
   header { overflow:hidden; }
   header::before { right:0; }
@@ -6194,11 +6179,6 @@ app.get('/dashboard', (req, res) => {
   header .switch-label { min-width:0; justify-content:space-between; padding:9px 11px; background:linear-gradient(120deg,#132d49,#171a35); border:1px solid #3c6c8e; border-radius:8px; }
   header .status { position:absolute; top:17px; right:22px; z-index:2; padding:7px 11px; border-radius:20px; background:#102b2b; }
   header::after { bottom:10px; right:24px; }
-  .hud-deck { min-height:206px; background:radial-gradient(ellipse at 50% 50%,#1c587388 0%,#152340bb 35%,transparent 72%),linear-gradient(110deg,#0d1d35,#12152c 52%,#241537); border-color:#67eaff; box-shadow:0 0 0 1px #65eaff22,0 0 45px #37dfff28,inset 0 0 65px #4aeaff12,0 18px 42px #0008; }
-  .hud-stat { border:1px solid #4c91ae66; border-left:3px solid #5deaff; border-radius:8px; background:linear-gradient(110deg,#2bdbff18,#15243a88); box-shadow:inset 0 1px #c9faff19,0 8px 20px #0004; }
-  .hud-wing:last-child .hud-stat { border-color:#a67be866; border-left:3px solid #b68aff; background:linear-gradient(110deg,#bd8cff19,#20193688); }
-  .hud-core { filter:drop-shadow(0 0 16px #4deaff55); }
-  .hud-core::before { content:""; position:absolute; inset:38px; border-radius:50%; background:radial-gradient(circle,#45dfff25,transparent 70%); animation:neon-breathe 3s ease-in-out infinite; }
   .command-column .metrics > span { min-height:72px; display:flex; flex-direction:column; justify-content:center; gap:5px; }
   .command-column .metrics > span:first-child { min-height:54px; flex-direction:row; align-items:center; justify-content:flex-start; }
   @media(max-width:900px) { header > div:first-child { padding-right:0; } header .status { position:static; margin-left:auto; } }
@@ -6275,99 +6255,6 @@ app.get('/dashboard', (req, res) => {
   }
 </style>
 <style>
-  /* P0 #56：减少装饰噪声，让运行状态、操作和日志成为视觉主角。 */
-  body {
-    background:
-      radial-gradient(ellipse at 12% 0%,#172b4b 0%,transparent 46%),
-      radial-gradient(ellipse at 92% 12%,#211b3b 0%,transparent 38%),
-      #080e19;
-    color:#dce6f3;
-  }
-  body::before { opacity:.28; background-size:40px 40px; }
-  body::after { display:none; }
-  header {
-    border-color:#344a68;
-    border-top:1px solid #52708f;
-    background:linear-gradient(115deg,#142238 0%,#111b2d 58%,#1d1a31 100%);
-    box-shadow:0 10px 28px #0005,inset 0 1px #d8edff12;
-  }
-  header::before { animation:none; opacity:.35; }
-  header h1 { text-shadow:none; letter-spacing:1px; }
-  header h1::after { color:#8da9c7; text-shadow:none; letter-spacing:2px; }
-  header a {
-    border-color:#405a7b;
-    background:#1a2a42;
-    box-shadow:none;
-  }
-  header a:hover { box-shadow:0 0 0 2px #58eaff22; }
-  header .controls { gap:10px; }
-  header .control-group {
-    padding:12px;
-    border:1px solid #2e405a;
-    border-radius:12px;
-    background:#0d1727cc;
-  }
-  .control-group-title {
-    margin:0 0 9px;
-    color:#91a9c6;
-    font-size:11px;
-    font-weight:700;
-    letter-spacing:1.4px;
-  }
-  header .switch-label {
-    min-height:42px;
-    border-color:#30435e;
-    background:#142137;
-    box-shadow:none;
-    transition:border-color .16s ease,background .16s ease;
-  }
-  header .switch-label::after { display:none; }
-  header .switch-label:has(input:checked) {
-    border-color:#398e83;
-    background:#132c30;
-    box-shadow:inset 2px 0 #53cbb7;
-  }
-  .switch-state { color:#8ea2bb; font-size:11px; }
-  .switch-label:has(input:checked) .switch-state { color:#75d8c5; }
-  .status { animation:none; border:1px solid #315a54; background:#112a29; }
-  .status::before { animation:none; }
-  .runtime-status {
-    border:1px solid #2e405a;
-    border-radius:12px;
-    background:#101b2b;
-    box-shadow:0 6px 18px #0003;
-  }
-  .runtime-status .status-pill { background:#121f31; }
-  .hud-deck {
-    border-color:#344d6b;
-    background:linear-gradient(110deg,#122139,#142039 52%,#211b35);
-    box-shadow:inset 0 1px #d8edff12,0 8px 22px #0004;
-  }
-  .hud-ring,.hud-core::before { animation:none !important; }
-  .hud-ring { border-color:#5e9cb477; box-shadow:none; }
-  .hud-ring:nth-child(2) { border-top-color:#9a83cb; border-bottom-color:#5e9cb4; }
-  .hud-ring:nth-child(3) { background:none; }
-  .hud-core { filter:none; }
-  .hud-core-label { text-shadow:none; }
-  .hud-stat {
-    border-color:#344e6d;
-    background:#172941;
-    box-shadow:inset 0 1px #d8edff0c;
-  }
-  .hud-stat strong,.hud-wing:last-child .hud-stat strong {
-    color:#c6e5f5;
-    text-shadow:none;
-  }
-  .telemetry-panel {
-    border-color:#344b68;
-    background:#111d30;
-    box-shadow:0 8px 22px #0004;
-  }
-  .telemetry-head h2,.section-title {
-    color:#b7d1e8;
-    text-shadow:none;
-  }
-  .section-title::before { text-shadow:none; }
   .command-column .bar {
     border-color:#344963;
     background:#111d30;
@@ -6400,36 +6287,83 @@ app.get('/dashboard', (req, res) => {
     transition:background .16s ease,border-color .16s ease;
   }
   button:hover { transform:none; box-shadow:0 0 0 2px #58eaff20; }
-  @media(prefers-reduced-motion:reduce) {
-    .hud-ring,.status::before { animation:none !important; }
+  /* 桌面首页：先确认连接和实时数据，再操作开关。 */
+  body { background:#0a101b; color:#e5edf8; gap:20px; padding:0 clamp(20px,3vw,56px) 36px; }
+  body::before,body::after,header::before,header::after,header h1::after,
+  .switch-label::after,.command-column #logs::before,.section-title::after { display:none; }
+  header { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; padding:0; border:none; background:none; box-shadow:none; backdrop-filter:none; }
+  header .topline { min-height:72px; padding:12px 0; border-bottom:1px solid #243247; }
+  header h1 { display:flex; gap:9px; align-items:center; font-size:21px; letter-spacing:0; text-shadow:none; }
+  header h1 span { color:#9caec6; font-size:15px; font-weight:500; }
+  header .workspace-nav { margin:0 auto 0 16px; }
+  header a { color:#b4c4da !important; font-size:14px; font-weight:500; text-decoration:none; letter-spacing:0; }
+  header .workspace-nav a,header .jump a { border:0; background:none; box-shadow:none; }
+  header .workspace-nav a[aria-current="page"],header a:hover { background:#163837 !important; color:#83f2d3 !important; box-shadow:none !important; transform:none; }
+  button { background:#1c2c42 !important; border-color:#344965 !important; font-weight:500; box-shadow:none; }
+  header button { font-size:13px; padding:8px 15px; }
+  #btnFinalize { color:#092721 !important; background:#6ee4c6 !important; border-color:transparent !important; font-weight:650; }
+  .runtime-status { padding:0; background:none; border:0; gap:6px 24px; }
+  .runtime-status .status-pill { background:none; border:0; min-height:24px; padding:0; font-size:13px; }
+  .runtime-status .status-dot { box-shadow:none; }
+  .overview { display:grid; grid-template-columns:1fr 1.1fr; gap:14px; }
+  .hud-deck { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+  .metric,.telemetry-panel,header .control-group,.jump { border:1px solid #28374d; background:#111c2d; border-radius:14px; }
+  .metric { --ink:#63e2c0; display:flex; align-items:center; gap:16px; padding:14px 20px; font-size:13px; color:#aabbd1; }
+  .metric:nth-child(2) { --ink:#6cc7ff; }
+  .metric:nth-child(3) { --ink:#b4a2ff; }
+  .metric:nth-child(4) { --ink:#ffbf73; }
+  .metric svg { width:42px; height:42px; padding:10px; flex:none; border-radius:13px; background:color-mix(in srgb,var(--ink) 12%,transparent); stroke:var(--ink); stroke-width:1.7; fill:none; stroke-linejoin:round; stroke-linecap:round; }
+  .metric strong { display:block; color:#f2f6ff; font:650 26px/1.2 "Segoe UI","Microsoft YaHei",sans-serif; margin-top:4px; overflow-wrap:anywhere; }
+  #hudLive { font-size:21px; }
+  .telemetry-panel { margin:0; padding:16px 20px; box-shadow:none; }
+  .plot { position:relative; }
+  .plot svg { height:clamp(86px,12vh,144px); margin:10px 0; }
+  .plot-empty { position:absolute; inset:0; display:grid; place-items:center; font-size:13px; color:#9eb1ca; }
+  .plot:has(polyline[points]) .plot-empty { display:none; }
+  .telemetry-panel small { font-size:12px; color:#96a9c1; }
+  .telemetry-legend span:first-child { color:#6cc7ff; }
+  #trendDanmuLine { stroke:#6cc7ff; }
+  .telemetry-head h2,.control-group-title,.section-title { color:#e5edf8; font:600 15px "Microsoft YaHei",sans-serif; letter-spacing:0; text-shadow:none; }
+  header .controls { margin:0; padding:0; border:0; display:grid; grid-template-columns:1fr 2fr 1fr; gap:12px 14px; }
+  header .control-group { display:grid; grid-template-columns:minmax(0,1fr); padding:14px 16px 10px; align-content:start; }
+  .control-group:nth-child(-n+2) { grid-row:span 2; }
+  .control-group:nth-child(2) { grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:24px; }
+  .control-group-title,.settings-feedback { grid-column:1/-1; margin:0 0 6px; }
+  header .switch-label,header .switch-label:has(input:checked) { min-height:44px; padding:5px 2px; border:0; border-radius:0; border-top:1px solid #213147; background:none; box-shadow:none; font-size:14px; }
+  header .switch-label:hover { background:#19293e; }
+  .switch-state { margin-left:auto; margin-right:6px; font-size:12px; color:#99a9c1; }
+  .switch-label:has(input:checked) .switch-state { color:#70dec3; }
+  .switch { flex:none; }
+  header .switch-label:focus-within { outline:2px solid #83f2d3; outline-offset:-2px; }
+  .slider { background:#42526a; }
+  input:checked + .slider { background:#178673; box-shadow:none; }
+  .jump { display:flex; align-items:center; justify-content:space-evenly; gap:6px; padding:8px; }
+  header .jump a { color:#88dcd1 !important; font-size:13px; }
+  .section-title::before { content:""; width:3px; height:16px; background:#62d9bc; border-radius:3px; }
+  .command-column .bar,.command-column #logs,.log-toolbar { background:#111c2d; border-color:#28374d; box-shadow:none; }
+  .command-column .bar.metrics #roomChips:empty { display:none; }
+  .command-column .bar.metrics > span:has(#loginMode) { grid-column:span 2; }
+  .command-column .bar.metrics > span:has(#lastDanmu) { grid-column:1/-1; }
+  .command-column .bar.metrics :is(#lastDanmu,#watchState,#aiLast) { white-space:normal; }
+  .command-column input[type=checkbox] { width:auto; }
+  header .jump a:focus-visible { outline:2px solid #83f2d3; }
+  #logSearch,#roomInput { scroll-margin-top:96px; }
+  @media(max-width:1100px) {
+    .overview,header .controls { grid-template-columns:minmax(0,1fr); }
+    .control-group:nth-child(-n+2) { grid-row:auto; }
+    .control-group:nth-child(2) { grid-template-columns:minmax(0,1fr); }
+    header .workspace-nav { order:1; width:100%; margin:0; }
+    header h1 { margin-right:auto; }
   }
-</style>
-<style>
-  /* P0 #57：压缩桌面端功能开关区，减少空白并提升首屏信息密度。 */
-  .controls { align-items:start !important; }
-  header .controls .control-group {
-    display:flex !important;
-    flex-wrap:wrap;
-    align-content:flex-start;
-    min-height:0;
-    height:fit-content;
-  }
-  header .controls .control-group > .control-group-title { flex:0 0 100%; }
-  header .controls .control-group > .switch-label { flex:0 0 100%; width:100%; }
-  .controls .switch-label {
-    min-height:44px;
-    padding:7px 9px !important;
-  }
-  .controls .switch-label > span:first-child {
-    line-height:1.25;
-  }
-  @media(min-width:1350px) {
-    header .controls .control-group > .switch-label { flex-basis:calc(50% - 4px); width:calc(50% - 4px); }
+  @media(max-width:600px) {
+    body { padding:0 10px 20px; }
+    .metric { padding:12px; gap:8px; }
+    .metric svg { display:none; }
   }
 </style>
 <header>
-  <div style="display:flex; align-items:center; gap:20px;">
-    <h1>🐟 鱼鱼猫代理监控</h1>
+  <div class="topline">
+    <h1><svg width="36" height="36" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#68dfc5"/><path d="M7 15V8l9 5a22 22 0 0 1 8 0l9-5v14C33 36 7 36 7 22Z" fill="#0c2431"/><path d="M13 20v3m14-3v3m-9 2 2 1.5 2-1.5" fill="none" stroke="#8ef3da" stroke-width="2.4" stroke-linecap="round"/></svg>鱼鱼猫<span>场控台</span></h1>
     <nav class="workspace-nav" aria-label="工作区导航">
       <a href="/dashboard" aria-current="page">监控面板</a>
       <a href="/danmu" target="_blank" rel="noopener">弹幕流 ↗</a>
@@ -6437,8 +6371,24 @@ app.get('/dashboard', (req, res) => {
       <a href="/reports" target="_blank" rel="noopener">复盘报告 ↗</a>
       <a href="/words" target="_blank" rel="noopener">词库管理 ↗</a>
     </nav>
-    <button id="btnPanelPwd" style="font-size:12px;background:#21262d;border:1px solid #30363d;color:#c9d1d9;border-radius:6px;padding:2px 8px;cursor:pointer;">面板密码</button>
-    <button id="btnFinalize" style="font-size:12px;background:#21262d;border:1px solid #30363d;color:#c9d1d9;border-radius:6px;padding:2px 8px;cursor:pointer;">生成复盘</button>
+    <button id="btnPanelPwd">面板密码</button>
+    <button id="btnFinalize">生成复盘</button>
+  </div>
+<section class="runtime-status" aria-label="系统连接状态" aria-live="polite">
+  <span class="status-pill" id="statusBiliWatch" data-state="pending"><i class="status-dot"></i>直播间监听 <b>检查中</b></span>
+  <span class="status-pill" id="statusBiliRole" data-state="pending"><i class="status-dot"></i>B站权限 <b>检查中</b></span>
+  <span class="status-pill" id="statusPanelStream" data-state="pending"><i class="status-dot"></i>面板实时通道 <b>连接中</b></span>
+  <span class="status-pill" id="statusBiliCookie" data-state="pending"><i class="status-dot"></i>B站 Cookie <b>检查中</b></span>
+</section>
+<div class="overview">
+  <section class="hud-deck" aria-label="实时遥测概览">
+    <div class="metric"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v14H3z M8 2l4 5 4-5 M8 14h2l2-3 2 6 1-3h2"/></svg><div>直播状态<strong id="hudLive">--</strong></div></div>
+    <div class="metric"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H10l-5 4v-4H3Z M7 9h10M7 13h6"/></svg><div>已收弹幕<strong id="hudDanmu">--</strong></div></div>
+    <div class="metric"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4Z M19 2v4m-2-2h4"/></svg><div>AI 回复<strong id="hudAi">--</strong></div></div>
+    <div class="metric"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2"/></svg><div>待解禁<strong id="hudPending">--</strong></div></div>
+  </section>
+<section class="telemetry-panel" aria-label="实时增量趋势"><div class="telemetry-head"><h2>弹幕与回复趋势</h2><div class="telemetry-legend"><span>● 弹幕 <b id="trendDanmu">--</b></span><span>● AI 回复 <b id="trendAi">--</b></span></div></div><div class="plot"><svg viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="最近采样的弹幕和 AI 回复增量"><g stroke="#4b7590" opacity=".35"><path d="M0 10H600 M0 35H600 M0 60H600 M0 85H600 M0 110H600"/></g><polyline id="trendDanmuLine" stroke="#6af4ff"/><polyline id="trendAiLine" stroke="#d0a4ff"/></svg><span class="plot-empty">等待趋势数据</span></div><small id="trendNote">每 5 秒采样 · 最多显示最近 60 个采样点</small></section>
+</div>
     <div class="controls" aria-label="功能开关">
       <section class="control-group" aria-label="场控防护">
         <h2 class="control-group-title">场控防护</h2>
@@ -6561,18 +6511,10 @@ app.get('/dashboard', (req, res) => {
         </div>
       </label>
       </section>
+      <nav class="jump" aria-label="页内导航"><a href="#roomInput">切换房间 ↓</a><a href="#logSearch">查找日志 ↓</a></nav>
       <div id="settingsFeedback" class="settings-feedback" role="status" aria-live="polite" aria-atomic="true"></div>
-    </div>  </div>
-  <div class="status" id="conn">实时连接中</div>
+    </div>
 </header>
-<section class="runtime-status" aria-label="系统连接状态" aria-live="polite">
-  <span class="status-pill" id="statusBiliWatch" data-state="pending"><i class="status-dot"></i>直播间监听 <b>检查中</b></span>
-  <span class="status-pill" id="statusBiliRole" data-state="pending"><i class="status-dot"></i>B站权限 <b>检查中</b></span>
-  <span class="status-pill" id="statusPanelStream" data-state="pending"><i class="status-dot"></i>面板实时通道 <b>连接中</b></span>
-  <span class="status-pill" id="statusBiliCookie" data-state="pending"><i class="status-dot"></i>B站 Cookie <b>检查中</b></span>
-</section>
-<section class="hud-deck" aria-label="实时遥测概览"><div class="hud-wing"><div class="hud-stat"><small>01 / 已收弹幕</small><strong id="hudDanmu">0</strong></div><div class="hud-stat"><small>02 / AI 回复</small><strong id="hudAi">0</strong></div></div><div class="hud-core"><i class="hud-ring" aria-hidden="true"></i><i class="hud-ring" aria-hidden="true"></i><i class="hud-ring" aria-hidden="true"></i><div class="hud-core-label">NEURAL<strong>CORE</strong>CONTROL</div></div><div class="hud-wing"><div class="hud-stat"><small>03 / 直播状态</small><strong id="hudLive">--</strong></div><div class="hud-stat"><small>04 / 待解禁</small><strong id="hudPending">0</strong></div></div></section>
-<section class="telemetry-panel" aria-label="实时增量趋势"><div class="telemetry-head"><h2>实时信号 / TELEMETRY</h2><div class="telemetry-legend"><span>● 弹幕 <b id="trendDanmu">--</b></span><span>● AI 回复 <b id="trendAi">--</b></span></div></div><svg viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="最近采样的弹幕和 AI 回复增量"><g stroke="#4b7590" opacity=".35"><path d="M0 10H600 M0 35H600 M0 60H600 M0 85H600 M0 110H600"/></g><polyline id="trendDanmuLine" stroke="#6af4ff"/><polyline id="trendAiLine" stroke="#d0a4ff"/></svg><small id="trendNote">等待首次有效采样 · 每 5 秒采样，最多 60 个点</small></section>
 <main class="command-grid">
 <section class="command-column" aria-label="直播与房间管理">
 <div class="section-title command-heading">直播状态与房间管理</div>

@@ -84,6 +84,21 @@ async function waitForServer(child) {
         }
         if (!layout.hasMainContent || layout.bodyHeight < 100) failures.push(`${viewport.name} ${route}: 页面主体内容缺失`);
         if (route === '/dashboard') {
+          const overview = await page.evaluate(() => {
+            const items = document.querySelectorAll('.status-pill, .metric, .telemetry-panel, .controls .switch-label');
+            return {
+              metrics: document.querySelectorAll('.metric').length,
+              switches: document.querySelectorAll('.controls .switch-label').length,
+              visible: [...items].every(item => {
+                const box = item.getBoundingClientRect();
+                return box.width > 0 && box.height > 0 && box.top >= 0 && box.bottom <= innerHeight &&
+                  box.left >= 0 && box.right <= innerWidth && item.scrollWidth <= item.clientWidth + 1;
+              })
+            };
+          });
+          if (!overview.visible || overview.metrics !== 4 || overview.switches !== 14) {
+            failures.push(viewport.name + ' /dashboard: 首屏状态、指标、趋势或开关显示不完整');
+          }
           const workspace = await page.locator('.command-grid').evaluate(el => ({
             columns: new Set([...el.querySelectorAll(':scope > .command-column')].map(node => Math.round(node.getBoundingClientRect().left))).size,
             labels: [...el.querySelectorAll(':scope > .command-column')].map(node => node.getAttribute('aria-label')),
@@ -106,9 +121,9 @@ async function waitForServer(child) {
               rowCount: firstRowTops.size
             };
           }));
-          const expectedControlColumns = viewport.width >= 1350 ? 2 : 1;
+          const expectedControlColumns = [1, 2, 1];
           for (const [index, group] of controlLayout.entries()) {
-            if (group.columns !== expectedControlColumns) failures.push(`${viewport.name} /dashboard: 第 ${index + 1} 个功能组列数错误（${group.columns}，预期 ${expectedControlColumns}）`);
+            if (group.columns !== expectedControlColumns[index]) failures.push(`${viewport.name} /dashboard: 第 ${index + 1} 个功能组列数错误（${group.columns}，预期 ${expectedControlColumns[index]}）`);
             if (group.height - group.contentBottom > 28) failures.push(`${viewport.name} /dashboard: 第 ${index + 1} 个功能组存在异常底部空白（${Math.round(group.height - group.contentBottom)}px）`);
             if (group.itemCount === 0 || group.rowCount < 1) failures.push(`${viewport.name} /dashboard: 功能开关组内容缺失`);
           }
@@ -155,6 +170,26 @@ async function waitForServer(child) {
         if (!focus.tag || focus.outlineStyle === 'none' || parseFloat(focus.outlineWidth) < 1) {
           failures.push(viewport.name + ' ' + route + ': 键盘焦点不可见 (' +
             (focus.tag || 'none') + ' / ' + focus.outlineStyle + ' / ' + focus.outlineWidth + ')');
+        }
+        if (route === '/dashboard') {
+          for (const id of ['roomInput', 'logSearch']) {
+            await page.locator('.jump a[href="#' + id + '"]').press('Enter');
+            const focused = await page.locator('#' + id).evaluate(input => document.activeElement === input);
+            if (!focused) failures.push(viewport.name + ' /dashboard: 快捷入口未聚焦 ' + id);
+          }
+          // 使用页面内的模拟计数，验证空态和采样更新，不发送弹幕。
+          const trend = await page.evaluate(() => {
+            const room = document.getElementById('roomId');
+            room.textContent = 'test-room';
+            sampleTelemetry();
+            const empty = document.querySelector('.plot-empty');
+            const initial = empty.offsetHeight > 0;
+            const count = document.getElementById('danmuCount');
+            count.textContent = String(Number(count.textContent) + 3);
+            sampleTelemetry();
+            return initial && !empty.offsetHeight && document.getElementById('trendDanmu').textContent === '+3';
+          });
+          if (!trend) failures.push(viewport.name + ' /dashboard: 趋势空态或增量更新异常');
         }
         console.log(`${failures.length ? '检查' : '通过'} ${viewport.name} ${route} | ${layout.documentWidth}x${layout.bodyHeight}`);
         await page.close();
