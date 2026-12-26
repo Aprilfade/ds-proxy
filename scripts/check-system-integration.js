@@ -78,7 +78,12 @@ async function assertSseHeartbeat(route) {
 }
 
 (async () => {
-  const child = spawn(process.execPath, [path.join(__dirname, '..', 'proxy-fix.js')], {
+  // Windows 的 child.kill('SIGTERM') 会直接终止子进程。仅在测试子进程内触发同一退出处理器。
+  const windows = process.platform === 'win32';
+  const args = windows
+    ? ['-e', "require('./proxy-fix.js'); process.once('message', () => { process.disconnect(); process.emit('SIGTERM'); });"]
+    : [path.join(__dirname, '..', 'proxy-fix.js')];
+  const child = spawn(process.execPath, args, {
     cwd: path.join(__dirname, '..'),
     env: {
       ...process.env,
@@ -91,7 +96,7 @@ async function assertSseHeartbeat(route) {
       AI_REPLY_CHANCE: '1',
       AI_REPLY_MIN_GAP_MS: '1'
     },
-    stdio: ['ignore', 'pipe', 'pipe']
+    stdio: windows ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe']
   });
   let output = '';
   child.stdout.on('data', chunk => { output += chunk.toString(); });
@@ -199,7 +204,10 @@ async function assertSseHeartbeat(route) {
     if (output) console.error('测试服务日志：\n' + output.slice(-8000));
     process.exitCode = 1;
   } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    if (child.exitCode === null && child.signalCode === null) {
+      if (windows) child.send('shutdown');
+      else child.kill('SIGTERM');
+    }
     if (child.exitCode === null && child.signalCode === null) {
       await Promise.race([new Promise(resolve => child.once('exit', resolve)), delay(7000)]);
     }
@@ -207,6 +215,7 @@ async function assertSseHeartbeat(route) {
       child.kill('SIGKILL');
       throw new Error('SIGTERM 后服务未在 7 秒内完成优雅退出');
     }
+    assert.match(output, /收到 SIGTERM，正在安全退出/, '必须实际进入退出处理器');
     assert.equal(child.signalCode, null, '服务不应被信号直接杀死');
     assert.equal(child.exitCode, 1, '存档写入失败后应在 SIGTERM 收尾时以非零状态退出');
     let portReleased = false;
