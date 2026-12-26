@@ -74,3 +74,21 @@ node proxy-fix.js
 ## 日志脱敏
 
 日志、SSE 事件及代理错误响应会对运行时凭据进行脱敏；请勿将真实密钥、Cookie 或面板令牌粘贴到 issue、PR 或测试样例中。
+
+## Windows 桌面端（可选）
+
+桌面窗口用 WinForms 和 WebView2 直接显示现有页面。原来的批处理、后台脚本与浏览器入口保留，Node.js 服务不依赖 .NET。桌面端需要 Windows x64、.NET 10 桌面运行时、Edge WebView2 运行时。启动本地服务还需要 Node.js 22 或更高版本及项目依赖。
+
+- 解压桌面包后双击 `FishDesk.exe`。已运行服务时会连接本机 `PORT` 指定的端口，默认 9960。只启动一个同端口窗口，再次打开会恢复窗口。面板密码仍由原登录页校验。
+- 服务未运行时，确认后才启动该目录的 Node.js 服务。新解压的目录不包含原有配置、账号或待解禁记录。已有配置请先用原目录启动更新后的服务，再打开桌面端。不要同时运行两份场控。
+- 最小化或点关闭会收至托盘，双击图标恢复。右键可打开监控或弹幕流。托盘退出会等待本次启动的服务排空，外部已运行的服务继续保留。收到非零退出提示时请检查服务状态。
+- 默认不随系统启动。若需启用，在托盘菜单选择“登录时启动设置…”，确认复制命令后，在打开的 Windows 启动文件夹中新建快捷方式，目标粘贴该命令。登录时会自动启动并收至托盘，服务未运行时会按本目录配置启动。删除该快捷方式即可关闭。仅在确认配置和服务目录无误后使用。
+- 从源码构建需要 .NET 10 SDK。首次在仓库根目录执行 `npm ci`，然后执行以下 PowerShell 命令。WebView2 SDK 单独由 NuGet 恢复。
+
+```powershell
+dotnet restore desktop/FishDesk.csproj --configfile desktop/NuGet.Config
+dotnet build desktop/FishDesk.csproj --no-restore -c Release
+dotnet run --project desktop/FishDesk.csproj --no-build -c Release -- --smoke-test
+```
+
+隔离验收在干净的开发副本中执行，使用临时端口、演练服务和独立浏览器数据目录。验收通过后可从 `desktop/bin/Release/net10.0-windows/FishDesk.exe` 启动。
