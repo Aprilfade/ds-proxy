@@ -379,6 +379,21 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
       assert.equal(await page.locator('#feed .row').count(), 0);
       assert.match(await page.locator('#feed .feed-empty h2').innerText(), /当前视图已清空/);
       assert.equal(await page.locator('#cnt').innerText(), '0');
+      await page.route('https://i0.hdslb.com/**', route => route.request().url().endsWith('missing.png')
+        ? route.abort()
+        : route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="14" fill="orange"/></svg>' }));
+      const icon = { token: '[赞]', url: 'https://i0.hdslb.com/mock.png' };
+      items = [
+        { uname: '模拟观众', t: 1, text: '好[赞]呀[赞]', emotes: [icon] },
+        { uname: '模拟观众', t: 2, text: '[赞]', emotes: [{ ...icon, large: true }] },
+        { uname: '模拟观众', t: 3, text: '[赞]', emotes: [{ ...icon, url: 'https://i0.hdslb.com/missing.png' }] }
+      ];
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => document.querySelectorAll('.row img.emote').length === 3 &&
+        Array.from(document.querySelectorAll('.row img.emote')).every(img => img.naturalWidth > 0) &&
+        document.querySelector('.row:last-child .text')?.textContent === '[赞]', undefined, { timeout: 5000 });
+      assert.equal(await page.locator('.row .sticker').count(), 1);
+      assert.equal(await page.locator('.row .text').first().innerText(), '好呀');
       console.log('通过 交互 /danmu 空状态：无弹幕提示、历史记录筛选、无匹配反馈与清屏状态（API 已拦截）');
     } catch (error) {
       failures.push('交互 /danmu 空状态：' + error.message);
