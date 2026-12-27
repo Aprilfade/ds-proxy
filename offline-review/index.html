@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>场次复盘 · ds-proxy 离线分析</title>
+  <link rel="stylesheet" href="./review.css">
+  <script defer src="./stats.js"></script>
+  <script defer src="./sample.js"></script>
+  <script defer src="./composition-panel.js"></script>
+  <script defer src="./quality-panel.js"></script>
+  <script defer src="./session-rollup-contract.js"></script>
+  <script defer src="./session-rollup.js"></script>
+  <script defer src="./desktop-jump.js"></script>
+  <script defer src="./window-audit.js"></script>
+  <script defer src="./window-absence.js"></script>
+  <script defer src="./window-consistency.js"></script>
+  <script defer src="./window-panel.js"></script>
+  <script defer src="./fixed-opening.js"></script>
+  <script defer src="./opening-halves.js"></script>
+  <script defer src="./opening-audit.js"></script>
+  <script defer src="./session-position.js"></script>
+  <script defer src="./opening-panel.js"></script>
+  <script defer src="./correction-panel.js"></script>
+  <script defer src="./trend-axis.js"></script>
+  <script defer src="./trend-contract.js"></script>
+  <script defer src="./minute-range.js"></script>
+  <script defer src="./trend-scale.js"></script>
+  <script defer src="./peak-index.js"></script>
+  <script defer src="./peak-comparison.js"></script>
+  <script defer src="./peak-tail.js"></script>
+  <script defer src="./session-start.js"></script>
+  <script defer src="./sparse-rate.js"></script>
+  <script defer src="./short-rate.js"></script>
+  <script defer src="./view.js"></script>
+</head>
+<body>
+  <nav class="skip-links" aria-label="复盘区域快速跳转">
+    <a class="skip" id="jump-overview" href="#overview-panel">跳至合计概览</a>
+    <a class="skip" id="jump-composition" href="#composition-panel">跳至合计互动构成</a>
+    <a class="skip" id="jump-trend" href="#panel">跳至本场趋势</a>
+    <a class="skip" id="jump-methods" href="#methods">跳至统计口径</a>
+  </nav>
+  <header>
+    <div class="shell top">
+      <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>ds-proxy</div>
+      <h1>场次复盘</h1>
+      <span class="badge">离线 · 匿名合成样本</span>
+      <a href="#methods">统计口径与限制</a>
+    </div>
+  </header>
+  <div class="shell">
+    <p id="notice" role="status">正在计算合成样本。若页面未就绪，请确认同目录的脚本齐全且允许本地脚本运行。</p>
+    <div id="review" hidden>
+      <section class="overview" id="overview-panel" tabindex="-1" aria-label="全部场次">
+        <h2 id="overview-title" aria-describedby="overview-short"></h2>
+        <p id="overview-short" hidden></p>
+        <p id="balance"></p>
+        <section id="quality-panel" class="quality" aria-labelledby="quality-title" aria-describedby="quality-status" hidden>
+          <h3 id="quality-title">数据质量与边界</h3>
+          <p id="quality-status" role="status" aria-live="polite"></p>
+          <dl id="quality-items"></dl>
+        </section>
+        <section id="session-rollup-panel" class="quality" aria-labelledby="session-rollup-title" aria-describedby="session-rollup-status" hidden>
+          <h3 id="session-rollup-title">按场次汇总</h3>
+          <p id="session-rollup-status" role="status" aria-live="polite"></p>
+          <div id="session-rollup-table-wrap" role="region" aria-label="按场次汇总表，窄屏可横向滚动" tabindex="0">
+            <table>
+              <caption>每场只显示匿名校正汇总。平均每分钟包含空分钟，校正前有效行不作为互动分母。</caption>
+              <thead>
+                <tr>
+                  <th scope="col">场次</th>
+                  <th scope="col">观察时长</th>
+                  <th scope="col">校正后互动</th>
+                  <th scope="col">平均每分钟</th>
+                  <th scope="col">校正前有效行</th>
+                  <th scope="col">排除重复/冲突与排除率</th>
+                  <th scope="col">校正后峰值</th>
+                </tr>
+              </thead>
+              <tbody id="session-rollup-rows"></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+      <section id="composition-panel" class="card" tabindex="-1" aria-labelledby="composition-title" aria-describedby="composition-status" hidden>
+        <h2 id="composition-title">合计互动构成</h2>
+        <p id="composition-status" role="status" aria-live="polite"></p>
+        <div id="composition-table" role="region" aria-label="合计互动构成表，校正后次数与占比" tabindex="0">
+          <table>
+            <caption>只统计校正后互动。占比的分母是当前合计校正后互动次数。</caption>
+            <thead>
+              <tr><th scope="col">类别</th><th scope="col">校正后次数</th><th scope="col">占合计</th></tr>
+            </thead>
+            <tbody id="composition-rows"></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="card" id="opening-panel" tabindex="-1" aria-labelledby="opening-title">
+        <div class="headline">
+          <h2 id="opening-title">等时长开场对比</h2>
+          <button id="opening-fixed" type="button" aria-pressed="false" aria-controls="opening-choices opening-summary opening-results opening-halves" aria-describedby="opening-scope" hidden>固定场次</button>
+        </div>
+        <p id="opening-scope" hidden></p>
+        <div id="opening-choices" role="group" aria-label="选择开场观察时长" hidden></div>
+        <p id="opening-summary" role="status" aria-atomic="true"></p>
+        <a id="halves-link" href="#opening-halves" hidden>跳至前后五分钟变化</a>
+        <div id="opening-results" role="region" aria-label="开场对比表，窄屏可横向滚动" tabindex="0" hidden>
+          <table>
+            <caption id="opening-caption"></caption>
+            <thead>
+              <tr>
+                <th scope="col">查看全场</th>
+                <th scope="col">校正前与排除</th>
+                <th scope="col">开场计入</th>
+                <th scope="col">平均每分钟</th>
+                <th scope="col">逐分钟次数</th>
+                <th scope="col">连续 60 秒峰值及起点</th>
+              </tr>
+            </thead>
+            <tbody id="opening-rows"></tbody>
+          </table>
+        </div>
+        <section id="opening-halves" tabindex="-1" aria-labelledby="halves-title" aria-describedby="halves-summary" hidden>
+          <div class="headline">
+            <h3 id="halves-title">开场前后五分钟变化</h3>
+            <span class="zone">只看满 10 分钟的场次 · 不随上方时长切换</span>
+          </div>
+          <p id="halves-summary">前后五分钟暂不可用，请核对离线文件版本。</p>
+          <div id="halves-values"></div>
+          <details id="halves-details" hidden>
+            <summary>逐场核对校正、变化与分段峰值</summary>
+            <div id="halves-scroll" tabindex="0" role="region" aria-label="逐场变化表，窄屏可横向滚动">
+              <table>
+                <caption>开场时间为 UTC+08:00。各半段分别观察 5 分钟。峰值取该半段内校正后次数最多的固定分钟，并列显示最早一分钟。</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">查看全场</th>
+                    <th scope="col">第 1–5 分钟</th>
+                    <th scope="col">第 6–10 分钟</th>
+                    <th scope="col">校正后变化</th>
+                  </tr>
+                </thead>
+                <tbody id="halves-rows"></tbody>
+              </table>
+            </div>
+          </details>
+        </section>
+      </section>
+      <div class="layout">
+        <aside aria-label="场次选择与校正">
+          <section class="card">
+            <h2>选择场次</h2>
+            <p class="zone">开场时间 · UTC+08:00</p>
+            <div id="choices" role="group" aria-label="查看单场复盘"></div>
+          </section>
+          <section class="card audit">
+            <h2>本场计数核对</h2>
+            <dl id="audit"></dl>
+          </section>
+        </aside>
+        <main id="panel" tabindex="-1" aria-labelledby="session-title" aria-describedby="period">
+          <section class="card">
+            <div class="headline">
+              <h2 id="session-title"></h2>
+              <span class="zone">固定时区 UTC+08:00</span>
+              <a id="opening-return" href="#opening-panel" hidden>返回开场对比</a>
+            </div>
+            <p id="period"></p>
+            <dl class="metrics">
+              <div><dt>校正后互动</dt><dd id="count"></dd></div>
+              <div><dt>平均每分钟</dt><dd id="rate" aria-describedby="rate-note"></dd></div>
+              <div>
+                <dt>固定分段峰值</dt>
+                <dd id="peak" aria-describedby="peak-tail"></dd>
+                <dd id="peak-span" hidden></dd>
+              </div>
+              <div><dt id="peak-label">分段峰值开始</dt><dd id="peak-at"></dd></div>
+            </dl>
+            <p id="rate-note" hidden></p>
+            <p id="peak-tail" hidden></p>
+            <p id="breakdown"></p>
+            <section id="window-panel" tabindex="-1" aria-labelledby="window-title" aria-describedby="window-count window-period">
+              <div>
+                <div class="window-heading">
+                  <h3 id="window-title">连续 60 秒峰值</h3>
+                  <strong id="window-count"></strong>
+                  <span id="window-diff"></span>
+                </div>
+                <p id="window-period"></p>
+                <p id="window-audit" hidden></p>
+              </div>
+              <a id="window-conflicts" href="#correction-panel" hidden>核对冲突分段</a>
+              <div id="window-parts" role="group" aria-label="核对连续峰值的分段贡献"></div>
+            </section>
+          </section>
+          <section class="card trend" aria-labelledby="trend-title">
+            <div class="headline">
+              <h2 id="trend-title">分钟趋势 · 固定分段</h2>
+              <div class="legend">
+                <span id="legend-raw"><i class="before"></i>校正前（行）</span>
+                <span><i class="after"></i>校正后（次）</span>
+                <button id="net-only" type="button" aria-label="只看校正后" aria-pressed="false" aria-controls="chart legend-raw chart-scale" aria-describedby="chart-scale" hidden>只看校正后</button>
+              </div>
+            </div>
+            <p id="finding"></p>
+            <p id="trend-period"></p>
+            <p id="chart-scale" hidden></p>
+            <div id="chart" tabindex="0" role="region" aria-describedby="trend-period chart-scale" aria-label="分钟趋势图，窄屏可横向滚动。对应数据见逐分钟核对。"></div>
+            <div class="pages">
+              <span id="range"></span>
+              <div role="group" aria-label="切换趋势时间段">
+                <button id="previous" type="button">上一段</button>
+                <button id="jump" type="button" aria-controls="minute-details" aria-describedby="peak-hint">定位分段峰值</button>
+                <button id="next" type="button">下一段</button>
+              </div>
+            </div>
+            <p id="peak-hint" hidden></p>
+            <section id="correction-panel" tabindex="-1" aria-labelledby="correction-title">
+              <h3 id="correction-title">按排除原因定位</h3>
+              <p id="correction-summary">分段原因暂不可用，请核对离线文件版本。</p>
+              <div id="correction-actions" role="group" aria-label="按原因循环查看受影响的分钟" hidden></div>
+            </section>
+            <details id="minute-details" open>
+              <summary>逐分钟核对</summary>
+              <table>
+                <caption id="caption"></caption>
+                <thead>
+                  <tr><th scope="col">区间起止</th><th scope="col">校正前（行）</th><th scope="col">校正后（次）</th><th scope="col">排除（行）</th></tr>
+                </thead>
+                <tbody id="minute-rows"></tbody>
+              </table>
+              <a id="peak-return" href="#jump" hidden>返回分段峰值定位</a>
+              <a id="correction-return" href="#correction-panel" hidden>返回排除原因定位</a>
+              <a id="window-return" href="#window-panel">返回连续 60 秒峰值</a>
+            </details>
+          </section>
+        </main>
+      </div>
+    </div>
+    <section id="methods" class="card" tabindex="-1" aria-labelledby="methods-title">
+      <h2 id="methods-title">统计口径与限制</h2>
+      <div class="notes">
+        <div>
+          <h3>分母与时间</h3>
+          <p>页面顶部提供合计概览、互动构成、本场趋势和统计口径的键盘跳转。跳转会聚焦对应区域并保留原生锚点，鼠标和触摸操作仍按页面原有顺序使用。</p>
+          <p>每条弹幕、礼物或醒目留言各计一次，不按金额、件数或人数加权。平均每分钟 = 校正后次数 ÷ 观察分钟数，含空分钟，尾段按实长计算。合计分母为各场时长之和，重叠时段分别计入。</p>
+          <p>整场不足 60 秒时，每分钟均值是按实长折算的速率，不能当作已观察到的整分钟次数。短场小计包含空场和校正后为零的场次，已计入合计。多场时长相加不会产生跨场的连续窗口。长场末尾不足一分钟的部分仍属于原场。</p>
+          <p>均值通常四舍五入至两位小数。0.00 次表示计入次数为零。大于零且低于 0.005 次时保留五位小数，若进位到 0.00500 就标为“略低于 0.005”。恰好 0.005 次显示为 0.01 次。更多小数位只为区分小值与零，不能提高采样精度。</p>
+            <p>固定 UTC+08:00，无夏令时。区间含起点、不含终点。逐分钟表每行保留起点的年月日，跨日时也显示终点的年月日。固定分段从开场起每 60 秒一段，尾段不折算。峰值并列取最早，零互动无峰值。</p>
+          <p>不足 60 秒的尾段若在校正前或校正后达到固定峰值，概览会注明实际时长。完整固定段对照只比较从开场起每段满 60 秒的校正后次数，仍按整场排除重复和冲突。此对照不改变全场峰值、平均值或连续窗口。</p>
+          <p>三个选场入口均显示完整开场日期和时刻，非整秒保留三位毫秒。“同刻开场”统计全部样本中在同一毫秒开场的场次，含未纳入当前对比的短场。请按场次号区分，各场独立校正。</p>
+          <p>原峰指校正前有效行数最多的固定段。以全部原峰段数为分母，核对其中多少段的计入次数仍是全场最高且大于零。每段排除行数只用同段的校正前行数减去计入次数。两个峰值可能在不同段，不能直接相减。</p>
+          <p>合计互动构成只按校正后次数分类，分母是所有场次校正后互动次数之和。占比显示到 0.1%，各类独立四舍五入后合计可能与 100.0% 有 0.1 个百分点的显示误差。分类只能说明事件类型构成，不能推断人数、身份或行为原因。</p>
+          <p>分段峰值定位只看本场校正后次数。并列时，按钮显示下一处的序号、并列总数和段号。手动翻页不改变顺序，重新选场从首处开始。概览始终显示最早的峰值起点。</p>
+          <p>趋势图横轴标出每段起点。非整分开场保留秒或毫秒，长标签沿引线上下错开。各段等宽，短尾段按实际行数和次数画柱，观察时间较少，不能直接当作一分钟的互动频率。</p>
+          <p>双柱共用纵轴，按全场校正前最高行数定标。重放过多时，按“只看校正后”可按全场最高计入次数重新定标，再按一次恢复双柱。两种图都从零起，各页刻度一致。换场保留图表模式，按新场次定标。跨视图或跨场比较请看柱顶次数。</p>
+          <p>连续峰值比较场内所有完整 60 秒窗口的校正后次数，按毫秒确定最早起点。短场不外推。窗内次数来自相应固定段，已计入本场总数。</p>
+            <p>观察满 60 秒时，连续峰值至少等于固定分段峰值，末尾的完整窗口也能覆盖短尾段。若已有更早的窗口达到同样次数，或窗内贡献与完整覆盖的分段不符，全场连续峰显示“待核对”。请核对离线文件版本，仍可查看逐分钟计数。分段汇总不能还原毫秒级分布。</p>
+          <p>满 60 秒仍无峰值时，原因按本场全部输入核对。没有输入、只有无效或场外行、有效行全部因冲突排除，都计入 0 次，观察时长仍计入分母。无归属行只在合计列出。零计入无法证明没有发生互动。</p>
+          <p>窗内核对使用全场校正后选出的同一峰值窗。校正前行数只统计落在该窗的有效行，未另找校正前峰值。冲突按整场判定，每行按自身时刻归入窗内或窗外。窗外排除只指相交分段的其余部分。</p>
+          <p>开场对比从各自开场起取前 1、5 或 10 分钟，只在选定范围内找连续峰值。观察时长足够的空场计入，时长不足的场次不参与本档比较。合计分母为纳入场数乘以所选分钟数。各档相互重叠，不能相加。</p>
+          <p>默认各档分别纳入。固定场次后，三档都只纳入观察满 10 分钟的场次。前 5 分钟和前 10 分钟均从开场起累计。固定会排除短场，结果只描述入选场次，不能代表所有场次。</p>
+          <p>前后五分钟分别取开场起至第 5 分钟结束、第 6 分钟起至第 10 分钟结束，分界点归后半段。每半段分母为固定场数 × 5 分钟。按后半段计入次数减前半段判断增减，显示均值相同也可能有变化。各场方向按场计，合计变化按次计。</p>
+        </div>
+        <div>
+          <h3>校正与误差</h3>
+          <p>先排除无归属、格式无效和场外记录。其余为校正前行数。同场同号且时间和类型一致只保留一次，同号异时或异类整组排除。不同场次各自计数。</p>
+          <p>逐分钟排除行数 = 重复行数 + 冲突行数。冲突组中的相同行也算冲突，每行归入它实际所在的分段。同组可跨多段，受影响的段数不能当作冲突组数。</p>
+          <p>开场次数取自整场校正结果。与后续记录冲突的开场记录也会被排除。按档纳入时，切换时长可能改变纳入的场次，跨档均值差异不能直接解释为互动变化。</p>
+          <p>开场表只列本档内的排除行。若仅按本档校正，同号记录在档内一致、到截止点或之后才出现矛盾，就会多计一次。该编号在档内重放多行也只多计一次。这个差值用于核对，不能加到互动次数、趋势或峰值中。</p>
+          <p>前后五分钟的峰值沿用固定分段，分钟序号从开场起算。跨分界的连续高峰可能被拆开，可点场次查看全场连续峰值。各场增减可能抵消，无法据此判断变化原因。</p>
+          <p>漏采、编号冲突可能低估，重放换号可能高估。固定分段会拆分跨界高峰，连续窗口仍受时间戳误差影响。无法从样本推断真实误差率。</p>
+        </div>
+        <div>
+          <h3>隐私边界</h3>
+          <p>只使用内置匿名合成样本。页面不接收外部文件，不联网，不写入本地存储。场次号和事件号只用于样本内核对。</p>
+          <p>不处理身份、弹幕原文或处罚数据。结果只描述互动次数，不能推断观众人数或个人行为。</p>
+          <p>稀疏样本的精确峰值边界可能透露单次互动的时刻。小组汇总也可能暴露单场贡献。此页仅供合成样本演练。</p>
+          <p>比较各档多计次数可能透露同号记录在后续时段再次出现。这里只显示合成样本的汇总差值，不展示事件编号或冲突明细。</p>
+        </div>
+      </div>
+    </section>
+    <p class="sr" id="feedback" role="status" aria-atomic="true"></p>
+  </div>
+</body>
+</html>
