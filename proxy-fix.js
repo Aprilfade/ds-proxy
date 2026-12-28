@@ -9832,6 +9832,7 @@ httpServer = app.listen(PORT, UI_SMOKE_TEST || UI_INTEGRATION_TEST ? '127.0.0.1'
     archiveCleanupTimer = setInterval(cleanupDanmuLogs, 6 * 3600 * 1000);
     if (archiveCleanupTimer.unref) archiveCleanupTimer.unref();
     clipRadar(true).then(({ state }) => {
+      if (state === 'standalone') return pushLog('req', '[切片雷达] 局域网模式，请独立打开');
       if (state !== 'absent') pushLog(['online', 'starting'].includes(state) ? 'req' : 'error',
         '[切片雷达] ' + ({ online: '已复用现有服务', starting: '已请求启动', offline: '启动失败', config: '配置异常', conflict: '端口或响应异常' })[state]);
     }).catch(() => pushLog('error', '[切片雷达] 检查失败'));
