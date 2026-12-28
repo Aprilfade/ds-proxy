@@ -9,7 +9,7 @@ const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8
 const start = source.indexOf('function newSessionStats()');
 const end = source.indexOf('function finalizeSessionStats(reason)', start);
 assert.ok(start >= 0 && end > start, '必须找到场次统计初始化与累加逻辑');
-const code = 'let sessionStats = null;\n' +
+const code = 'let sessionStats = null, lastSessionStart = 0;\n' +
   source.slice(start, end) +
   '\n;({ newSessionStats, sessionTick, get sessionStats() { return sessionStats; } })';
 const sandbox = { Date, Map, Array, Set, ROOM_ID: 123, wsState: { roomTitle: 'test-room', anchorUid: 'anchor' } };

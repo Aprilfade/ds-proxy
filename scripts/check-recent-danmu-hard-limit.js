@@ -12,7 +12,7 @@ assert.ok(dedupeStart >= 0 && dedupeEnd > dedupeStart, '必须找到 recentDanmu
 
 let now = 1000;
 class FakeDate extends Date { static now() { return now; } }
-const sandbox = { Map, Date: FakeDate };
+const sandbox = { Map, Date: FakeDate, ROOM_ID: '101' };
 const code = source.slice(dedupeStart, dedupeEnd) +
   '\n;({ recentDanmu, isDuplicate, RECENT_DANMU_MAX, RECENT_DANMU_TTL_MS, RECENT_DANMU_DUPLICATE_WINDOW_MS })';
 const api = new vm.Script(code).runInNewContext(sandbox);
@@ -35,8 +35,8 @@ for (let i = 0; i < api.RECENT_DANMU_MAX + 1; i++) {
   api.isDuplicate('user-' + i, 'message-' + i);
 }
 assert.equal(api.recentDanmu.size, api.RECENT_DANMU_MAX, '高吞吐下 Map 不得超过硬容量');
-assert.equal(api.recentDanmu.has('user-0|message-0'), false, '达到上限时应淘汰最旧记录');
-assert.equal(api.recentDanmu.has('user-5000|message-5000'), true, '最新记录必须保留');
+assert.equal(api.isDuplicate('user-5000', 'message-5000'), true, '最新记录必须保留');
+assert.equal(api.isDuplicate('user-0', 'message-0'), false, '达到上限时应淘汰最旧记录');
 
 assert.match(source, /now - last < RECENT_DANMU_DUPLICATE_WINDOW_MS/, '判重必须保持 15 秒窗口');
 assert.match(source, /now - at >= RECENT_DANMU_TTL_MS/, '写入时必须清理 60 秒过期项');

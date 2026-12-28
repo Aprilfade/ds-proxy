@@ -11,7 +11,8 @@ const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8
 const start = source.indexOf('function findFinalizedSession(sessionKey)');
 const end = source.indexOf('let reportTempCounter = 0;', start);
 assert.ok(start >= 0 && end > start, '必须定位报告去重和场次收尾实现');
-const implementation = source.slice(start, end);
+const implementation = source.slice(source.indexOf('function persistSessionCheckpoint('),
+  source.indexOf('function scheduleEndedReportRetry()')) + source.slice(start, end);
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-proxy-finalize-recovery-'));
 try {
@@ -43,11 +44,11 @@ try {
   let reportWrites = 0;
   const logs = [];
   const sandbox = {
-    fs, path, REPORTS_DIR: dir,
+    fs, path, REPORTS_DIR: dir, ROOM_ID: '12345', endedSessions: [], checkpointBlockedRooms: new Set(),
     sessionStats: null,
     sessionUsage: { calls: 0, in: 0, out: 0, cost: 0 },
     sessionCheckpointTimer: null,
-    checkpointRetryController: { cancel() {} },
+    checkpointRetryController: { cancel() {}, schedule() {} },
     reportRetryController: { cancel() {} },
     createEmptySessionUsage: () => ({ calls: 0, in: 0, out: 0, cost: 0 }),
     removeCheckpoint(directory, roomId) {

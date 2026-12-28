@@ -6,7 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
-const start = source.indexOf('async function switchRoom(newRoomId)');
+const start = source.indexOf('async function switchRoom(newRoomId, commitSettings)');
 const end = source.indexOf('\nfunction recordRoomHistory', start);
 assert.ok(start >= 0 && end > start, '必须定位生产房间切换函数');
 const implementation = source.slice(start, end);

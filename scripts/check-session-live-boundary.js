@@ -14,6 +14,7 @@ assert.ok(helperStart >= 0 && helperEnd > helperStart, '必须定义场次活动
 assert.ok(tickStart >= 0 && tickEnd > tickStart, '必须定位场次事件统计函数');
 
 const context = {
+  taskGeneration: () => 0, adminQueueGeneration: 0,
   wsState: { liveStatus: 0 },
   sessionStats: null,
   newSessionStats: () => ({
@@ -53,7 +54,7 @@ const finalizeEnd = source.indexOf('let reportTempCounter = 0;', finalizeStart);
 const finalize = source.slice(finalizeStart, finalizeEnd);
 assert.match(finalize, /if \(s\.danmu === 0[\s\S]*?sessionStats = null;/,
   '空场次收尾后必须释放占位统计对象');
-assert.match(finalize, /sessionUsage = createEmptySessionUsage\(\);\s*sessionStats = null;\s*return report;/,
+assert.match(finalize, /sessionUsage = createEmptySessionUsage\(\);\s*sessionStats = null;\s*syncSessionCheckpoint\(\);[\s\S]*?return report;/,
   '报告成功收尾后必须释放旧场次对象');
 
 const violationStart = source.indexOf('function handleViolation(');

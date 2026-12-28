@@ -20,7 +20,7 @@ assert.match(connect.slice(timer, timer + 400), /15000/, '认证响应超时应�
 const response = connect.indexOf('clearTimeout(authResponseTimer);', connect.indexOf('socket.onmessage = ev'));
 const success = connect.indexOf('authOk = true;', response);
 assert.ok(response >= 0 && success > response, '收到当前 socket 认证响应后必须先清理超时');
-const switchStart = source.indexOf('async function switchRoom(newRoomId)');
+const switchStart = source.indexOf('async function switchRoom(newRoomId, commitSettings)');
 const switchEnd = source.indexOf('// 房间历史', switchStart);
 assert.ok(source.slice(switchStart, switchEnd).includes('clearTimeout(authResponseTimer)'), '切换房间必须清理认证超时');
 const shutdown = source.slice(source.indexOf('function shutdown(signal)'));

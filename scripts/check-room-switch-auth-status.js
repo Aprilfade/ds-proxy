@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
-const switchStart = source.indexOf('async function switchRoom(newRoomId)');
+const switchStart = source.indexOf('async function switchRoom(newRoomId, commitSettings)');
 const switchEnd = source.indexOf('\nfunction recordRoomHistory', switchStart);
 assert.ok(switchStart >= 0 && switchEnd > switchStart, '必须找到 switchRoom 函数');
 const switchRoom = source.slice(switchStart, switchEnd);

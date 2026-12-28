@@ -22,6 +22,12 @@ async function checkDashboardFeatureControls(browser, baseUrl, failures) {
     }
     return route.fulfill({ json: initial });
   });
+  await page.route('**/api/danmu-watch', route => route.fulfill({ json: {
+    roomId: '10001', roomGeneration: 0, adminQueueGeneration: 0,
+    enabled: true, connected: true, loginMode: 'login', realRoomId: '10001',
+    liveStatus: 1, danmuCount: 0, scExempt: 0, aiReply: { sent: 0 },
+    featureFlags: initial
+  } }));
   try {
     await page.goto(baseUrl + '/dashboard', { waitUntil: 'domcontentloaded' });
     await page.locator('#toggleDanmuLog').waitFor({ state: 'attached' });
@@ -109,7 +115,8 @@ async function checkDashboardRuntimeStatuses(browser, baseUrl, failures) {
     watchCalls++;
     const disabled = watchCalls > 1;
     return route.fulfill({ json: {
-      enabled: !disabled, connected: !disabled, realRoomId: '10001',
+      // 关闭场控判定仍可保持连接。第三次再模拟连接中断且快照残留旧身份。
+      enabled: !disabled, connected: watchCalls < 3, realRoomId: '10001',
       liveStatus: 1, danmuCount: 12, scExempt: 0,
       loginMode: disabled ? 'login' : 'anon',
       lastError: disabled ? '监听已暂停' : '',
@@ -135,6 +142,10 @@ async function checkDashboardRuntimeStatuses(browser, baseUrl, failures) {
     assert.equal(await page.locator('#statusBiliWatch').getAttribute('data-state'), 'bad');
     assert.equal(await page.locator('#statusBiliRole b').innerText(), '房管身份');
     assert.equal(await page.locator('#statusBiliRole').getAttribute('data-state'), 'ok');
+    await page.evaluate(() => refreshWatch());
+    assert.equal(await page.locator('#statusBiliRole b').innerText(), '状态未知');
+    assert.equal(await page.locator('#statusBiliRole').getAttribute('data-state'), 'warn');
+    assert.equal(await page.locator('#hudLive').innerText(), '未知');
     assert.ok(streamCalls >= 1, 'SSE 应启动并进入断线反馈状态');
     console.log('通过 交互 /dashboard 运行状态：B站监听、游客/房管权限、SSE 断线反馈与 Cookie 失效分离呈现');
   } catch (error) {
@@ -165,6 +176,18 @@ async function checkDashboardSettingsSaveFeedback(browser, baseUrl, failures) {
       roomId: '10001', roomHistory: []
     } });
   });
+  await page.route('**/api/danmu-watch', route => route.fulfill({ json: {
+    roomId: '10001', roomGeneration: 0, adminQueueGeneration: 0,
+    enabled: true, connected: true, loginMode: 'login', realRoomId: '10001',
+    liveStatus: 1, danmuCount: 0, scExempt: 0, aiReply: { sent: 0 },
+    featureFlags: {
+      enableAutoBan: true, enableWarning: false, enableDanmuWatch: true,
+      enableAiReplyAll: true, enableKeywordReply: false, enableLadder: true,
+      enableIdleChat: false, enableReplyVeteran: true, enableReplyBoss: false,
+      enableAttackGuard: true, enableLiveLearn: false, enableAiReview: true,
+      enableUnbanNotice: false, enableBanAnnounce: true, enableDanmuLog: true
+    }
+  } }));
   try {
     await page.goto(baseUrl + '/dashboard', { waitUntil: 'domcontentloaded' });
     await page.locator('#toggleWarning').waitFor({ state: 'attached' });
@@ -192,6 +215,7 @@ async function checkDashboardTestBanFeedback(browser, baseUrl, failures) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   let testBanCalls = 0;
+  const scope = { roomId: '10001', roomGeneration: 0 };
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/api/test-ban' && route.request().method() === 'POST') {
@@ -213,12 +237,12 @@ async function checkDashboardTestBanFeedback(browser, baseUrl, failures) {
       roomId: '10001', roomHistory: []
     } });
     if (url.pathname === '/api/danmu-watch') return route.fulfill({ json: {
-      enabled: true, connected: true, loginMode: 'login', liveStatus: 1, danmuCount: 0
+      ...scope, enabled: true, connected: true, loginMode: 'login', liveStatus: 1, danmuCount: 0
     } });
     if (url.pathname === '/api/health') return route.fulfill({ json: {
       cookie: { ok: true }, panel: { password: false }, uptime: 10
     } });
-    if (url.pathname === '/api/bans') return route.fulfill({ json: { pending: [], records: [] } });
+    if (url.pathname === '/api/bans') return route.fulfill({ json: { ...scope, pending: [], records: [] } });
     if (url.pathname === '/api/violations') return route.fulfill({ json: { list: [] } });
     if (url.pathname === '/api/usage') return route.fulfill({ json: {} });
     if (url.pathname === '/api/words') return route.fulfill({ json: { words: [] } });
@@ -227,7 +251,7 @@ async function checkDashboardTestBanFeedback(browser, baseUrl, failures) {
   await page.route('**/events', route => route.abort());
   try {
     await page.goto(baseUrl + '/dashboard', { waitUntil: 'domcontentloaded' });
-    await page.locator('#tbBtn').waitFor({ state: 'attached' });
+    await page.locator('#tbBtn:enabled').waitFor();
     await page.locator('#tbUid').fill('12345');
     const button = page.locator('#tbBtn');
     const hint = page.locator('#banHint');
@@ -236,15 +260,18 @@ async function checkDashboardTestBanFeedback(browser, baseUrl, failures) {
     assert.equal(await button.isDisabled(), true, '提交期间按钮必须禁用');
     assert.match(await hint.innerText(), /正在提交/);
     await page.waitForFunction(() => document.getElementById('banHint')?.textContent.includes('模拟禁言失败'));
+    await page.locator('#tbBtn:enabled').waitFor();
     assert.equal(await button.isDisabled(), false, 'HTTP 失败后按钮必须恢复');
 
     await button.click();
     await page.waitForFunction(() => document.getElementById('banHint')?.textContent.includes('测试禁言失败'));
+    await page.locator('#tbBtn:enabled').waitFor();
     assert.equal(await button.isDisabled(), false, '网络异常后按钮必须恢复');
     assert.match(await hint.innerText(), /Failed|failed|网络|fetch/i);
 
     await button.click();
     await page.waitForFunction(() => document.getElementById('banHint')?.textContent.includes('已禁言 12345'));
+    await page.locator('#tbBtn:enabled').waitFor();
     assert.equal(await button.isDisabled(), false, '成功后按钮必须恢复');
     assert.equal(testBanCalls, 3);
     console.log('通过 交互 /dashboard 测试禁言：提交锁定、HTTP 失败、网络异常与成功反馈');
@@ -375,13 +402,13 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
     const page = await context.newPage();
     let items = [];
     await page.route('**/api/danmu-recent*', route => route.fulfill({ json: { items } }));
-    await page.route('**/events/danmu', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }));
+    await page.route('**/events/danmu*', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }));
     try {
       await page.goto(baseUrl + '/danmu', { waitUntil: 'domcontentloaded' });
       await page.locator('#feed .feed-empty').waitFor();
       await page.waitForFunction(() => ['暂时还没有弹幕', '正在建立实时连接', '实时连接暂不可用'].includes(document.querySelector('#feed .feed-empty h2')?.textContent));
       assert.equal(await page.locator('#feed .row').count(), 0);
-      assert.match(await page.locator('#feed .feed-empty').innerText(), /等待弹幕|实时连接/);
+      assert.match(await page.locator('#feed .feed-empty').innerText(), /等待弹幕|实时连接|实时监听已连接/);
 
       items = [
         { t: 1797552000000, uid: '101', uname: '普通用户', text: '今晚好开心', isSelf: false },
@@ -687,10 +714,11 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
     const context = await browser.newContext();
     const page = await context.newPage();
     const actions = [];
+    const scope = { roomId: '101', roomGeneration: 3 };
     await page.route('**/api/danmu-recent*', route => route.fulfill({
-      json: { items: [{ t: 1797552000000, uid: '123456', uname: '测试水友', text: '测试弹幕内容', medal: 30, medalName: '鱼鱼猫', isSelf: false }] }
+      json: { ...scope, items: [{ ...scope, t: 1797552000000, uid: '123456', uname: '测试水友', text: '测试弹幕内容', medal: 30, medalName: '鱼鱼猫', isSelf: false }] }
     }));
-    await page.route('**/events/danmu', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }));
+    await page.route('**/events/danmu*', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }));
     await page.route('**/api/unban', async route => {
       actions.push({ type: 'unban', body: route.request().postDataJSON() });
       return route.fulfill({ json: { ok: true, uname: '测试水友' } });
@@ -704,16 +732,19 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
       await page.locator('#feed .row').first().waitFor();
       await page.locator('#feed .row').first().click();
       await page.locator('#mask.on').waitFor();
-      assert.match(await page.locator('#mWho').innerText(), /测试水友/);
+      assert.match(await page.locator('#mWho').innerText(), /房间 101.*测试水友/);
       await page.locator('#mUnban').click();
       await page.waitForFunction(() => document.getElementById('mTip').textContent.includes('已解禁'));
       await page.locator('#mCancel').click();
       await page.locator('#feed .row').first().click();
       await page.locator('#mask.on button[data-min="1"]').click();
       await page.waitForFunction(() => document.getElementById('mTip').textContent.includes('已禁言'));
+      const ids = actions.map(action => action.body.banActionId);
+      for (const id of ids) assert.match(id, /^\d+(-\d+){3}$/);
+      assert.notEqual(ids[0], ids[1]);
       assert.deepEqual(actions, [
-        { type: 'unban', body: { tuid: '123456', uname: '测试水友' } },
-        { type: 'ban', body: { uid: '123456', uname: '测试水友', minutes: 1, msg: '测试弹幕内容' } }
+        { type: 'unban', body: { ...scope, banActionId: ids[0], tuid: '123456', uname: '测试水友' } },
+        { type: 'ban', body: { ...scope, banActionId: ids[1], uid: '123456', uname: '测试水友', minutes: 1, msg: '测试弹幕内容' } }
       ]);
       console.log('通过 交互 /danmu：操作弹窗、测试禁言与解禁（API 已拦截）');
     } catch (error) {
@@ -724,4 +755,4 @@ async function runDesktopInteractionChecks(browser, baseUrl, failures) {
   }
 }
 
-module.exports = { runDesktopInteractionChecks };
+module.exports = { runDesktopInteractionChecks, checkDashboardTestBanFeedback };
