@@ -9,10 +9,10 @@ const { writeCheckpoint, readCheckpoint, removeCheckpoint } = require('../sessio
 const { replaceCheckpointBlock } = require('../checkpoint-room-block');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
-const start = source.indexOf('function restoreSessionCheckpoint()');
+const start = source.indexOf('function restoreStats(');
 const end = source.indexOf('\nrestoreSessionCheckpoint();', start);
 assert.ok(start >= 0 && end > start, '必须定位生产启动恢复函数');
-const implementation = source.slice(start, end);
+const implementation = 'let lastSessionStart = 0;\n' + source.slice(start, end);
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-proxy-startup-reconcile-'));
 try {

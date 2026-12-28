@@ -28,6 +28,8 @@ function createHarness(roomId, generation) {
   const context = {
     ROOM_ID: roomId,
     roomGeneration: generation,
+    connectAttemptSeq: 0,
+    AbortSignal, BILI_REQUEST_TIMEOUT_MS: 12000,
     shutdownRequested: false,
     BILI_UA: 'test-agent',
     wsState: { realRoomId: 'unchanged', liveStatus: -1, anchorUid: 'unchanged', roomTitle: 'unchanged' },

@@ -6,7 +6,7 @@ const path = require('node:path');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
 assert.match(source, /loginMode: 'pending'/, '启动时认证状态必须为 pending');
-const switchStart = source.indexOf('async function switchRoom(newRoomId)');
+const switchStart = source.indexOf('async function switchRoom(newRoomId, commitSettings)');
 const switchEnd = source.indexOf('\nfunction recordRoomHistory', switchStart);
 assert.ok(switchStart >= 0 && switchEnd > switchStart, '必须找到 switchRoom');
 const switchRoom = source.slice(switchStart, switchEnd);

@@ -7,6 +7,7 @@ const vm = require('node:vm');
 const { createPendingUnbanPersistence } = require('../pending-unban-persistence');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
+const keySource = source.slice(source.indexOf('function unbanKey('), source.indexOf('function loadPendingUnbans('));
 const start = source.indexOf('const unbanTimers = new Map();');
 const end = source.indexOf('async function unbanByRecord', start);
 assert.ok(start >= 0 && end > start, '找不到解禁幂等协调器');
@@ -34,23 +35,23 @@ assert.equal(guard.beginUnban('record-2'), true, '失败记录不得误标记为
 const fnStart = source.indexOf('async function unbanByRecord');
 const fnEnd = source.indexOf('async function scheduleUnban', fnStart);
 const body = source.slice(fnStart, fnEnd);
-assert.match(body, /if \(!beginUnban\(item\.recordId\)\)/, '自动/手动入口必须共用记录级互斥');
-assert.match(body, /finishUnban\(item\.recordId, succeeded\)/, '请求结束必须释放锁并记录成功状态');
+assert.match(body, /const key = unbanKey\(item\);\s*if \(!beginUnban\(key\)\)/, '自动/手动入口必须共用房间与记录级互斥');
+assert.match(body, /finishUnban\(key, succeeded\)/, '请求结束必须释放锁并记录成功状态');
 assert.match(body, /unbanTimers\.set\(key, t\)/, '自动解禁计时器必须按 recordId 管理');
 assert.match(body, /if \(unbanTimers\.get\(key\) !== t\) return;/, '旧计时器回调必须在计时器引用不匹配时直接退出');
 
 const outcomeStart = source.indexOf('function persistUnbanOutcome');
 const outcomeEnd = source.indexOf('async function unbanByRecord', outcomeStart);
 assert.ok(outcomeStart >= 0 && outcomeEnd > outcomeStart, '找不到解禁结果持久化逻辑');
-const pending = [{ recordId: 'record-timeout', tuid: 'uid-1', uname: '测试用户', unbanAt: 500 }];
+const pending = [{ roomId: '101', recordId: 'record-timeout', tuid: 'uid-1', uname: '测试用户', unbanAt: 500 }];
 let saves = 0;
 const armed = [];
-const outcome = new vm.Script(source.slice(outcomeStart, outcomeEnd) +
+const outcome = new vm.Script(keySource + source.slice(outcomeStart, outcomeEnd) +
   '\n;({ persistUnbanOutcome })')
   .runInNewContext({
     pendingUnbans: pending,
     savePendingUnbans: () => { saves++; },
-    armUnban: item => armed.push({ ...item }),
+    armUnban: item => armed.push({ ...item }), performance,
     pushLog: () => {},
     shutdownRequested: false,
     Date
@@ -131,21 +132,24 @@ const normalize = new vm.Script(source.slice(normalizeStart, normalizeEnd) +
   .runInNewContext({ Map, Date }).normalizePendingUnbans;
 const restored = normalize([
   { recordId: 1001, tuid: 7, uname: '旧昵称', unbanAt: 9000, retryCount: 1, roomId: '10' },
-  { recordId: '1001', tuid: '7', uname: '新昵称', unbanAt: 8000, retryCount: 3, roomId: '11' },
+  { recordId: '1001', tuid: '7', uname: '新昵称', unbanAt: 8000, retryCount: 3, roomId: '10' },
   { recordId: '1002', tuid: '7', uname: '另一条禁言', unbanAt: 12000, retryCount: 0 },
+  { recordId: '1001', tuid: '7', uname: '另一房间', unbanAt: 7000, retryCount: 4, roomId: '11' },
   { recordId: '', tuid: '8', unbanAt: 10000 },
   { recordId: '1003', tuid: '', unbanAt: 10000 },
   null,
   ['invalid']
 ], 5000, 3600000);
-assert.equal(restored.length, 2, '应过滤无效项、按 recordId 去重，但不能按 uid 去重');
+assert.equal(restored.length, 3, '仅合并同房同记录，不能按 uid 去重或跨房合并');
+assert.equal(restored[2].roomId, '11');
+assert.equal(restored[2].unbanAt, 7000);
 assert.equal(restored[0].recordId, '1001', 'recordId 应规范化为字符串');
 assert.equal(restored[0].tuid, '7', 'tuid 应规范化为字符串');
 assert.equal(restored[0].unbanAt, 8000, '重复记录应保留最早的解禁时间');
 assert.equal(restored[0].retryCount, 3, '重复记录应保留最高重试次数');
 assert.equal(restored[0].uname, '旧昵称', '优先保留已有非空昵称');
 assert.equal(restored[1].recordId, '1002', '同一 uid 的不同 recordId 必须独立保留');
-const fallback = normalize([{ recordId: '1004', tuid: '9', unbanAt: 'invalid', retryCount: -2 }], 5000, 60000);
+const fallback = normalize([{ roomId: '10', recordId: '1004', tuid: '9', unbanAt: 'invalid', retryCount: -2 }], 5000, 60000);
 assert.equal(fallback[0].unbanAt, 65000, '无效解禁时间应使用明确的兼容默认值');
 assert.equal(fallback[0].retryCount, 0, '负数重试次数应归零');
 const normalizeLoadStart = source.indexOf('function loadPendingUnbans');
@@ -167,11 +171,11 @@ const fakeTimers = [];
 const clearedFakeTimers = [];
 const firedUnbans = [];
 const timerHarnessSource = timerConstant[0] + timerMap[0] + source.slice(armStart, armEnd);
-const timerHarness = new vm.Script(timerHarnessSource +
+const timerHarness = new vm.Script(keySource + timerHarnessSource +
   '\n;({ armUnban, unbanTimers, MAX_UNBAN_TIMER_DELAY_MS })')
   .runInNewContext({
     Map, Set,
-    Date: { now: () => fakeNow },
+    Date: { now: () => fakeNow }, performance: { now: () => fakeNow },
     setTimeout: (callback, delay) => {
       const timer = { callback, delay, unref() {} };
       fakeTimers.push(timer);
@@ -181,7 +185,7 @@ const timerHarness = new vm.Script(timerHarnessSource +
     unbanByRecord: item => { firedUnbans.push(item); },
     pushLog: () => {}
   });
-const longDelayItem = { recordId: 'long-delay', unbanAt: fakeNow + 2_147_483_647 + 5000 };
+const longDelayItem = { roomId: '101', recordId: 'long-delay', unbanAt: fakeNow + 2_147_483_647 + 5000 };
 timerHarness.armUnban(longDelayItem);
 assert.equal(fakeTimers[0].delay, timerHarness.MAX_UNBAN_TIMER_DELAY_MS,
   '超长解禁时间必须将单次 setTimeout 延迟限制在 Node.js 安全上限');
@@ -194,7 +198,7 @@ fakeTimers[1].callback();
 assert.deepEqual(firedUnbans.map(x => x.recordId), ['long-delay'],
   '到达目标时间后应且仅应触发一次解禁');
 
-const staleItem = { recordId: 'replace-timer', unbanAt: fakeNow + 1000 };
+const staleItem = { roomId: '101', recordId: 'replace-timer', unbanAt: fakeNow + 1000 };
 timerHarness.armUnban(staleItem);
 const staleTimer = fakeTimers[2];
 timerHarness.armUnban({ ...staleItem, unbanAt: fakeNow + 2000 });
@@ -202,7 +206,7 @@ const replacementTimer = fakeTimers[3];
 assert.ok(clearedFakeTimers.includes(staleTimer), '替换计时器时应清理旧计时器');
 staleTimer.callback();
 assert.equal(firedUnbans.length, 1, '旧回调即使已进入事件队列也不得提前触发解禁');
-assert.equal(timerHarness.unbanTimers.get('replace-timer'), replacementTimer,
+assert.equal(timerHarness.unbanTimers.get(JSON.stringify(['101', 'replace-timer'])), replacementTimer,
   '旧回调不得删除新计时器引用');
 fakeNow += 2000;
 replacementTimer.callback();
@@ -214,20 +218,20 @@ console.log('✓ 解禁定时器：超长延迟分段等待、到期触发及旧
 const upsertStart = source.indexOf('function upsertPendingUnban');
 const upsertEnd = source.indexOf('async function scheduleUnban', upsertStart);
 assert.ok(upsertStart >= 0 && upsertEnd > upsertStart, '找不到按 recordId 更新待解禁任务的函数');
-const upsert = new vm.Script(source.slice(upsertStart, upsertEnd) +
+const upsert = new vm.Script(keySource + source.slice(upsertStart, upsertEnd) +
   '\n;({ upsertPendingUnban })')
   .runInNewContext({});
 const sameUserPending = [
-  { recordId: 'record-old', tuid: 'uid-7', uname: '测试用户', unbanAt: 1000 },
+  { roomId: '101', recordId: 'record-old', tuid: 'uid-7', uname: '测试用户', unbanAt: 1000 },
 ];
 upsert.upsertPendingUnban(sameUserPending, {
-  recordId: 'record-new', tuid: 'uid-7', uname: '测试用户', unbanAt: 2000
+  roomId: '101', recordId: 'record-new', tuid: 'uid-7', uname: '测试用户', unbanAt: 2000
 });
 assert.equal(sameUserPending.length, 2, '同一 uid 的不同 recordId 必须同时保留');
 assert.deepEqual(sameUserPending.map(item => item.recordId), ['record-old', 'record-new'],
   '新增禁言记录不得删除同一用户已有的待解禁任务');
 const updatedRecord = upsert.upsertPendingUnban(sameUserPending, {
-  recordId: 'record-new', tuid: 'uid-7', uname: '测试用户', unbanAt: 3000
+  roomId: '101', recordId: 'record-new', tuid: 'uid-7', uname: '测试用户', unbanAt: 3000
 });
 assert.equal(sameUserPending.length, 2, '同一 recordId 更新不得产生重复任务');
 assert.equal(updatedRecord.unbanAt, 3000, '同一 recordId 应更新为最新的解禁时间');
@@ -299,7 +303,7 @@ async function runUnbanOutcomeScenario({ begin = true, responseCode = 0, throwFe
   const persisted = [];
   const requests = [];
   const sandbox = {
-    beginUnban: () => begin,
+    taskGeneration: () => 0, beginUnban: () => begin,
     finishUnban: (recordId, succeeded) => finished.push({ recordId, succeeded }),
     persistUnbanOutcome: (item, succeeded) => persisted.push({ recordId: item.recordId, succeeded }),
     fetchBufferWithTimeout: async (url, options) => {
@@ -317,9 +321,10 @@ async function runUnbanOutcomeScenario({ begin = true, responseCode = 0, throwFe
     BILI_REQUEST_TIMEOUT_MS: 1000,
     URLSearchParams
   };
-  const unbanByRecord = new vm.Script(unbanFunctionSource + '\n;({ unbanByRecord })')
+  const unbanByRecord = new vm.Script(keySource + unbanFunctionSource + '\n;({ unbanByRecord })')
     .runInNewContext(sandbox).unbanByRecord;
   const result = await unbanByRecord({
+    roomId: '101',
     recordId: 'record-manual-1',
     tuid: 'uid-1',
     uname: '本地测试用户'
@@ -330,7 +335,7 @@ const successfulManualUnban = await runUnbanOutcomeScenario({ responseCode: 0 })
 assert.equal(successfulManualUnban.result, true,
   'B站明确返回 code=0 时 unbanByRecord 必须返回 true');
 assert.deepEqual(successfulManualUnban.finished, [
-  { recordId: 'record-manual-1', succeeded: true }
+  { recordId: JSON.stringify(['101', 'record-manual-1']), succeeded: true }
 ]);
 assert.deepEqual(successfulManualUnban.persisted, [
   { recordId: 'record-manual-1', succeeded: true }
@@ -340,7 +345,7 @@ const failedManualUnban = await runUnbanOutcomeScenario({ responseCode: -1 });
 assert.equal(failedManualUnban.result, false,
   'B站明确返回失败码时 unbanByRecord 必须返回 false');
 assert.deepEqual(failedManualUnban.finished, [
-  { recordId: 'record-manual-1', succeeded: false }
+  { recordId: JSON.stringify(['101', 'record-manual-1']), succeeded: false }
 ]);
 assert.deepEqual(failedManualUnban.persisted, [
   { recordId: 'record-manual-1', succeeded: false }
@@ -381,15 +386,16 @@ assert.ok(inspectStart >= 0 && inspectEnd > inspectStart,
 const inspectSource = source.slice(inspectStart, inspectEnd);
 async function inspectWithPages(pages, failureAt = 0) {
   const calls = [];
-  const inspect = new vm.Script(inspectSource + '\n;({ inspectSilentRecordById })')
+  const inspect = new vm.Script(keySource + inspectSource + '\n;({ inspectSilentRecordById })')
     .runInNewContext({
-      fetchSilentPage: async pageNo => {
+      fetchSilentPage: async (pageNo, roomId) => {
+        assert.equal(roomId, '101');
         calls.push(pageNo);
         if (pageNo === failureAt) throw new Error('simulated list timeout');
         return pages[pageNo - 1];
       }
     }).inspectSilentRecordById;
-  return { result: await inspect('record-target'), calls };
+  return { result: await inspect('record-target', '101'), calls };
 }
 const absentRecordScan = await inspectWithPages([
   { code: 0, data: { total_page: 2, data: [{ id: 'older' }] } },
@@ -430,12 +436,17 @@ const retryFunctionEnd = source.indexOf('function armUnban', retryFunctionStart)
 const retryFunctionSource = source.slice(retryFunctionStart, retryFunctionEnd);
 async function runReconciledRetry(status) {
   const requests = [];
+  const inspections = [];
   const persisted = [];
   const finished = [];
   const sandbox = {
-    beginUnban: () => true,
+    taskGeneration: () => 0, beginUnban: () => true,
+    pendingUnbanPersistence: { pending: false },
     pushLog: () => {},
-    inspectSilentRecordById: async () => status,
+    inspectSilentRecordById: async (recordId, roomId) => {
+      inspections.push([recordId, roomId]);
+      return requests.length ? { complete: true, record: null } : status;
+    },
     finishUnban: (recordId, succeeded) => finished.push({ recordId, succeeded }),
     persistUnbanOutcome: (item, succeeded) => persisted.push({ recordId: item.recordId, succeeded }),
     fetchBufferWithTimeout: async () => {
@@ -451,12 +462,12 @@ async function runReconciledRetry(status) {
     BILI_REQUEST_TIMEOUT_MS: 1000,
     enableUnbanNotice: false
   };
-  const unbanByRecord = new vm.Script(retryFunctionSource + '\n;({ unbanByRecord })')
+  const unbanByRecord = new vm.Script(keySource + retryFunctionSource + '\n;({ unbanByRecord })')
     .runInNewContext(sandbox).unbanByRecord;
   const result = await unbanByRecord({
-    recordId: 'record-target', tuid: 'uid-1', uname: '测试用户', retryCount: 1
+    roomId: '101', recordId: 'record-target', tuid: 'uid-1', uname: '测试用户', retryCount: 1
   }, 'auto');
-  return { result, requests, persisted, finished };
+  return { result, requests, persisted, finished, inspections };
 }
 const reconciled = await runReconciledRetry({ complete: true, record: null });
 assert.equal(reconciled.result, true,
@@ -470,11 +481,13 @@ const stillBanned = await runReconciledRetry({ complete: true, record: { id: 're
 assert.equal(stillBanned.result, true);
 assert.deepEqual(stillBanned.requests, ['POST'],
   '记录仍在禁言列表中时应继续对同一 recordId 执行解禁');
+assert.deepEqual(stillBanned.inspections, [['record-target', '101'], ['record-target', '101']],
+  '重试前后须核查同一房间的原记录');
 const uncertainStatus = await runReconciledRetry({ complete: false, record: null, reason: 'page cap' });
-assert.equal(uncertainStatus.result, true);
-assert.deepEqual(uncertainStatus.requests, ['POST'],
-  '列表核验不完整时不得误判成功，应继续尝试原 recordId');
-console.log('✓ 不确定解禁重试：已确认消失时跳过重复 POST，仍禁言/状态不完整时保留原操作路径');
+assert.equal(uncertainStatus.result, false);
+assert.deepEqual(uncertainStatus.requests, [], '列表核验不完整时暂不重复解除');
+assert.deepEqual(uncertainStatus.persisted, [{ recordId: 'record-target', succeeded: false }]);
+console.log('✓ 不确定解禁重试：已消失时跳过重复 POST，仍在时解除并复核，状态不完整时保留重试');
 
 
 const shutdownStart = source.indexOf('function cancelScheduledUnbansOnShutdown');
@@ -487,9 +500,10 @@ const shutdownLogs = [];
 const shutdownFns = new vm.Script(source.slice(shutdownStart, shutdownEnd) +
   '\n;({ cancelScheduledUnbansOnShutdown, waitForUnbansInFlightOnShutdown })')
   .runInNewContext({
-    unbanTimers: scheduledTimerMap,
+    unbanTimers: scheduledTimerMap, performance,
     unbanInFlight: new Set(),
     clearTimeout: timer => cancelledTimers.push(timer),
+    logAdminQueue: (type, message) => shutdownLogs.push(message),
     pushLog: (type, message) => shutdownLogs.push(message),
     BILI_REQUEST_TIMEOUT_MS: 1000,
     Date,
@@ -509,7 +523,7 @@ const stuckWaiter = new vm.Script(source.slice(shutdownStart, shutdownEnd) +
   '\n;({ waitForUnbansInFlightOnShutdown })')
   .runInNewContext({
     unbanTimers: new Map(),
-    unbanInFlight: new Set(['record-stuck']),
+    unbanInFlight: new Set(['record-stuck']), performance,
     clearTimeout: () => {},
     pushLog: (type, message) => shutdownLogs.push(message),
     BILI_REQUEST_TIMEOUT_MS: 1000,
@@ -522,15 +536,15 @@ console.log('✓ 退出协调：取消未触发的解禁定时器、保留持久
 
 const persistSourceStart = source.indexOf('function persistUnbanOutcome');
 const persistSourceEnd = source.indexOf('async function unbanByRecord', persistSourceStart);
-const shutdownPending = [{ recordId: 'record-shutdown', tuid: 'uid-2', uname: '退出测试', retryCount: 0 }];
+const shutdownPending = [{ roomId: '101', recordId: 'record-shutdown', tuid: 'uid-2', uname: '退出测试', retryCount: 0 }];
 let shutdownSaves = 0;
 let shutdownArms = 0;
-const persistDuringShutdown = new vm.Script(source.slice(persistSourceStart, persistSourceEnd) +
+const persistDuringShutdown = new vm.Script(keySource + source.slice(persistSourceStart, persistSourceEnd) +
   '\n;({ persistUnbanOutcome })')
   .runInNewContext({
     pendingUnbans: shutdownPending,
     savePendingUnbans: () => { shutdownSaves++; },
-    armUnban: () => { shutdownArms++; },
+    armUnban: () => { shutdownArms++; }, performance,
     pushLog: (type, message) => shutdownLogs.push(message),
     shutdownRequested: true,
     Date,
@@ -551,7 +565,7 @@ const scheduleEnd = source.indexOf('function restoreUnbans', scheduleStart);
 const scheduleSource = source.slice(scheduleStart, scheduleEnd);
 assert.match(scheduleSource, /if \(shutdownRequested\) return;/,
   '安排自动解禁必须在等待落库后检查退出状态');
-assert.match(scheduleSource, /const rec = await findSilentRecord\(tuid\);\s*if \(shutdownRequested\) return;/,
+assert.match(scheduleSource, /const rec = await findSilentRecord\(tuid, roomId\);\s*if \(shutdownRequested\) return;/,
   '查询禁言列表返回后、写入待解禁状态前必须再次检查退出状态');
 
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -13,9 +13,30 @@ function checkpointFile(dir, roomId) {
 
 function validateSnapshot(value, expectedRoomId) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('检查点不是对象');
-  if (value.version !== 1 || String(value.roomId) !== String(expectedRoomId)) throw new Error('检查点版本或房间不匹配');
+  if (String(value.roomId) !== String(expectedRoomId)) throw new Error('检查点版本或房间不匹配');
+  // 有待发布的下播场次时使用新版封装。每一场都按原格式校验，不能把旧场当成活动场。
+  if (value.version === 2) {
+    if (!Array.isArray(value.ended) || !value.ended.length) throw new Error('检查点缺少待发布场次');
+    const keys = new Set();
+    function session(item) {
+      if (item?.version !== 1) throw new Error('检查点场次格式无效');
+      const valid = validateSnapshot(item, expectedRoomId);
+      if (keys.has(valid.stats.startAt)) throw new Error('检查点场次重复');
+      keys.add(valid.stats.startAt);
+      return valid;
+    }
+    const active = value.active === null ? null : session(value.active);
+    const ended = value.ended.map(item => {
+      const valid = session(item);
+      if (!Number.isFinite(item.endAt) || item.endAt <= 0) throw new Error('检查点下播时间无效');
+      return { ...valid, endAt: item.endAt };
+    });
+    return { version: 2, roomId: String(expectedRoomId), active, ended };
+  }
+  if (value.version !== 1) throw new Error('检查点版本或房间不匹配');
   const s = value.stats;
   if (!s || typeof s !== 'object' || Array.isArray(s)) throw new Error('检查点缺少场次统计');
+  if (s.roomId !== undefined && String(s.roomId) !== String(expectedRoomId)) throw new Error('检查点场次房间不匹配');
   if (!Number.isFinite(s.startAt) || s.startAt <= 0) throw new Error('检查点 startAt 无效');
   for (const key of ['danmu', 'sc', 'scSum', 'gift', 'giftSum', 'guard', 'guardSum', 'violations', 'warns', 'bans']) {
     if (!Number.isFinite(s[key]) || s[key] < 0) throw new Error('检查点字段无效: ' + key);
@@ -79,9 +100,14 @@ function writeCheckpoint(dir, snapshot, fsApi = fs) {
 
 function readCheckpoint(dir, roomId, fsApi = fs) {
   const target = checkpointFile(dir, roomId);
-  if (!fsApi.existsSync(target)) return null;
-  const parsed = JSON.parse(fsApi.readFileSync(target, 'utf8'));
-  return validateSnapshot(parsed, roomId);
+  // existsSync 也会在权限错误时返回 false。仅在文件确实不存在时允许直接开始新场。
+  let content;
+  try { content = fsApi.readFileSync(target, 'utf8'); }
+  catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+  return validateSnapshot(JSON.parse(content), roomId);
 }
 
 function createEmptySessionUsage() {

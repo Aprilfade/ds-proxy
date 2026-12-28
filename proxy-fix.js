@@ -20,6 +20,7 @@
 const express = require('express');
 const zlib = require('zlib');
 const crypto = require('crypto');
+const { AsyncLocalStorage } = require('node:async_hooks');
 const { readDanmuDisplay } = require('./danmu-display');
 const fs = require('fs');
 const path = require('path');
@@ -36,7 +37,11 @@ const { setPendingEcho, takeExpiredPendingEcho } = require('./pending-echo-cache
 const { persistCheckpointWithRetry } = require('./shutdown-checkpoint');
 const { createBoundedDanmuLogWriter } = require('./danmu-log-writer');
 const { createPendingTaskDedupe } = require('./admin-pending-task-dedupe');
-const { summarizeAdminQueue } = require('./admin-queue-observability');
+const { adminQueueStatus, summarizeAdminQueue } = require('./admin-queue-observability');
+const { createScReplyQueue } = require('./scripts/sc-reply-queue');
+const { analyzeScMessage } = require('./scripts/sc-intent');
+const { createScSourceVerifier } = require('./scripts/sc-source');
+const { createScReviewInbox } = require('./scripts/sc-review-inbox');
 
 // 集成测试模式：只在独立测试进程启用，禁止读取/写入运行时文件或访问外部服务。
 const UI_INTEGRATION_TEST = process.env.UI_INTEGRATION_TEST === '1';
@@ -330,23 +335,45 @@ const COOLDOWN_MAX = 3000;
 
 // ================= 配置文件（房间号 + 面板开关，重启不丢） =================
 const CONFIG_FILE = path.join(__dirname, 'config.json');
-function loadConfig() {
+let configSeen = false;
+let pendingFeatureConfig = null;
+function loadConfig(strict = false) {
   if (UI_INTEGRATION_TEST || UI_SMOKE_TEST) return {};
   try {
-    if (fs.existsSync(CONFIG_FILE)) {
-      return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8').replace(/^\uFEFF/, '')) || {};
-    }
-  } catch (e) { console.error('[系统] 读取 config.json 失败:', e.message); }
-  return {};
+    const raw = fs.readFileSync(CONFIG_FILE, 'utf8');
+    configSeen = true;
+    const cfg = JSON.parse(raw.replace(/^\uFEFF/, ''));
+    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) throw new Error('配置格式无效');
+    return cfg;
+  } catch (e) {
+    // 只有从未见过配置时才能按新安装创建。读失败时禁止用默认值覆盖原件。
+    if (e.code === 'ENOENT' && !configSeen) return {};
+    configSeen = true;
+    if (strict) throw e;
+    console.error('[系统] 读取配置失败，请检查文件格式和目录权限');
+    return null;
+  }
 }
 function saveConfig(patch) {
-  if (UI_INTEGRATION_TEST || UI_SMOKE_TEST) return;
+  if (UI_INTEGRATION_TEST || UI_SMOKE_TEST) return true;
   try {
-    const cfg = { ...loadConfig(), ...patch };
-    fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2), 'utf8');
-  } catch (e) { console.error('[系统] 保存 config.json 失败:', e.message); }
+    // 自动暂停或恢复不能回滚。下次写入一起补存最新状态，手动设置优先。
+    const cfg = { ...loadConfig(true), ...pendingFeatureConfig, ...patch };
+    // 启动时可能未读到暂停标记。手动修改应以这次成功读出的原件为准。
+    if (patch.featuresPaused === undefined && savedFeatureSnapshot(cfg)) {
+      cfg.liveFlagsSnapshot = updateFeatureSnapshot(cfg.liveFlagsSnapshot, patch);
+    }
+    writeFileAtomically(CONFIG_FILE, JSON.stringify(cfg, null, 2));
+    configSeen = true;
+    pendingFeatureConfig = null;
+    return true;
+  } catch {
+    console.error('[系统] 保存配置失败，请检查文件格式、目录权限和磁盘空间');
+    return false;
+  }
 }
-const STARTUP_CFG = loadConfig();
+const startupConfig = loadConfig();
+const STARTUP_CFG = startupConfig || {};
 PANEL_PASSWORD = String((UI_INTEGRATION_TEST && process.env.UI_TEST_PANEL_PASSWORD) || STARTUP_CFG.panelPassword || '');
 
 // 误判白名单（归一化后的整句）：命中这些内容就不再触发场控
@@ -574,14 +601,20 @@ loadUsage();
 process.on('exit', () => { if (usageDirty) saveUsage(); });
 
 
-function recordUsage(kind, usage) {
+// 按请求发起时的场次归属记账。旧场迟到的响应和离线请求仍计入总量及每日用量。
+function currentSessionUsage() {
+  return wsState.liveStatus === 0 || taskGeneration() !== adminQueueGeneration ? null : sessionUsage;
+}
+function recordUsage(kind, usage, target) {
   if (!usage) return;
   const inT = Number(usage.input_tokens) || 0;
   const outT = Number(usage.output_tokens) || 0;
   const cost = costOfTokens(inT, outT);
   const b = aiUsage[kind] || (aiUsage[kind] = { calls: 0, in: 0, out: 0, cost: 0 });
   b.calls++; b.in += inT; b.out += outT; b.cost = (b.cost || 0) + cost;
-  recordSessionUsage(sessionUsage, inT, outT, cost, scheduleSessionCheckpoint);
+  if (target && target === currentSessionUsage()) {
+    recordSessionUsage(target, inT, outT, cost, scheduleSessionCheckpoint);
+  }
   totalSpent += cost;
   const day = usageDateKey();
   const d = usageDaily[day] || (usageDaily[day] = { calls: 0, in: 0, out: 0, cost: 0 });
@@ -630,12 +663,21 @@ let feedTotal = 0;
 // SSE 长连接：心跳维持代理/浏览器连接，慢客户端积压超过上限时主动断开。
 const SSE_HEARTBEAT_MS = UI_INTEGRATION_TEST ? 100 : 25000;
 const SSE_MAX_BUFFER_BYTES = 256 * 1024;
+const sseBacklogs = new WeakMap();
 
 function writeSseFrame(client, frame) {
   if (!client || client.destroyed || client.writableEnded) return false;
-  if (client.writableLength > SSE_MAX_BUFFER_BYTES) {
+  // 补发等待可写时，新消息（含换房通知）排在历史后面，共用原积压上限。
+  const pending = sseBacklogs.get(client);
+  const bytes = pending ? Buffer.byteLength(frame) : 0;
+  if (client.writableLength + (pending?.bytes || 0) + bytes > SSE_MAX_BUFFER_BYTES) {
     client.destroy();
     return false;
+  }
+  if (pending) {
+    pending.live.push(frame);
+    pending.bytes += bytes;
+    return true;
   }
   try {
     client.write(frame);
@@ -659,16 +701,48 @@ function attachSseClient(res, clientSet, initialFrames = []) {
   res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders();
   clientSet.add(res);
-  const cleanup = () => clientSet.delete(res);
+  const cleanup = () => {
+    clientSet.delete(res);
+    const pending = sseBacklogs.get(res);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    res.removeListener('drain', pending.resume);
+    sseBacklogs.delete(res);
+  };
   res.on('close', cleanup);
   res.on('error', cleanup);
-  for (const frame of initialFrames) {
-    if (!writeSseFrame(res, frame)) {
-      cleanup();
-      return false;
+  return sendSseHistory(res, initialFrames, cleanup);
+}
+
+// write 返回 false 时该帧已进入 Node 缓冲区。等待 drain 后从下一帧继续，
+// 不让正常的 600 条历史补发在同一轮写入中触发慢客户端保护。
+function sendSseHistory(res, frames, cleanup) {
+  const history = frames[Symbol.iterator]();
+  const pending = { live: [], bytes: 0, resume, timer: null };
+  function resume() {
+    clearTimeout(pending.timer);
+    sseBacklogs.delete(res);
+    for (;;) {
+      const next = history.next();
+      if (next.done && !pending.live.length) return true;
+      const frame = next.done ? pending.live.shift() : next.value;
+      if (next.done) pending.bytes -= Buffer.byteLength(frame);
+      if (!writeSseFrame(res, frame)) {
+        cleanup();
+        return false;
+      }
+      if (res.writableNeedDrain) {
+        sseBacklogs.set(res, pending);
+        res.once('drain', resume);
+        pending.timer = setTimeout(() => {
+          cleanup();
+          res.destroy();
+        }, 30000);
+        return true;
+      }
     }
   }
-  return true;
+  return resume();
 }
 
 const sseHeartbeatTimer = setInterval(() => {
@@ -750,6 +824,11 @@ function cleanupDanmuLogs() {
   } catch (e) { console.error('[弹幕] 清理存档失败:', e.message); }
 }
 
+// 桌面弹幕流在接续历史和换房时都要确认房间，即使新房暂时没有弹幕。
+function feedRoomFrame() {
+  return 'event: feed-room\ndata: ' + JSON.stringify({ roomId: String(ROOM_ID), roomGeneration }) + '\n\n';
+}
+
 function pushFeed(entry) {
   danmuFeed.push(entry);
   feedTotal++;
@@ -757,6 +836,8 @@ function pushFeed(entry) {
   if (enableDanmuLog) appendDanmuLog(entry);
   sessionTick(entry);
   entry.feedId = feedSession + '-' + feedTotal;
+  entry.roomId = String(ROOM_ID);
+  entry.roomGeneration = roomGeneration;
   if (!entry.type || entry.type === 'danmu') lastDanmuAt = Date.now();
   const data = `data: ${JSON.stringify(entry)}\n\n`;
   broadcastSse(feedClients, data);
@@ -765,33 +846,59 @@ function pushFeed(entry) {
 // ====== 场次统计（复盘报告用） ======
 const REPORTS_DIR = path.join(__dirname, 'reports');
 let sessionStats = null;
+let lastSessionStart = 0;
 let sessionCheckpointTimer = null;
 const reportRetryController = createReportRetryController();
+// 下播已结束直播，即使报告未发布，也不能再把新事件写进这场统计。
+const endedSessions = [];
+const endedReportRetry = createReportRetryController();
 const checkpointRetryController = createReportRetryController({ baseDelayMs: 1000, maxDelayMs: 5 * 60 * 1000 });
 const checkpointBlockedRooms = new Set();
+let reportStatusSequence = 0;
+function reportStatus() {
+  return {
+    sequence: ++reportStatusSequence,
+    ended: endedSessions.length,
+    retry: reportRetryController.pending,
+    checkpointRetry: checkpointRetryController.pending,
+    checkpointBlocked: checkpointBlockedRooms.has(String(ROOM_ID))
+  };
+}
 function sessionCheckpointSnapshot(stats) {
-  return { version: 1, roomId: String(stats.roomId), savedAt: Date.now(), usage: { calls: sessionUsage.calls, in: sessionUsage.in, out: sessionUsage.out, cost: sessionUsage.cost || 0 }, stats: {
-    ...stats, userCounts: [...stats.userCounts.entries()], words: [...stats.words.entries()], hours: stats.hours.slice()
-  }};
+  return {
+    version: 1, roomId: String(stats.roomId), savedAt: Date.now(), usage: { ...sessionUsage },
+    stats: { ...stats, userCounts: [...stats.userCounts], words: [...stats.words], hours: stats.hours.slice() }
+  };
 }
 function persistSessionCheckpoint(stats = sessionStats) {
-  if (!stats || !stats.roomId || checkpointBlockedRooms.has(String(stats.roomId))) return false;
+  const roomId = String(ROOM_ID);
+  if (checkpointBlockedRooms.has(roomId)) return false;
+  const cleanup = !stats && !endedSessions.length;
   try {
-    writeCheckpoint(REPORTS_DIR, sessionCheckpointSnapshot(stats));
+    if (cleanup) {
+      removeCheckpoint(REPORTS_DIR, roomId);
+    } else {
+      const active = stats ? sessionCheckpointSnapshot(stats) : null;
+      writeCheckpoint(REPORTS_DIR, endedSessions.length
+        ? { version: 2, roomId, active, ended: endedSessions }
+        : active);
+    }
     checkpointRetryController.cancel();
     return true;
   } catch (error) {
-    pushLog('error', `[复盘] 场次检查点保存失败（房间 ${stats.roomId}）：${error.message}`);
+    pushLog('error', `[复盘] 场次检查点${cleanup ? '清理' : '保存'}失败（房间 ${roomId}）：${error.message}`);
     return false;
   }
 }
 function scheduleFailedCheckpointRetry(target) {
+  const roomId = String(ROOM_ID);
   checkpointRetryController.schedule(target, (retryTarget) => {
-    if (sessionStats !== retryTarget || checkpointBlockedRooms.has(String(retryTarget.roomId))) {
+    if (roomId !== String(ROOM_ID) || (retryTarget && sessionStats !== retryTarget) || checkpointBlockedRooms.has(roomId)) {
       checkpointRetryController.cancel();
       return;
     }
-    if (!persistSessionCheckpoint(retryTarget)) scheduleFailedCheckpointRetry(retryTarget);
+    // 下播时活动场为空。若重试前已开新场，必须连同新场一起保存，不能照旧删除。
+    if (!persistSessionCheckpoint()) scheduleFailedCheckpointRetry(sessionStats);
   });
 }
 function scheduleSessionCheckpoint() {
@@ -803,7 +910,65 @@ function scheduleSessionCheckpoint() {
   }, 2000);
   if (sessionCheckpointTimer.unref) sessionCheckpointTimer.unref();
 }
-function scheduleFailedReportRetry(target, reason) {
+// 活动场和待发布场共用一个房间检查点。任意一场收尾都不能删除其他场次的数据。
+function syncSessionCheckpoint() {
+  if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
+  sessionCheckpointTimer = null;
+  checkpointRetryController.cancel();
+  if (checkpointBlockedRooms.has(String(ROOM_ID))) return;
+  if (!persistSessionCheckpoint()) scheduleFailedCheckpointRetry(sessionStats);
+}
+
+function scheduleEndedReportRetry() {
+  endedReportRetry.schedule(endedSessions[0], target => {
+    if (target !== endedSessions[0]) return;
+    try {
+      publishEndedReports();
+    } catch (error) {
+      pushLog('error', `[复盘] 下播报告仍未发布，将继续重试：${error.message}`);
+      scheduleEndedReportRetry();
+    }
+  });
+}
+
+function publishEndedReports() {
+  const first = endedSessions[0];
+  try {
+    while (endedSessions.length) {
+      const { stats, usage, endAt } = endedSessions[0];
+      const key = String(stats.roomId) + ':' + stats.startAt;
+      if (!findFinalizedSession(key)) {
+        const report = buildSessionReport(restoreStats(stats), usage, '下播', endAt);
+        if (!saveReport(report)) throw new Error('下播报告写入失败，正在自动重试');
+        pushLog('req', '[复盘] 下播报告重试成功');
+      }
+      endedSessions.shift();
+    }
+  } finally {
+    if (endedSessions[0] !== first) {
+      endedReportRetry.cancel();
+      if (endedSessions.length) scheduleEndedReportRetry();
+      syncSessionCheckpoint();
+    }
+  }
+}
+
+function scheduleFailedReportRetry(target, reason, endAt) {
+  if (reason === '下播') {
+    delete target.reportRetryReason;
+    endedSessions.push({ ...sessionCheckpointSnapshot(target), endAt });
+    reportRetryController.cancel();
+    sessionStats = null;
+    sessionUsage = createEmptySessionUsage();
+    syncSessionCheckpoint();
+    scheduleEndedReportRetry();
+    return;
+  }
+  // 首次失败立即保存重试意图。重启只恢复报告重试，不再次执行切房。
+  if (!target.reportRetryReason) {
+    target.reportRetryReason = reason;
+    syncSessionCheckpoint();
+  }
   reportRetryController.schedule(target, (retryTarget) => {
     if (sessionStats !== retryTarget) {
       reportRetryController.cancel();
@@ -813,26 +978,39 @@ function scheduleFailedReportRetry(target, reason) {
       finalizeSessionStats(reason || '自动重试');
     } catch (error) {
       pushLog('error', `[复盘] 自动重试仍未成功，将按退避间隔继续尝试：${error.message}`);
-      scheduleFailedReportRetry(retryTarget, reason);
+      // 收尾中的对账或发布失败已重新安排重试。
     }
   });
 }
 
+function restoreStats(s) {
+  return { ...s, userCounts: new Map(s.userCounts), words: new Map(s.words), hours: s.hours.slice() };
+}
 function restoreSessionCheckpoint() {
   const roomId = String(ROOM_ID);
   // 只有当前监听房间可能写入检查点；切房时替换旧标记，避免失败房间 ID 长期累积。
   replaceCheckpointBlock(checkpointBlockedRooms, roomId, false);
   try {
-    const checkpoint = readCheckpoint(REPORTS_DIR, roomId);
+    let checkpoint = readCheckpoint(REPORTS_DIR, roomId);
+    const hasEnded = checkpoint?.version === 2;
+    if (hasEnded) {
+      endedSessions.push(...checkpoint.ended);
+      for (const item of checkpoint.ended) lastSessionStart = Math.max(lastSessionStart, item.stats.startAt);
+      scheduleEndedReportRetry();
+      checkpoint = checkpoint.active;
+    }
     if (!checkpoint) {
       checkpointBlockedRooms.delete(roomId);
       return;
     }
     const s = checkpoint.stats;
+    lastSessionStart = Math.max(lastSessionStart, s.startAt);
     const sessionKey = roomId + ':' + String(s.startAt);
     const finalizedReport = findFinalizedSession(sessionKey);
     if (finalizedReport) {
       try {
+        // 待发布部分由重试成功后的对账清理。
+        if (hasEnded) return;
         removeCheckpoint(REPORTS_DIR, roomId);
         checkpointBlockedRooms.delete(roomId);
         pushLog('req', `[复盘] 房间 ${roomId} 的检查点对应报告已发布，启动时已清理残留检查点`);
@@ -842,10 +1020,13 @@ function restoreSessionCheckpoint() {
       }
       return;
     }
-    sessionStats = { ...s, userCounts: new Map(s.userCounts), words: new Map(s.words), hours: s.hours.slice() };
+    sessionStats = restoreStats(s);
     sessionUsage = { ...checkpoint.usage };
     checkpointBlockedRooms.delete(roomId);
-    pushLog('req', `[复盘] 已恢复房间 ${roomId} 的未完成场次：弹幕 ${s.danmu} 条 / ${s.userCounts.size} 人`);
+    if (s.reportRetryReason === '手动' || s.reportRetryReason === '换房间') {
+      scheduleFailedReportRetry(sessionStats, s.reportRetryReason);
+    }
+    pushLog('req', `[复盘] 已恢复房间 ${roomId} 的未完成场次：弹幕 ${s.danmu} 条 / ${sessionStats.userCounts.size} 人`);
   } catch (error) {
     replaceCheckpointBlock(checkpointBlockedRooms, roomId, true);
     pushLog('error', `[复盘] 房间 ${roomId} 的检查点无法恢复，已保留原文件且禁止自动覆盖：${error.message}`);
@@ -856,13 +1037,15 @@ restoreSessionCheckpoint();
 
 function getSessionStatsForEvent() {
   // 弹幕连接在下播后仍保留用于检测开播；离线事件不得创建/污染下一场统计。
-  if (wsState.liveStatus === 0) return null;
+  if (wsState.liveStatus === 0 || taskGeneration() !== adminQueueGeneration) return null;
   return sessionStats || (sessionStats = newSessionStats());
 }
 
 function newSessionStats() {
+  // 同一批数据包可能在同一毫秒内结束并重开。报告以房间号和 startAt 去重。
+  lastSessionStart = Math.max(Date.now(), lastSessionStart + 1);
   return {
-    startAt: Date.now(),
+    startAt: lastSessionStart,
     roomId: ROOM_ID,
     roomTitle: wsState.roomTitle || '',
     anchorUid: wsState.anchorUid || '',
@@ -931,37 +1114,45 @@ function findFinalizedSession(sessionKey) {
 }
 
 function finalizeSessionStats(reason) {
+  // 切房失败时保留原房间及其队列。报告重试成功本身不代表已经切房。
+  if (reason === '换房间' && endedSessions.length) publishEndedReports();
   const s = sessionStats;
-  if (!s) return null;
-  if (s.danmu === 0 && s.sc === 0 && s.gift === 0 && s.guard === 0) {
-    checkpointRetryController.cancel();
-    reportRetryController.cancel();
-    sessionStats = null;
-    sessionUsage = createEmptySessionUsage();
+  if (!s) {
+    if (reason === '下播') sessionUsage = createEmptySessionUsage();
     return null;
   }
-  const end = Date.now();
-  const sessionKey = String(s.roomId) + ':' + String(s.startAt);
-  let existingReport;
-  try {
-    existingReport = findFinalizedSession(sessionKey);
-  } catch (error) {
-    // 对账失败时保留当前场次，并交给与报告写入失败相同的退避重试机制。
-    scheduleFailedReportRetry(s, reason);
-    throw error;
-  }
-  if (existingReport) {
-    checkpointRetryController.cancel();
+  if (s.danmu === 0 && s.sc === 0 && s.gift === 0 && s.guard === 0) {
     reportRetryController.cancel();
-    try { removeCheckpoint(REPORTS_DIR, s.roomId); } catch (error) {
-      pushLog('error', `[复盘] 已存在报告，但检查点清理失败：${error.message}`);
-    }
-    if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
-    sessionCheckpointTimer = null;
     sessionStats = null;
     sessionUsage = createEmptySessionUsage();
-    return existingReport;
+    syncSessionCheckpoint();
+    return null;
   }
+  const end = Math.max(Date.now(), s.startAt);
+  const sessionKey = String(s.roomId) + ':' + String(s.startAt);
+  let existingReport, report;
+  try {
+    existingReport = findFinalizedSession(sessionKey);
+    report = existingReport || buildSessionReport(s, sessionUsage, reason, end);
+    if (!existingReport && !saveReport(report)) {
+      throw new Error('报告写入失败；已保留场次数据并安排自动重试，请检查 reports 目录权限和磁盘空间');
+    }
+  } catch (error) {
+    // 对账与写入失败共用重试路径，下播时立即隔离旧场统计。
+    scheduleFailedReportRetry(s, reason, end);
+    throw error;
+  }
+  reportRetryController.cancel();
+  sessionUsage = createEmptySessionUsage();
+  sessionStats = null;
+  syncSessionCheckpoint();
+  if (!existingReport) {
+    pushLog('req', `[复盘] 场次报告已生成：弹幕 ${report.danmu} 条 / ${report.users} 人 / 流水 ￥${report.income} / 违规 ${report.violations.total}（${report.reason || '手动'}）`);
+  }
+  return report;
+}
+
+function buildSessionReport(s, usage, reason, end) {
   const topUsers = [...s.userCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(x => ({ name: x[0], count: x[1] }));
   const stop = new Set(['这个', '那个', '什么', '就是', '不是', '可以', '没有', '我们', '你们', '他们', '一个', '现在', '真的', '还是', '然后', '所以', '但是', '自己', '已经', '知道', '感觉', '有点']);
   const topWords = [...s.words.entries()]
@@ -969,9 +1160,9 @@ function finalizeSessionStats(reason) {
     .sort((a, b) => b[1] - a[1]).slice(0, 20)
     .map(x => ({ w: x[0], n: x[1] }));
 
-  const report = {
+  return {
     id: new Date(end).toISOString().replace(/[-:T]/g, '').slice(0, 14),
-    sessionKey,
+    sessionKey: String(s.roomId) + ':' + String(s.startAt),
     roomId: s.roomId,
     roomTitle: s.roomTitle,
     anchorUid: s.anchorUid,
@@ -990,24 +1181,8 @@ function finalizeSessionStats(reason) {
     topUsers,
     topWords,
     reason: reason || '',
-    usage: { calls: sessionUsage.calls, in: sessionUsage.in, out: sessionUsage.out, cost: Math.round((sessionUsage.cost || 0) * 100000) / 100000 }
+    usage: { calls: usage.calls, in: usage.in, out: usage.out, cost: Math.round((usage.cost || 0) * 100000) / 100000 }
   };
-
-  if (!saveReport(report)) {
-    scheduleFailedReportRetry(s, reason);
-    throw new Error('报告计算完成，但写入磁盘失败；已保留场次数据并安排自动重试，请检查 reports 目录权限和磁盘空间');
-  }
-  checkpointRetryController.cancel();
-  reportRetryController.cancel();
-  try { removeCheckpoint(REPORTS_DIR, s.roomId); } catch (error) {
-    pushLog('error', `[复盘] 报告已发布，但检查点清理失败（下次启动会按 sessionKey 去重）：${error.message}`);
-  }
-  if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
-  sessionCheckpointTimer = null;
-  pushLog('req', `[复盘] 场次报告已生成：弹幕 ${report.danmu} 条 / ${report.users} 人 / 流水 ￥${report.income} / 违规 ${report.violations.total}（${report.reason || '手动'}）`);
-  sessionUsage = createEmptySessionUsage();
-  sessionStats = null;
-  return report;
 }
 
 let reportTempCounter = 0;
@@ -1318,6 +1493,7 @@ function isViolation(text) {
 
 // ===== 通用：调一次模型，返回解析后的 JSON（失败返回 null） =====
 async function callAIJson(sys, user, kind = 'review') {
+  const usageTarget = currentSessionUsage();
   try {
     const { response: r, buffer: responseBuffer } = await fetchBufferWithTimeout(DEEPSEEK_URL, {
       method: 'POST',
@@ -1336,7 +1512,7 @@ async function callAIJson(sys, user, kind = 'review') {
     if (enc.includes('gzip') || (buf[0] === 0x1f && buf[1] === 0x8b)) buf = zlib.gunzipSync(buf);
     const j = JSON.parse(buf.toString('utf8'));
     if (j.error) throw new Error(j.error.message);
-    recordUsage(kind, j.usage);
+    recordUsage(kind, j.usage, usageTarget);
     let out = '';
     for (const item of (j.output || [])) {
       if (item.type === 'message') for (const c of (item.content || [])) if (c.type === 'output_text') out += c.text;
@@ -1350,7 +1526,7 @@ async function callAIJson(sys, user, kind = 'review') {
 }
 
 // ===== AI 复核：命中词之后再让模型判一次，减少误杀 =====
-let enableAiReview = true;                 // 面板可关
+let enableAiReview = STARTUP_CFG.enableAiReview !== false;  // 旧配置默认开启，面板可关
 // AI 复核结果缓存：10 分钟有效，按最近使用顺序淘汰，避免高吞吐时仅靠过期清理导致无界增长。
 const AI_REVIEW_CACHE_TTL_MS = 10 * 60 * 1000;
 const AI_REVIEW_CACHE_MAX = 500;
@@ -1377,6 +1553,7 @@ const aiReviewCache = new Map();           // text -> { bad, at }
 let aiReviewStats = { checked: 0, blocked: 0, passed: 0, failed: 0 };
 
 async function aiReview(text, matchedWord) {
+  const usageTarget = currentSessionUsage();
   const key = String(text || '').slice(0, 80) + '|' + matchedWord;
   const cached = getAiReviewCache(aiReviewCache, key);
   if (cached !== undefined) return cached;
@@ -1402,7 +1579,7 @@ async function aiReview(text, matchedWord) {
     if (enc.includes('gzip') || (buf[0] === 0x1f && buf[1] === 0x8b)) buf = zlib.gunzipSync(buf);
     const j = JSON.parse(buf.toString('utf8'));
     if (j.error) throw new Error(j.error.message);
-    recordUsage('review', j.usage);
+    recordUsage('review', j.usage, usageTarget);
 
     let out = '';
     for (const item of (j.output || [])) {
@@ -1415,45 +1592,101 @@ async function aiReview(text, matchedWord) {
     if (bad) aiReviewStats.blocked++; else aiReviewStats.passed++;
     if (!bad && autoWhitelist) addToWhitelist(text);
     setAiReviewCache(aiReviewCache, key, bad);
-    pushLog('req', `[场控] AI复核「${matchedWord}」→ ${bad ? '确认违规' : '误判放过'}（${(parsed && parsed.reason) || ''}）`);
+    pushLog('req', `[场控] AI复核 → ${bad ? '确认违规' : '误判放过'}`);
     return bad;
-  } catch (e) {
+  } catch {
     aiReviewStats.failed++;
-    pushLog('error', `[场控] AI复核失败: ${e.message}，按命中词处理`);
+    pushLog('error', '[场控] AI复核失败，按命中词处理');
     return true; // 复核失败就保守起来，按规则处理
   }
 }
 
-// --- 管理员账号发弹幕/禁言的串行队列：一次只发一条，间隔 4 秒 ---
+// --- 管理员账号发弹幕/禁言的串行队列，发送间隔由 ADMIN_SEND_GAP_MS 控制 ---
 const adminQueue = [];
+const ADMIN_BACKLOG_STEP = 10;
+const ADMIN_WAIT_WARN_MS = 30000;
+const ADMIN_RUN_WARN_MS = 10000;
+let adminQueueGeneration = 0;
 let adminBusy = false;
+let lastAdminEnd = -Infinity;
+let lastAdminWasSc = false;
+let resumeScOnSlot = null;
+// 代次用于本场统计，房号用于实际请求。复核可能跨房才入队，队列也可能正由别房任务驱动。
+const adminEventScope = new AsyncLocalStorage();
+function currentAdminContext() {
+  return { generation: adminQueueGeneration, roomId: String(ROOM_ID) };
+}
+function taskContext() {
+  return adminEventScope.getStore() ?? currentAdminContext();
+}
+function taskGeneration() {
+  return taskContext().generation;
+}
 let adminCurrentTask = null;
+let adminDrainDeadline = Infinity;
 const ADMIN_INTERACTION_QUEUE_LIMIT = 100;
 const CRITICAL_ADMIN_TASKS = new Set(['禁言', '护主禁言', '发送警告', '护主警告']);
 const pendingCriticalTaskDedupe = createPendingTaskDedupe();
 
+// 诊断失败不能使已入队任务被误判为拒收，也不能在出队后跳过任务。
+function logAdminQueue(type, message) {
+  try { pushLog(type, message); } catch {
+    try { console.error(message); } catch {}
+  }
+}
+
+// 用单调时钟限制退出耗时，展示时间仍用任务自己的时间戳。
+function adminDrainExpired() {
+  return adminDrainDeadline !== Infinity && performance.now() >= adminDrainDeadline;
+}
+
+async function waitAdminQueueDelay(ms, reason) {
+  try {
+    await sleep(ms);
+  } catch {
+    // Timer failures must keep accepted tasks and avoid an unhandled Promise rejection.
+    logAdminQueue('error', `[\u961f\u5217] ${reason}`);
+    try {
+      if (typeof setTimeout === 'function') {
+        await new Promise(resolve => setTimeout(resolve, ms));
+        return;
+      }
+    } catch {}
+    await Promise.resolve();
+  }
+}
+
+// 只切换首页统计范围，后台串行队列、去重和关停诊断仍覆盖所有任务。
+function resetAdminQueueView() {
+  adminQueueGeneration++;
+  broadcastSse(clients, 'event: watch-reset\ndata: ' + adminQueueGeneration + '\n\n');
+}
+
 function enqueueDedupedCriticalTask(label, task, dedupeKey) {
-  return pendingCriticalTaskDedupe.enqueue(dedupeKey, wrapTask =>
-    enqueueAdminTask(label, wrapTask(task), true)
+  const context = taskContext();
+  const key = String(dedupeKey ?? '').trim();
+  return pendingCriticalTaskDedupe.enqueue(key && JSON.stringify([context.roomId, key]), wrapTask =>
+    enqueueAdminTask(label, wrapTask(task), true, context)
   );
 }
 
 
-function enqueueAdminTask(label, task, priority = false) {
-  if (shutdownRequested) {
-    pushLog('error', `[队列] 服务正在退出，拒绝新任务「${label}」`);
+function enqueueAdminTask(label, task, priority = false, context = taskContext()) {
+  if (shutdownRequested || adminDrainDeadline !== Infinity) {
+    logAdminQueue('error', `[队列] 服务正在退出，拒绝新任务「${label}」`);
     return false;
   }
   const critical = CRITICAL_ADMIN_TASKS.has(label);
   if (!critical) {
     const interactionCount = adminQueue.reduce((count, item) => count + (item.critical ? 0 : 1), 0);
     if (interactionCount >= ADMIN_INTERACTION_QUEUE_LIMIT) {
-      pushLog('error', `[队列] 非关键任务「${label}」因互动队列已满而跳过（上限 ${ADMIN_INTERACTION_QUEUE_LIMIT}）`);
+      logAdminQueue('error', `[队列] 非关键任务「${label}」因互动队列已满而跳过（上限 ${ADMIN_INTERACTION_QUEUE_LIMIT}）`);
       return false;
     }
   }
   const priorityTask = critical || priority;
-  const item = { label, task, critical, priority: priorityTask, enqueuedAt: Date.now() };
+  const item = { label, task, critical, priority: priorityTask, enqueuedAt: Date.now(),
+    generation: context.generation, roomId: context.roomId, scReply: context.scReply };
   if (critical) {
     // 真正的处罚/警告任务优先于所有提示播报，并在关键任务内部保持 FIFO。
     const firstNonCritical = adminQueue.findIndex(entry => !entry.critical);
@@ -1470,10 +1703,10 @@ function enqueueAdminTask(label, task, priority = false) {
   if (critical) {
     const criticalCount = adminQueue.filter(entry => entry.critical).length;
     // 每次只新增一个关键任务，恰好到达整十即为向上跨档。
-    if (criticalCount % 10 === 0) {
+    if (criticalCount % ADMIN_BACKLOG_STEP === 0) {
       // 关键任务在队首按 FIFO 排列，普通互动可能等待得更久。
       const oldestCriticalWaitMs = Math.max(0, Date.now() - adminQueue[0].enqueuedAt);
-      pushLog('error', `[队列告警] 关键场控任务积压：${criticalCount} 项，最老等待 ${oldestCriticalWaitMs}ms`);
+      logAdminQueue('error', `[队列告警] 关键场控任务积压：${criticalCount} 项，最老等待 ${oldestCriticalWaitMs}ms`);
     }
   }
   runAdminQueue();
@@ -1483,37 +1716,56 @@ function enqueueAdminTask(label, task, priority = false) {
 async function runAdminQueue() {
   if (adminBusy) return;
   adminBusy = true;
+  let scPairs = 0;
   try {
-    while (adminQueue.length > 0) {
-      const item = adminQueue.shift();
+    // 队列曾排空时也补足与 SC 相邻的发送间隔。等待后重新取队首，仍让关键任务先行。
+    if (lastAdminWasSc || adminQueue[0]?.scReply) {
+      const wait = ADMIN_SEND_GAP_MS - Math.max(0, Date.now() - lastAdminEnd);
+      if (wait > 0) await waitAdminQueueDelay(wait, 'SC 发送间隔等待异常');
+    }
+    while (adminQueue.length > 0 && !adminDrainExpired()) {
+      // 连续两组 SC 后让一条普通互动先行，不改变关键任务和其他优先播报的顺序。
+      const ordinary = scPairs >= 2 && adminQueue[0].scReply ? adminQueue.findIndex(t => !t.priority) : -1;
+      const item = ordinary < 0 ? adminQueue.shift() : adminQueue.splice(ordinary, 1)[0];
+      if (resumeScOnSlot && !item.critical && canStageScReply()) {
+        const resume = resumeScOnSlot;
+        resumeScOnSlot = null;
+        resume();
+      }
+      if (item.scReply && !isCurrentScItem(item.scReply)) continue;
+      if (!item.priority) scPairs = 0;
+      if (item.scReply && item.label === 'SC感谢') scPairs++;
       const { label, task } = item;
       const startedAt = Date.now();
-      const waitMs = Math.max(0, startedAt - Number(item.enqueuedAt || startedAt));
-      if (waitMs > 30000) pushLog('error', `[队列告警] 任务「${label}」已等待 ${waitMs}ms 才开始执行`);
-      adminCurrentTask = { label, critical: item.critical, startedAt: Date.now() };
+      const waitMs = Math.max(0, startedAt - (item.enqueuedAt ?? startedAt));
+      adminCurrentTask = { label, critical: item.critical, startedAt, generation: item.generation };
+      if (waitMs > ADMIN_WAIT_WARN_MS) logAdminQueue('error', `[队列告警] 任务「${label}」已等待 ${waitMs}ms 才开始执行`);
       let failed = false;
       try {
-        await task();
+        await adminEventScope.run({ generation: item.generation, roomId: item.roomId }, task);
       } catch {
         // 异常文本可能包含请求参数或弹幕正文。
         failed = true;
       } finally {
-        const durationMs = Math.max(0, Date.now() - adminCurrentTask.startedAt);
+        lastAdminEnd = Date.now();
+        lastAdminWasSc = !!item.scReply;
+        const durationMs = Math.max(0, lastAdminEnd - adminCurrentTask.startedAt);
         adminCurrentTask = null;
-        if (failed) pushLog('error', `[场控] ${label}异常`);
-        if (durationMs > 10000) pushLog('error', `[队列告警] 任务「${label}」执行耗时 ${durationMs}ms`);
+        if (failed) logAdminQueue('error', `[场控] ${label}异常`);
+        if (durationMs > ADMIN_RUN_WARN_MS) logAdminQueue('error', `[队列告警] 任务「${label}」执行耗时 ${durationMs}ms`);
       }
-      if (adminQueue.length > 0) await sleep(ADMIN_SEND_GAP_MS);
+      if (adminQueue.length > 0 && !adminDrainExpired()) {
+        await waitAdminQueueDelay(ADMIN_SEND_GAP_MS, '\u53d1\u9001\u95f4\u9694\u7b49\u5f85\u5f02\u5e38\uff0c\u7ee7\u7eed\u6392\u7a7a\u5df2\u63a5\u6536\u4efb\u52a1');
+      }
     }
   } finally {
     adminBusy = false;
     // 防止 finally 与新入队任务交错时遗漏启动。
-    if (adminQueue.length > 0) runAdminQueue();
+    if (adminQueue.length > 0 && !adminDrainExpired()) runAdminQueue();
   }
 }
 
-// 退出时跳过尚未执行的普通互动，尽可能排空关键场控任务，避免静默丢弃禁言/警告。
-async function drainCriticalAdminQueueOnShutdown(timeoutMs = 120000) {
+function discardPendingAdminInteractions() {
   let droppedInteractions = 0;
   for (let i = adminQueue.length - 1; i >= 0; i--) {
     if (!adminQueue[i].critical) {
@@ -1522,27 +1774,33 @@ async function drainCriticalAdminQueueOnShutdown(timeoutMs = 120000) {
     }
   }
   if (droppedInteractions > 0) {
-    pushLog('req', `[系统] 退出时跳过 ${droppedInteractions} 个尚未发送的非关键互动任务`);
+    logAdminQueue('req', `[系统] 退出时跳过 ${droppedInteractions} 个尚未发送的非关键互动任务`);
   }
+}
 
-  const pendingCritical = adminQueue.filter(item => item.critical).length;
+// 退出只排空已接收的关键任务，不延长已有期限。
+async function drainCriticalAdminQueueOnShutdown(timeoutMs = 120000) {
+  adminDrainDeadline = Math.min(adminDrainDeadline, performance.now() + timeoutMs);
+  discardPendingAdminInteractions();
+  const pendingCritical = adminQueue.length;
   if (pendingCritical > 0) {
-    pushLog('req', `[系统] 正在排空 ${pendingCritical} 个关键场控任务`);
+    logAdminQueue('req', `[系统] 正在排空 ${pendingCritical} 个关键场控任务`);
     runAdminQueue();
   }
 
-  const deadline = Date.now() + timeoutMs;
-  while (adminBusy || adminQueue.length > 0) {
-    if (Date.now() >= deadline) {
-      const snapshot = summarizeAdminQueue(adminQueue, adminCurrentTask);
-      const diagnostic = JSON.stringify(snapshot);
-      pushLog('error', `[系统] 等待关键场控队列超时，未完成任务诊断：${diagnostic}`);
+  while (adminCurrentTask || adminQueue.length > 0) {
+    if (adminDrainExpired()) {
+      const snapshot = summarizeAdminQueue(adminQueue, adminCurrentTask, Date.now());
+      // 先保留全队列诊断，再取消尚未开始的任务。执行中的请求仍由自身的 finally 收尾。
+      adminQueue.length = 0;
+      pendingCriticalTaskDedupe.clear();
+      logAdminQueue('error', `[系统] 等待关键场控队列超时，未完成任务诊断：${JSON.stringify(snapshot)}`);
       return false;
     }
-    await sleep(25);
+    await waitAdminQueueDelay(25, '\u9000\u51fa\u6392\u7a7a\u7b49\u5f85\u5f02\u5e38\uff0c\u7ee7\u7eed\u68c0\u67e5\u5173\u952e\u4efb\u52a1');
   }
   if (pendingCritical > 0) {
-    pushLog('req', `[系统] 关键场控队列已排空，共完成 ${pendingCritical} 个待处理任务`);
+    logAdminQueue('req', `[系统] 关键场控队列已排空，开始排空时有 ${pendingCritical} 个待处理任务`);
   }
   return true;
 }
@@ -1554,11 +1812,11 @@ const pendingEcho = new Map();  // 归一化文本 -> { at, text }
 
 function normEcho(s) { return String(s || "").replace(/[\s\p{P}\p{S}]/gu, "").slice(0, 40); }
 
-function markEchoSent(text) {
+function markEchoSent(text, auditText = text) {
   const k = normEcho(text);
   if (!k) return;
   // 硬容量上限始终生效；高并发发送时淘汰最早的待确认项，避免短时间突发绕过容量限制。
-  setPendingEcho(pendingEcho, k, { at: Date.now(), text }, 100);
+  setPendingEcho(pendingEcho, k, { at: Date.now(), text: auditText }, 100);
 }
 
 function markEchoSeen(text) {
@@ -1585,46 +1843,62 @@ function parseBiliJson(buffer) {
   try { return JSON.parse(buffer.toString('utf8')); } catch (e) { return {}; }
 }
 
-async function sendDanmaku(text, replyUid) {
-  if (DRY_RUN) { pushLog('req', `[演练] 本应发送弹幕: ${text}${replyUid ? `（@uid ${replyUid}）` : ''}`); return true; }
+// 场控播报的发送和回显匹配仍用原文，演练、拒绝及缺回显诊断只用固定摘要。
+async function sendDanmaku(text, replyUid, auditText) {
+  return (await sendDanmakuResult(text, replyUid, auditText)).ok;
+}
+
+// 区分明确拒绝与结果未知。超时、损坏的响应和限频不能触发内容改写重发。
+async function sendDanmakuResult(text, replyUid, auditText) {
+  if (DRY_RUN) {
+    const preview = auditText ?? (text + (replyUid ? `（@uid ${replyUid}）` : ''));
+    pushLog('req', `[演练] 本应发送弹幕: ${preview}`);
+    return { ok: true };
+  }
+  const { roomId } = taskContext();
   const params = new URLSearchParams({
     bubble: '0', msg: text, color: '16711680', mode: '1', fontsize: '25',
-    rnd: Math.floor(Date.now() / 1000), roomid: ROOM_ID,
+    rnd: Math.floor(Date.now() / 1000), roomid: roomId,
     csrf: ADMIN_BILI_JCT, csrf_token: ADMIN_BILI_JCT
   });
   if (replyUid && String(replyUid) !== '0') params.set('reply_mid', String(replyUid));
-  const { buffer } = await fetchBufferWithTimeout('https://api.live.bilibili.com/msg/send', {
+  const options = {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
       'User-Agent': BILI_UA,
-      'Referer': `https://live.bilibili.com/${ROOM_ID}`,
+      'Referer': `https://live.bilibili.com/${roomId}`,
       'Cookie': `SESSDATA=${ADMIN_SESSDATA}; bili_jct=${ADMIN_BILI_JCT};`
     },
     body: params.toString()
-  }, BILI_REQUEST_TIMEOUT_MS);
-  let data = parseBiliJson(buffer);
-
-  // 10030 = 发送频率过快，等一会儿再试一次（B 站对房管号也限频）
-  if (data.code === 10030) {
-    pushLog('req', '[弹幕] 被限频(10030)，等 15 秒后重试一次');
-    await sleep(15000);
-    try {
-      const { buffer: retryBuffer } = await fetchBufferWithTimeout('https://api.live.bilibili.com/msg/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': BILI_UA, 'Referer': `https://live.bilibili.com/${ROOM_ID}`, 'Cookie': `SESSDATA=${ADMIN_SESSDATA}; bili_jct=${ADMIN_BILI_JCT};` },
-        body: params.toString()
-      }, BILI_REQUEST_TIMEOUT_MS);
-      data = parseBiliJson(retryBuffer);
-    } catch (e) { /* 保持原结果，超时后不再重发 */ }
+  };
+  async function post() {
+    const { buffer } = await fetchBufferWithTimeout('https://api.live.bilibili.com/msg/send', options, BILI_REQUEST_TIMEOUT_MS);
+    return parseBiliJson(buffer);
   }
-  if (data.code === 0) { sendStats.ok++; markEchoSent(text); return true; }
+  let data;
+  try {
+    data = await post();
+    if (data?.code === 10030 && !adminDrainExpired()) {
+      logAdminQueue('req', '[弹幕] 被限频(10030)，等 15 秒后重试一次');
+      await sleep(15000);
+      if (!adminDrainExpired()) data = await post();
+    }
+  } catch {
+    data = null;
+  }
+  if (data?.code === 0) { sendStats.ok++; markEchoSent(text, auditText); return { ok: true }; }
 
   sendStats.fail++;
-  sendStats.lastCode = data.code;
-  sendStats.lastFailText = text;
-  pushLog('error', `[弹幕] 发送被拦(code=${data.code} ${data.message || data.msg || ''})：${String(text).slice(0, 30)}`);
-  return false;
+  sendStats.lastCode = Number.isSafeInteger(data?.code) ? data.code : null;
+  sendStats.lastFailText = auditText ?? text;
+  if (sendStats.lastCode === null) {
+    logAdminQueue('error', '[弹幕] 请求异常或响应无效，发送结果未确认，不再重发');
+    return { ok: false, canRewrite: false };
+  }
+  if (auditText) pushLog('error', `[弹幕] 发送被拦(code=${data.code})：${auditText}`);
+  else pushLog('error', `[弹幕] 发送被拦(code=${data.code} ${data.message || data.msg || ''})：${String(text).slice(0, 30)}`);
+  return { ok: false, canRewrite: data.code !== 10030 && !adminDrainExpired() };
 }
 
 // 被 B 站审核拦下时，做一次"安全化"再重试：去掉链接、@、长数字、敏感词
@@ -1641,45 +1915,53 @@ function sanitizeForSend(text) {
 // 禁言（B 站的 hour 参数实际不生效，房间禁言是永久，必须自己到点解禁）
 // durationMs：多久后自动解禁，默认 = BAN_HOURS 小时
 async function banUser1Hour(uid, uname, msgContent, durationMs = BAN_DURATION_MS, announce = false) {
+  const context = taskContext();
+  const { roomId } = context;
   if (!uid || String(uid) === '0') {
-    pushLog('error', `[场控] 禁言失败: 拿不到 uid（B 站对隐私用户隐藏 uid，当前监听身份是「${wsState.loginMode === 'login' ? '房管' : '游客'}」），用户: ${uname}`);
+    pushLog('error', `[场控] 禁言失败: 拿不到 uid（B 站对隐私用户隐藏 uid，当前监听身份是「${wsState.loginMode === 'login' ? '房管' : '游客'}」）`);
     return false;
   }
   if (DRY_RUN) {
-    if (!durationMs || durationMs <= 0) pushLog('req', `[演练] 本应永久禁言 ${uname} (uid=${uid})`);
-    else pushLog('req', `[演练] 本应禁言 ${uname} (uid=${uid})，${unbanClock(durationMs)} 解禁（${formatDuration(durationMs)}）`);
-    if (announce && enableBanAnnounce) {
-      const t = (!durationMs || durationMs <= 0) ? `已永久禁言 ${uname}` : `已禁言 ${uname}，${unbanClock(durationMs)} 解禁（${formatDuration(durationMs)}）`;
-      pushLog('req', `[演练] 本应播报: ${t}`);
-    }
+    const summary = (!durationMs || durationMs <= 0) ? '永久禁言'
+      : `禁言，${unbanClock(durationMs)} 解禁（${formatDuration(durationMs)}）`;
+    pushLog('req', '[演练] 本应' + summary);
+    if (announce && enableBanAnnounce) pushLog('req', '[演练] 本应播报: ' + summary);
     return true;
   }
+  if (durationMs > 0 && !pendingUnbanPersistence.ready) {
+    pushLog('error', '[场控] 解禁队列尚未恢复，无法登记自动解禁，未执行限时禁言');
+    return false;
+  }
   const params = new URLSearchParams({
-    room_id: ROOM_ID, tuid: String(uid), msg: String(msgContent || '违规发言').slice(0, 40),
+    room_id: roomId, tuid: String(uid), msg: String(msgContent || '违规发言').slice(0, 40),
     mobile_app: 'web', hour: '1', csrf_token: ADMIN_BILI_JCT, csrf: ADMIN_BILI_JCT, visit_id: ''
   });
-  const { buffer } = await fetchBufferWithTimeout('https://api.live.bilibili.com/xlive/web-ucenter/v1/banned/AddSilentUser', {
+  const { response, buffer } = await fetchBufferWithTimeout('https://api.live.bilibili.com/xlive/web-ucenter/v1/banned/AddSilentUser', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
       'User-Agent': BILI_UA,
-      'Referer': `https://live.bilibili.com/${ROOM_ID}`,
+      'Referer': `https://live.bilibili.com/${roomId}`,
       'Cookie': `SESSDATA=${ADMIN_SESSDATA}; bili_jct=${ADMIN_BILI_JCT};`
     },
     body: params.toString()
   }, BILI_REQUEST_TIMEOUT_MS);
   const data = parseBiliJson(buffer);
+  // HTTP 失败与业务码冲突、正文损坏时，不能按成功登记解禁或播报，也不能盲目重发。
+  if (response?.ok === false || !Number.isInteger(data?.code)) {
+    throw new Error('禁言结果未确认，请核查禁言列表');
+  }
   if (data.code === 0) {
     const permanent = !durationMs || durationMs <= 0;
-    pushLog('req', permanent ? `[场控] 成功永久禁言 ${uname} (${uid})` : `[场控] 成功禁言 ${uname} (${uid})，${formatDuration(durationMs)}后自动解禁`);
+    if (!permanent) scheduleUnban(uid, uname, durationMs, roomId);
+    pushLog('req', permanent ? '[场控] 成功永久禁言' : `[场控] 成功禁言，计划时长 ${formatDuration(durationMs)}`);
     if (announce && enableBanAnnounce) {
       const txt = permanent ? `已永久禁言 ${uname}` : `已禁言 ${uname}，${unbanClock(durationMs)} 解禁（${formatDuration(durationMs)}）`;
-      enqueueAdminTask('禁言播报', () => sendDanmaku(txt, ''), true);
+      enqueueAdminTask('禁言播报', () => sendDanmaku(txt, '', '禁言播报'), true, context);
     }
-    if (!permanent) scheduleUnban(uid, uname, durationMs);
     return true;
   }
-  pushLog('error', `[场控] 禁言失败: ${data.message || data.msg || data.code}`);
+  pushLog('error', `[场控] 禁言失败（平台返回码 ${data.code}）`);
   return false;
 }
 
@@ -1706,6 +1988,7 @@ let pendingUnbans = [];
 
 function normalizePendingUnbans(items, now = Date.now(), defaultDurationMs = BAN_DURATION_MS) {
   if (!Array.isArray(items)) return [];
+  const result = [];
   const byRecordId = new Map();
   for (const item of items) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
@@ -1713,6 +1996,12 @@ function normalizePendingUnbans(items, now = Date.now(), defaultDurationMs = BAN
     const tuid = String(item.tuid ?? '').trim();
     if (!recordId || !tuid) continue;
 
+    const roomId = unbanRoomId(item.roomId);
+    if (!roomId) {
+      // 旧数据可能来自不同房间，连相同记录号也不能合并或补填当前房间。
+      result.push({ ...item, recordId, tuid, needsRoomReview: true });
+      continue;
+    }
     const rawUnbanAt = Number(item.unbanAt);
     const unbanAt = Number.isFinite(rawUnbanAt) && rawUnbanAt > 0
       ? rawUnbanAt
@@ -1723,39 +2012,87 @@ function normalizePendingUnbans(items, now = Date.now(), defaultDurationMs = BAN
       : 0;
     const normalized = {
       ...item,
+      roomId,
       recordId,
       tuid,
       uname: typeof item.uname === 'string' ? item.uname : '',
       unbanAt,
       retryCount
     };
-    const existing = byRecordId.get(recordId);
+    delete normalized.needsRoomReview;
+    const key = unbanKey(normalized);
+    const existing = byRecordId.get(key);
     if (!existing) {
-      byRecordId.set(recordId, normalized);
+      byRecordId.set(key, normalized);
+      result.push(normalized);
       continue;
     }
 
     // 同一条 B 站禁言记录只保留一个任务：取更早的到期时间和更高的退避次数。
     existing.unbanAt = Math.min(existing.unbanAt, normalized.unbanAt);
     existing.retryCount = Math.max(existing.retryCount, normalized.retryCount);
+    if (normalized.needsReconcile) existing.needsReconcile = true;
     if (!existing.uname && normalized.uname) existing.uname = normalized.uname;
-    if (!existing.roomId && normalized.roomId) existing.roomId = normalized.roomId;
   }
-  return [...byRecordId.values()];
+  return result;
 }
 
-function loadPendingUnbans() {
+// 记录号只在来源房间内去重。复用同一键管理恢复、定时器、互斥和完成状态。
+function unbanKey({ roomId, recordId }) {
+  const room = unbanRoomId(roomId);
+  const id = String(recordId ?? '');
+  if (!room || !id || id === 'undefined') return '';
+  return JSON.stringify([room, id]);
+}
+
+function unbanRoomId(value) {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value > 0 ? String(value) : '';
+  if (typeof value !== 'string') return '';
+  const roomId = value.trim();
+  return /^\d+$/.test(roomId) && !/^0+$/.test(roomId) ? roomId : '';
+}
+
+// 到期时间戳供重启恢复。运行中按每条待办的单调时钟截止点计时，校时不改变时长。
+const unbanDeadlines = new WeakMap();
+function unbanRemainingMs(item) {
+  const deadline = unbanDeadlines.get(item);
+  if (deadline === undefined) return Math.max(0, item.unbanAt - Date.now());
+  return Math.max(0, Math.ceil(deadline - performance.now()));
+}
+
+// 面板及正常退出快照按当前系统时间换算；已到期的记录不往后推。
+function unbanTiming(item) {
+  const remainMs = unbanRemainingMs(item);
+  const now = Date.now();
+  const unbanAt = remainMs > 0 ? now + remainMs : Math.min(now, item.unbanAt);
+  return { unbanAt, remainMs };
+}
+
+// 请求发出后即使系统时钟回拨，重启也必须知道本次可能已经解除。
+function saveUnbanIntent(item) {
+  // 已落盘的重试次数本身就能触发对账。上次写盘失败时，不能只信内存中的次数。
+  if (!item || (item.retryCount > 0 && !pendingUnbanPersistence.pending)) return true;
+  const marked = item.needsReconcile;
+  item.needsReconcile = true;
+  if (savePendingUnbans()) return true;
+  if (!marked) delete item.needsReconcile;
+  return false;
+}
+
+function loadPendingUnbans(retry) {
+  let raw;
   try {
-    if (fs.existsSync(BAN_STATE_FILE)) {
-      const raw = fs.readFileSync(BAN_STATE_FILE, 'utf8').replace(/^\uFEFF/, '');
-      const arr = JSON.parse(raw);
-      if (!Array.isArray(arr)) {
-        pushLog('error', '[场控] 解禁队列格式无效：根节点必须是数组');
-        return;
-      }
-      pendingUnbans = normalizePendingUnbans(arr);
-    }
-  } catch (e) { pushLog('error', `[场控] 读取解禁队列失败: ${e.message}`); }
+    raw = fs.readFileSync(BAN_STATE_FILE, 'utf8');
+  } catch (e) {
+    // 只有首次读取的 ENOENT 表示尚未创建。重试中原件暂时消失不能据此清空队列。
+    if (!retry && e.code === 'ENOENT') return;
+    throw new Error(e.code || '文件不可读');
+  }
+  let arr;
+  try { arr = JSON.parse(raw.replace(/^\uFEFF/, '')); }
+  catch { throw new Error('JSON 格式无效'); }
+  if (!Array.isArray(arr)) throw new Error('根节点必须是数组');
+  pendingUnbans = normalizePendingUnbans(arr);
 }
 
 function writeFileAtomically(filePath, content) {
@@ -1769,31 +2106,43 @@ function writeFileAtomically(filePath, content) {
     fs.renameSync(tempPath, filePath);
   } catch (error) {
     try { fs.unlinkSync(tempPath); } catch (cleanupError) {
-      if (cleanupError.code !== 'ENOENT') pushLog('error', `[场控] 清理解禁队列临时文件失败: ${cleanupError.message}`);
+      if (cleanupError.code !== 'ENOENT') pushLog('error', '[场控] 清理临时文件失败，请检查目录权限');
     }
     throw error;
   }
 }
 
+function pendingUnbanSnapshot() {
+  // 只在退出时换算已挂载的待办，保留无来源记录和原有磁盘格式。
+  if (!shutdownRequested) return pendingUnbans;
+  return pendingUnbans.map(item => unbanDeadlines.has(item)
+    ? { ...item, unbanAt: unbanTiming(item).unbanAt } : item);
+}
+
 const pendingUnbanPersistence = createPendingUnbanPersistence({
-  write: () => writeFileAtomically(BAN_STATE_FILE, JSON.stringify(pendingUnbans, null, 2)),
+  restore: restoreUnbans,
+  write: () => writeFileAtomically(BAN_STATE_FILE, JSON.stringify(pendingUnbanSnapshot(), null, 2)),
   isClosing: () => shutdownRequested,
-  onError: error => pushLog('error', `[场控] 保存解禁队列失败，将重试: ${error.message}`)
+  onError: (error, stage) => pushLog('error', stage === 'restore'
+    ? `[场控] 恢复解禁队列失败，已保护原文件并将重试，请核查：${error.message}`
+    : '[场控] 保存解禁队列失败，将重试，请检查目录权限和磁盘空间')
 });
 function savePendingUnbans() {
   return pendingUnbanPersistence.save();
 }
 
-async function fetchSilentPage(ps) {
+async function fetchSilentPage(ps, roomId) {
+  roomId = unbanRoomId(roomId);
+  if (!roomId) throw new Error('查询禁言列表缺少有效来源房间');
   const params = new URLSearchParams({
-    room_id: ROOM_ID, ps: String(ps), csrf: ADMIN_BILI_JCT, csrf_token: ADMIN_BILI_JCT, visit_id: ''
+    room_id: roomId, ps: String(ps), csrf: ADMIN_BILI_JCT, csrf_token: ADMIN_BILI_JCT, visit_id: ''
   });
   const { buffer } = await fetchBufferWithTimeout('https://api.live.bilibili.com/xlive/web-ucenter/v1/banned/GetSilentUserList', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
       'User-Agent': BILI_UA,
-      'Referer': `https://live.bilibili.com/${ROOM_ID}`,
+      'Referer': `https://live.bilibili.com/${roomId}`,
       'Cookie': `SESSDATA=${ADMIN_SESSDATA}; bili_jct=${ADMIN_BILI_JCT};`
     },
     body: params.toString()
@@ -1801,12 +2150,12 @@ async function fetchSilentPage(ps) {
   return parseBiliJson(buffer);
 }
 
-async function findSilentRecordBy(matchFn) {
-  const first = await fetchSilentPage(1);
+async function findSilentRecordBy(matchFn, roomId) {
+  const first = await fetchSilentPage(1, roomId);
   if (first.code !== 0) throw new Error(`查询禁言列表失败: ${first.message || first.code}`);
   const totalPage = Math.min(first.data?.total_page || 1, 6);
   for (let ps = 1; ps <= totalPage; ps++) {
-    const j = ps === 1 ? first : await fetchSilentPage(ps);
+    const j = ps === 1 ? first : await fetchSilentPage(ps, roomId);
     const hit = (j.data?.data || []).find(matchFn);
     if (hit) return hit;
   }
@@ -1828,49 +2177,63 @@ function selectLatestSilentRecord(records, tuid) {
   return matches[0] || null;
 }
 
-async function findSilentRecord(tuid) {
-  const first = await fetchSilentPage(1);
+async function findSilentRecord(tuid, roomId) {
+  const first = await fetchSilentPage(1, roomId);
   if (first.code !== 0) throw new Error(`查询禁言列表失败: ${first.message || first.code}`);
   const totalPage = Math.min(first.data?.total_page || 1, 6);
   const records = [...(first.data?.data || [])];
   for (let ps = 2; ps <= totalPage; ps++) {
-    const page = await fetchSilentPage(ps);
+    const page = await fetchSilentPage(ps, roomId);
     if (page.code !== 0) throw new Error(`查询禁言列表失败: ${page.message || page.code}`);
     records.push(...(page.data?.data || []));
   }
   return selectLatestSilentRecord(records, tuid);
 }
 
-async function findSilentRecordById(recordId) {
-  return findSilentRecordBy(r => String(r.id) === String(recordId));
+async function findSilentRecordById(recordId, roomId) {
+  return findSilentRecordBy(r => String(r.id) === String(recordId), roomId);
 }
 
 /**
- * 仅在解禁结果不确定、准备重试时使用。
- * 只有完整扫描了当前禁言列表，才能把“记录不存在”视为已解禁；
- * 分页超出安全上限、接口失败或响应不完整时一律返回 incomplete，不能误判。
+ * 重试前后都查原房间。命中即可确认仍在，只有完整查完每一页才能确认已消失。
  */
-async function inspectSilentRecordById(recordId) {
+async function inspectSilentRecordById(recordId, roomId, tuid) {
+  const unknown = reason => ({ complete: false, record: null, reason });
+  roomId = unbanRoomId(roomId);
+  if (!roomId) return unknown('缺少有效来源房间');
+  const wrongRoom = value => [value.room_id, value.roomid, value.roomId]
+    .some(id => id != null && unbanRoomId(id) !== roomId);
+  const invalidRow = row => {
+    const id = row?.id;
+    const valid = typeof id === 'string' ? id.length > 0 && id === id.trim() : Number.isSafeInteger(id) && id > 0;
+    return !valid || wrongRoom(row);
+  };
   try {
-    const first = await fetchSilentPage(1);
-    if (first.code !== 0 || !first.data || !Array.isArray(first.data.data)) {
-      return { complete: false, record: null, reason: first.message || first.code || '禁言列表响应不完整' };
-    }
-    const totalPage = Number(first.data.total_page);
-    if (!Number.isInteger(totalPage) || totalPage < 1 || totalPage > 6) {
-      return { complete: false, record: null, reason: '禁言列表页数缺失或超过安全扫描上限' };
-    }
+    let totalPage = 1;
     for (let ps = 1; ps <= totalPage; ps++) {
-      const page = ps === 1 ? first : await fetchSilentPage(ps);
-      if (page.code !== 0 || !page.data || !Array.isArray(page.data.data)) {
-        return { complete: false, record: null, reason: page.message || page.code || `第 ${ps} 页响应不完整` };
+      const page = await fetchSilentPage(ps, roomId);
+      if (page?.code !== 0 || !Array.isArray(page.data?.data)) {
+        return unknown(`第 ${ps} 页响应不完整`);
       }
-      const record = page.data.data.find(item => String(item.id) === String(recordId));
+      const raw = page.data.total_page;
+      const count = typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : raw;
+      if (!Number.isInteger(count) || count < 1 || count > 6 || (ps > 1 && count !== totalPage)) {
+        return unknown('禁言列表页数无效、发生变化或超过安全扫描上限');
+      }
+      totalPage = count;
+      const rows = page.data.data;
+      if (wrongRoom(page) || wrongRoom(page.data) || rows.some(invalidRow)) {
+        return unknown(`第 ${ps} 页房间不符或记录号无效`);
+      }
+      const record = rows.find(item => String(item.id) === String(recordId));
+      if (record && tuid && record.tuid != null && String(record.tuid) !== String(tuid)) {
+        return unknown('禁言记录与待解禁用户不符');
+      }
       if (record) return { complete: true, record };
     }
     return { complete: true, record: null };
-  } catch (error) {
-    return { complete: false, record: null, reason: error.message };
+  } catch {
+    return unknown('查询禁言列表失败');
   }
 }
 
@@ -1880,8 +2243,7 @@ const unbanInFlight = new Set();
 const unbanCompleted = new Set();
 const UNBAN_COMPLETED_LIMIT = 500;
 
-function beginUnban(recordId) {
-  const key = String(recordId);
+function beginUnban(key) {
   if (!key || key === 'undefined' || unbanInFlight.has(key) || unbanCompleted.has(key)) return false;
   unbanInFlight.add(key);
   const timer = unbanTimers.get(key);
@@ -1890,8 +2252,7 @@ function beginUnban(recordId) {
   return true;
 }
 
-function finishUnban(recordId, succeeded) {
-  const key = String(recordId);
+function finishUnban(key, succeeded) {
   unbanInFlight.delete(key);
   if (!succeeded || unbanCompleted.has(key)) return;
   unbanCompleted.add(key);
@@ -1905,14 +2266,14 @@ function cancelScheduledUnbansOnShutdown() {
     cancelled++;
   }
   unbanTimers.clear();
-  if (cancelled) pushLog('req', `[系统] 退出时暂停了 ${cancelled} 个自动解禁定时器，待处理记录保留到下次启动`);
+  if (cancelled) logAdminQueue('req', `[系统] 退出时暂停了 ${cancelled} 个自动解禁定时器，待处理记录保留到下次启动`);
   return cancelled;
 }
 
 async function waitForUnbansInFlightOnShutdown(timeoutMs = BILI_REQUEST_TIMEOUT_MS + 2000) {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = performance.now() + timeoutMs;
   while (unbanInFlight.size > 0) {
-    if (Date.now() >= deadline) {
+    if (performance.now() >= deadline) {
       pushLog('error', `[系统] 等待正在执行的解禁请求超时，仍有 ${unbanInFlight.size} 条记录未确认`);
       return false;
     }
@@ -1922,8 +2283,9 @@ async function waitForUnbansInFlightOnShutdown(timeoutMs = BILI_REQUEST_TIMEOUT_
 }
 
 function persistUnbanOutcome(item, succeeded, now = Date.now()) {
-  const key = String(item.recordId);
-  const index = pendingUnbans.findIndex(x => String(x.recordId) === key);
+  const key = unbanKey(item);
+  if (!key) return false;
+  const index = pendingUnbans.findIndex(x => unbanKey(x) === key);
   if (succeeded) {
     if (index >= 0) pendingUnbans.splice(index, 1);
     savePendingUnbans();
@@ -1937,91 +2299,113 @@ function persistUnbanOutcome(item, succeeded, now = Date.now()) {
   pending.retryCount = retryCount;
   const retryDelay = Math.min(15 * 60 * 1000, 30 * 1000 * (2 ** Math.min(retryCount - 1, 5)));
   pending.unbanAt = now + retryDelay;
+  unbanDeadlines.set(pending, performance.now() + retryDelay);
   savePendingUnbans();
   // 退出期间只持久化待处理状态，不再挂载会在关闭流程中触发的后台定时器。
   if (!shutdownRequested) armUnban(pending);
   pushLog('error', shutdownRequested
-    ? `[场控] ${item.uname} 解禁结果未确认，已保留记录供下次启动恢复（第 ${retryCount} 次）`
-    : `[场控] ${item.uname} 解禁结果未确认，保留记录并将在 ${Math.round(retryDelay / 1000)} 秒后重试（第 ${retryCount} 次）`);
+    ? `[场控] 解禁结果未确认，已保留记录供下次启动恢复（第 ${retryCount} 次）`
+    : `[场控] 解禁结果未确认，保留记录并将在 ${Math.round(retryDelay / 1000)} 秒后重试（第 ${retryCount} 次）`);
   return false;
 }
 
-async function unbanByRecord(item, reason = 'auto') {
-  if (!beginUnban(item.recordId)) {
-    pushLog('req', `[场控] 忽略重复解禁请求（记录 ${String(item.recordId)}）`);
+async function unbanByRecord(item, reason = 'auto', generation = taskGeneration()) {
+  const roomId = unbanRoomId(item.roomId);
+  if (!roomId) {
+    pushLog('error', '[场控] 解禁记录缺少有效来源房间，保留待核实，未执行');
+    return false;
+  }
+  const key = unbanKey(item);
+  if (!beginUnban(key)) {
+    pushLog('req', '[场控] 忽略重复解禁请求');
     return false;
   }
   let succeeded = false;
   try {
     // 上次请求超时/失败后，B站可能已经执行成功但响应丢失。
     // 重试前先核对原 recordId；只有完整扫描确认记录已不存在才视为已完成。
-    if (Number(item.retryCount) > 0) {
-      const status = await inspectSilentRecordById(item.recordId);
-      if (status.complete && !status.record) {
+    const reconcile = Number(item.retryCount) > 0 || item.needsReconcile;
+    if (reconcile) {
+      const status = await inspectSilentRecordById(item.recordId, roomId, item.tuid);
+      if (!status.complete) {
+        pushLog('error', `[场控] 房间 ${roomId} 解禁前核查失败，暂不重复解除：${status.reason}`);
+        return false;
+      }
+      if (!status.record) {
         succeeded = true;
-        pushLog('req', `[场控] ${item.uname} 的禁言记录已不在 B 站列表中，按已解禁完成恢复（记录 ${String(item.recordId)}）`);
-      } else if (!status.complete) {
-        pushLog('error', `[场控] 无法确认解禁记录 ${String(item.recordId)} 的当前状态，将继续按原记录重试：${status.reason || '列表状态不完整'}`);
+        pushLog('req', '[场控] 禁言记录已不在 B 站列表中，按已解禁完成恢复');
       }
     }
 
     if (!succeeded) {
+      // 本次按原状态执行。标记写入失败时由 finally 保留待办并按原策略退避。
+      if (reason === 'auto' && !saveUnbanIntent(item)) return false;
       const params = new URLSearchParams({
-        roomid: item.roomId || ROOM_ID, id: String(item.recordId), csrf: ADMIN_BILI_JCT, csrf_token: ADMIN_BILI_JCT, visit_id: ''
+        roomid: roomId, id: String(item.recordId), csrf: ADMIN_BILI_JCT, csrf_token: ADMIN_BILI_JCT, visit_id: ''
       });
       const { buffer } = await fetchBufferWithTimeout('https://api.live.bilibili.com/banned_service/v1/Silent/del_room_block_user', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
           'User-Agent': BILI_UA,
-          'Referer': `https://live.bilibili.com/${ROOM_ID}`,
+          'Referer': `https://live.bilibili.com/${roomId}`,
           'Cookie': `SESSDATA=${ADMIN_SESSDATA}; bili_jct=${ADMIN_BILI_JCT};`
         },
         body: params.toString()
       }, BILI_REQUEST_TIMEOUT_MS);
       const j = parseBiliJson(buffer);
       if (j.code === 0) {
+        if (reconcile) {
+          const status = await inspectSilentRecordById(item.recordId, roomId, item.tuid);
+          if (!status.complete || status.record) {
+            pushLog('error', `[场控] 房间 ${roomId} 解禁后复核未通过：${status.reason || '原记录仍在列表'}`);
+            return false;
+          }
+        }
         succeeded = true;
-        pushLog('req', reason === 'manual'
-          ? `[场控] 手动解禁 ${item.uname}${item.tuid ? '（' + item.tuid + '）' : ''}`
-          : `[场控] 已自动解禁 ${item.uname}（到点解禁）`);
+        pushLog('req', reason === 'manual' ? '[场控] 手动解禁成功' : '[场控] 已自动解禁（到点解禁）');
         if (enableUnbanNotice) {
           const atUid = item.tuid && String(item.tuid) !== '0' ? String(item.tuid) : '';
           const text = buildUnbanText(item.uname, !!atUid);
-          enqueueAdminTask('解禁播报', () => sendDanmaku(text, atUid));
+          enqueueAdminTask('解禁播报', () => sendDanmaku(text, atUid, '解禁播报'), false, { generation, roomId });
         }
       } else {
-        pushLog('error', `[场控] ${reason === 'manual' ? '手动' : '自动'}解禁失败(${item.uname}): ${j.message || j.code}`);
+        const detail = Number.isSafeInteger(j.code) ? '平台返回码 ' + j.code : '响应无效';
+        pushLog('error', `[场控] ${reason === 'manual' ? '手动' : '自动'}解禁失败（${detail}）`);
       }
     }
-  } catch (e) {
-    pushLog('error', `[场控] ${reason === 'manual' ? '手动' : '自动'}解禁异常(${item.uname}): ${e.message}`);
+  } catch {
+    pushLog('error', `[场控] ${reason === 'manual' ? '手动' : '自动'}解禁异常，结果未确认，请核查禁言列表`);
   } finally {
-    finishUnban(item.recordId, succeeded);
+    finishUnban(key, succeeded);
     persistUnbanOutcome(item, succeeded);
   }
   return succeeded;
 }
 
 function armUnban(item) {
-  const key = String(item.recordId);
+  const key = unbanKey(item);
+  if (!key) return;
   const previous = unbanTimers.get(key);
   if (previous) clearTimeout(previous);
   const unbanAt = Number(item.unbanAt);
   if (!Number.isFinite(unbanAt) || unbanAt <= 0) {
-    pushLog('error', `[场控] 解禁记录 ${key} 的到期时间无效，未挂载定时器`);
+    pushLog('error', '[场控] 解禁记录的到期时间无效，未挂载定时器');
     return;
   }
 
-  const remaining = Math.max(0, unbanAt - Date.now());
-  const delay = Math.min(MAX_UNBAN_TIMER_DELAY_MS, remaining);
+  // 恢复时只换算一次。长定时器分段或回调提前时，继续沿用同一个截止点。
+  if (!unbanDeadlines.has(item)) {
+    unbanDeadlines.set(item, performance.now() + Math.max(0, unbanAt - Date.now()));
+  }
+  const delay = Math.min(MAX_UNBAN_TIMER_DELAY_MS, unbanRemainingMs(item));
   const t = setTimeout(() => {
     // 已被替换/取消的旧回调即使进入事件队列，也不能触发解禁。
     if (unbanTimers.get(key) !== t) return;
     unbanTimers.delete(key);
 
     // Node.js 定时器延迟上限约为 24.8 天；超长等待分段挂载，直到真正到期。
-    if (unbanAt > Date.now()) {
+    if (unbanRemainingMs(item) > 0) {
       armUnban(item);
       return;
     }
@@ -2035,7 +2419,9 @@ function upsertPendingUnban(items, item) {
   const recordId = String(item.recordId ?? '').trim();
   if (!recordId) throw new Error('待解禁记录缺少 recordId');
   const normalized = { ...item, recordId, tuid: String(item.tuid ?? '').trim() };
-  const index = items.findIndex(existing => String(existing.recordId) === recordId);
+  const key = unbanKey(normalized);
+  if (!key) throw new Error('待解禁记录缺少有效房间或记录号');
+  const index = items.findIndex(existing => unbanKey(existing) === key);
   if (index >= 0) {
     // 同一 B 站记录只维护一个任务；不同 recordId 即使属于同一 uid 也必须独立保留。
     items[index] = { ...items[index], ...normalized };
@@ -2045,30 +2431,51 @@ function upsertPendingUnban(items, item) {
   return normalized;
 }
 
-async function scheduleUnban(tuid, uname, durationMs = BAN_DURATION_MS) {
+// 禁言成功到查到记录 ID 之间，尚无可供重启恢复的解禁记录。退出后不能再查询或挂载。
+let pendingUnbanLookups = 0;
+function reportInterruptedUnbans(count) {
+  process.exitCode = 1;
+  logAdminQueue('error', `[系统] 退出时有 ${count} 项限时禁言未登记自动解禁，请人工核查禁言列表`);
+}
+
+async function scheduleUnban(tuid, uname, durationMs = BAN_DURATION_MS, roomId) {
   if (DRY_RUN) return;
+  if (shutdownRequested) return reportInterruptedUnbans(1);
+  pendingUnbanLookups++;
   try {
     await sleep(4000); // 等禁言记录落库
     if (shutdownRequested) return;
-    const rec = await findSilentRecord(tuid);
+    const rec = await findSilentRecord(tuid, roomId);
     if (shutdownRequested) return;
-    if (!rec) { pushLog('error', `[场控] 禁言已生效但列表里查不到记录，无法安排自动解禁: ${uname}`); return; }
+    if (!rec?.id) { pushLog('error', '[场控] 禁言已生效但列表里查不到记录号，无法安排自动解禁，请人工核查'); return; }
+    const bannedAt = Date.now();
     const item = upsertPendingUnban(pendingUnbans, {
       tuid: String(tuid), uname, recordId: String(rec.id),
-      roomId: String(ROOM_ID), bannedAt: Date.now(), unbanAt: Date.now() + durationMs
+      roomId, bannedAt, unbanAt: bannedAt + durationMs
     });
+    unbanDeadlines.set(item, performance.now() + durationMs);
     savePendingUnbans();
     armUnban(item);
-    pushLog('req', `[场控] ${uname} 将于 ${new Date(item.unbanAt).toLocaleTimeString('zh-CN', { hour12: false })} 自动解禁`);
-  } catch (e) {
-    pushLog('error', `[场控] 安排自动解禁失败: ${e.message}`);
+    pushLog('req', `[场控] 已登记，将于 ${new Date(item.unbanAt).toLocaleTimeString('zh-CN', { hour12: false })} 自动解禁`);
+  } catch {
+    pushLog('error', '[场控] 安排自动解禁失败，请人工核查禁言列表');
+  } finally {
+    pendingUnbanLookups--;
   }
 }
 
-function restoreUnbans() {
-  loadPendingUnbans();
-  for (const item of pendingUnbans) armUnban(item);
-  if (pendingUnbans.length) pushLog('req', `[场控] 恢复了 ${pendingUnbans.length} 条待解禁记录`);
+function restoreUnbans(retry) {
+  loadPendingUnbans(retry);
+  let unknown = 0;
+  for (const item of pendingUnbans) {
+    if (!unbanRoomId(item.roomId)) { unknown++; continue; }
+    // 到期后进程可能在请求已生效、结果尚未落盘时中断。恢复时先核对，避免重复解除。
+    if (!item.retryCount && item.unbanAt <= Date.now()) item.needsReconcile = true;
+    armUnban(item);
+  }
+  if (unknown) pushLog('error', `[场控] ${unknown} 条解禁记录缺少有效来源房间，已逐条保留待核实，未自动执行，请人工核查`);
+  const restored = pendingUnbans.length - unknown;
+  if (restored) pushLog('req', `[场控] 恢复了 ${restored} 条待解禁记录`);
 }
 
 
@@ -2117,6 +2524,8 @@ let ladderMinutes = validateLadderMinutes(STARTUP_CFG.ladderMinutes) || DEFAULT_
 let LADDER = buildLadder(ladderMinutes);
 
 let violationDB = {};
+const VIOLATION_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+let lastViolationPruneAt = 0;
 function loadViolations() {
   if (UI_INTEGRATION_TEST || UI_SMOKE_TEST) return;
   try {
@@ -2125,11 +2534,34 @@ function loadViolations() {
       const j = JSON.parse(raw);
       if (j && typeof j === 'object') violationDB = j;
     }
+    const removed = pruneExpiredViolations(Date.now(), true);
+    if (removed) console.log(`[场控] 启动时清理 ${removed} 条过期违规档案`);
   } catch (e) { console.error('[场控] 读取违规档案失败:', e.message); }
+}
+function pruneExpiredViolations(now = Date.now(), force = false) {
+  if (!force && Number.isFinite(lastViolationPruneAt) && now - lastViolationPruneAt < VIOLATION_PRUNE_INTERVAL_MS) return 0;
+  lastViolationPruneAt = now;
+  let removed = 0;
+  for (const [key, record] of Object.entries(violationDB)) {
+    if (!record || typeof record !== 'object' || Array.isArray(record)) continue;
+    const lastAt = Number(record.lastAt);
+    const unbanAt = Number(record.unbanAt);
+    const hasActiveBan = Number.isFinite(unbanAt) && unbanAt > now;
+    const inObservation = Number.isFinite(unbanAt) && unbanAt > 0 && now < unbanAt + OBSERVE_MS;
+    if (Number.isFinite(lastAt) && lastAt > 0 && now - lastAt > VIOLATION_WINDOW_MS && !hasActiveBan && !inObservation) {
+      delete violationDB[key];
+      removed++;
+    }
+  }
+  return removed;
 }
 function saveViolations() {
   if (UI_INTEGRATION_TEST || UI_SMOKE_TEST) return;
-  try { fs.writeFileSync(VIOLATION_FILE, JSON.stringify(violationDB, null, 2), 'utf8'); }
+  try {
+    const removed = pruneExpiredViolations();
+    if (removed) console.log(`[场控] 已清理 ${removed} 条过期违规档案`);
+    fs.writeFileSync(VIOLATION_FILE, JSON.stringify(violationDB, null, 2), 'utf8');
+  }
   catch (e) { console.error('[场控] 保存违规档案失败:', e.message); }
 }
 loadViolations();
@@ -2170,18 +2602,76 @@ function ladderDurationMs(step) {
   return 0;
 }
 
+// 阶梯档案保存判定。执行结果只在内存中保留最近 100 条，每个任务只更新自己的回执。
+const recentAutoBans = [];
+function enqueueAutoBan(source, uid, uname, content, step, rec, actionKey = '') {
+  const { roomId, generation } = taskContext();
+  const durationMs = ladderDurationMs(step);
+  const protect = source === '护主';
+  const key = 'mute:' + (protect ? 'protect:' : 'moderation:') + String(uid) + ':' + durationMs;
+  const receipt = { roomId, generation, key, source, at: Date.now(), name: uname || '未知用户',
+    action: step.label, result: 'pending', notQueued: 0 };
+  bindModerationReceipt(actionKey, receipt);
+  let accepted = false;
+  try {
+    accepted = enqueueDedupedCriticalTask(protect ? '护主禁言' : '禁言', async () => {
+      let ok;
+      try {
+        ok = await banUser1Hour(uid, uname, content, durationMs);
+      } catch (error) {
+        receipt.result = 'unknown';
+        throw error;
+      } finally {
+        releaseModerationAction(actionKey);
+      }
+      receipt.result = !ok ? 'failed' : DRY_RUN ? 'dry_run' : 'success';
+      if (ok && rec) {
+        rec.unbanAt = Date.now() + durationMs;
+        saveViolations();
+      }
+    }, key);
+  } catch (error) {
+    releaseModerationAction(actionKey);
+    throw error;
+  }
+  if (!accepted) {
+    releaseModerationAction(actionKey);
+    // 重复投递只给同房同场同键的待办增加计数，不能把实际请求的失败回执挤出窗口。
+    const previous = recentAutoBans.find(item => item.roomId === roomId && item.generation === generation &&
+      item.key === key && (item.result === 'pending' || item.result === 'not_queued'));
+    if (previous) {
+      previous.notQueued++;
+      return false;
+    }
+    receipt.result = 'not_queued';
+  }
+  recentAutoBans.unshift(receipt);
+  if (recentAutoBans.length > 100) recentAutoBans.pop();
+  return accepted;
+}
+
 /**
  * 处理一次违规：按阶梯走（警告 → 10分钟 → 1小时 → 24小时）
  */
 function handleViolation(identifier, uid, uname, content, source = 'gui', dry = false) {
   if (!enableAutoBan) return 'off';
 
-  const plan = planViolation(identifier);
+  // 旧档案缺少来源房间，保留原记录，但不据此给任何房间的观众加罚。
+  const { roomId, generation } = taskContext();
+  const actionKey = moderationActionKey(roomId, generation, 'moderation', identifier, content);
+  if (!dry && !claimModerationAction(actionKey)) {
+    const value = inFlightModeration.get(actionKey);
+    if (value?.receipt) value.receipt.notQueued++;
+    pushLog('req', '[场控] 忽略在途重复处罚事件');
+    return 'not_queued';
+  }
+  const key = JSON.stringify([roomId, 'moderation', identifier]);
+  const plan = planViolation(key);
   const step = plan.step;
   const now = Date.now();
 
   if (dry) {
-    pushLog('req', `[演练/${source}] 判定: ${step.label}（第${plan.count}次${plan.observing ? '，观察期内' : ''}） | 用户:${uname}(${uid || '?'}) | 内容:${content}`);
+    pushLog('req', `[演练/${source}] 判定: ${step.label}（第${plan.count}次${plan.observing ? '，观察期内' : ''}）`);
     return step.hours || step.minutes ? 'banned' : 'warning';
   }
 
@@ -2196,24 +2686,27 @@ function handleViolation(identifier, uid, uname, content, source = 'gui', dry = 
   rec.uid = uid || rec.uid || '';
   rec.history = (rec.history || []).slice(-19);
   rec.history.push({ at: now, word: String(content).slice(0, 40), action: step.label, source });
-  violationDB[identifier] = rec;
+  rec.roomId = roomId;
+  rec.id = identifier;
+  violationDB[key] = rec;
   saveViolations();
 
   const atUid = uid && String(uid) !== '0' ? String(uid) : '';
   const dur = ladderDurationMs(step);
 
   if (!dur) {
-    enqueueAdminTask('发送警告', () => sendDanmaku(buildWarnText(uname, !!atUid), atUid), true);
-    pushLog('error', `[场控/${source}] 第${plan.count}次违规 -> ${step.label} | 用户:${uname}(${uid || '?'}) | 内容:${content}`);
-    return 'warning';
+    const accepted = enqueueAdminTask('发送警告', async () => {
+      try { return await sendDanmaku(buildWarnText(uname, !!atUid), atUid, '场控警告'); }
+      finally { releaseModerationAction(actionKey); }
+    }, true);
+    if (!accepted) releaseModerationAction(actionKey);
+    pushLog('error', `[场控/${source}] 第${plan.count}次违规 -> ${step.label}`);
+    return accepted ? 'warning' : 'not_queued';
   }
 
-  const durationMs = dur;
-  enqueueDedupedCriticalTask('禁言', () => banUser1Hour(uid, uname, content, durationMs).then(ok => {
-    if (ok) { rec.unbanAt = Date.now() + durationMs; saveViolations(); }
-  }), `mute:moderation:${String(uid)}:${durationMs}`);
-  pushLog('error', `[场控/${source}] 第${plan.count}次违规${plan.observing ? '（观察期内）' : ''} -> ${step.label} | 用户:${uname}(${uid || '?'}) | 内容:${content}`);
-  return 'banned';
+  const accepted = enqueueAutoBan('场控', uid, uname, content, step, rec, actionKey);
+  pushLog('error', `[场控/${source}] 第${plan.count}次违规${plan.observing ? '（观察期内）' : ''} -> ${step.label}`);
+  return accepted ? 'ban_pending' : 'not_queued';
 }
 
 // ==================================================================
@@ -2288,6 +2781,7 @@ function buildEnvPrompt() {
 
 // 调 DeepSeek，拿一段纯文本（非流式）
 async function callDeepSeekText(userText, persona = AI_PERSONA, forceSearch = false, replyPolicy = '', disableSearch = false) {
+  const usageTarget = currentSessionUsage();
   if (UI_INTEGRATION_TEST) {
     pushLog('req', '[测试] AI 调用已使用确定性模拟回复');
     return { text: '集成测试 AI 回复：收到，继续聊！', searched: !!forceSearch };
@@ -2328,7 +2822,7 @@ async function callDeepSeekText(userText, persona = AI_PERSONA, forceSearch = fa
   const json = JSON.parse(buf.toString('utf8'));
   if (json.error) throw new Error(json.error.message);
 
-  recordUsage('chat', json.usage);
+  recordUsage('chat', json.usage, usageTarget);
   const chat = convertResponsesToChatCompletions(json); // 内部已做 40 字分段
   return { text: chat.choices[0].message.content, searched: (chat._search_calls || []).length > 0 };
 }
@@ -2338,20 +2832,41 @@ let enableIdleChat = STARTUP_CFG.enableIdleChat !== false;
 
 let enableReplyVeteran = STARTUP_CFG.enableReplyVeteran !== false;
 let enableReplyBoss = STARTUP_CFG.enableReplyBoss !== false;
+// SC 排队只允许本地演练。旧配置和非演练进程都沿用原回复逻辑。
+let enableScReplyQueue = DRY_RUN && STARTUP_CFG.enableScReplyQueue === true;
+let enableScIntent = DRY_RUN && STARTUP_CFG.enableScIntent === true;
 
 // 护主模式：攻击主播的弹幕，警告 3 次后禁言 10 分钟
 let enableAttackGuard = STARTUP_CFG.enableAttackGuard !== false;
 let enableBanAnnounce = STARTUP_CFG.enableBanAnnounce !== false;   // 手动禁言后是否在直播间播报
+let enableLiveLearn = STARTUP_CFG.enableLiveLearn === true;   // 默认关闭，面板可开
 
 // ===== 下播自动停功能 / 开播恢复（只恢复下播前开着的） =====
-const FEATURE_KEYS = ['enableAutoBan','enableWarning','enableAiReplyAll','enableKeywordReply','enableAiReview','enableLadder','enableIdleChat','enableReplyVeteran','enableReplyBoss','enableAttackGuard','enableLiveLearn','enableUnbanNotice','enableBanAnnounce'];
-let featuresPaused = !!loadConfig().featuresPaused;
-let liveFlagsSnapshot = loadConfig().liveFlagsSnapshot || null;
+const FEATURE_KEYS = ['enableAutoBan','enableWarning','enableAiReplyAll','enableKeywordReply','enableAiReview','enableLadder','enableIdleChat','enableReplyVeteran','enableReplyBoss','enableScReplyQueue','enableScIntent','enableAttackGuard','enableLiveLearn','enableUnbanNotice','enableBanAnnounce'];
+// 启动只认同一次读取中明确标为暂停的快照。旧版缺项沿用原有设置。
+function savedFeatureSnapshot(cfg) {
+  const snap = cfg.liveFlagsSnapshot;
+  if (cfg.featuresPaused !== true || !snap || typeof snap !== 'object' || Array.isArray(snap)) return null;
+  return FEATURE_KEYS.some(key => typeof snap[key] === 'boolean') ? snap : null;
+}
+let liveFlagsSnapshot = savedFeatureSnapshot(STARTUP_CFG);
+let featuresPaused = !!liveFlagsSnapshot;
+let featureConfigReady = !!startupConfig;
+let pausedForStartup = false;
+
+function updateFeatureSnapshot(snapshot, patch) {
+  // 不能直接修改内存快照，写入失败时要保留原来的开播目标。
+  const next = { ...snapshot };
+  for (const key of FEATURE_KEYS) {
+    if (typeof patch[key] === 'boolean') next[key] = patch[key];
+  }
+  return next;
+}
 
 function featureStateNow() {
   return {
     enableAutoBan, enableWarning, enableAiReplyAll, enableKeywordReply, enableAiReview,
-    enableLadder, enableIdleChat, enableReplyVeteran, enableReplyBoss, enableAttackGuard,
+    enableLadder, enableIdleChat, enableReplyVeteran, enableReplyBoss, enableScReplyQueue, enableScIntent, enableAttackGuard,
     enableLiveLearn, enableUnbanNotice, enableBanAnnounce
   };
 }
@@ -2369,6 +2884,17 @@ function applyFeatureState(s) {
     else if (k === 'enableIdleChat') enableIdleChat = s[k];
     else if (k === 'enableReplyVeteran') enableReplyVeteran = s[k];
     else if (k === 'enableReplyBoss') enableReplyBoss = s[k];
+    else if (k === 'enableScReplyQueue') {
+      const next = DRY_RUN && s[k];
+      if (enableScReplyQueue && !next && typeof clearScReplyQueue === 'function') clearScReplyQueue('关闭排队');
+      enableScReplyQueue = next;
+    }
+    else if (k === 'enableScIntent') {
+      const next = DRY_RUN && s[k];
+      // 两次切换间的旧结果不得在新策略下补发。
+      if (enableScIntent !== next && typeof clearScReplyQueue === 'function') clearScReplyQueue('切换 SC 识别');
+      enableScIntent = next;
+    }
     else if (k === 'enableAttackGuard') enableAttackGuard = s[k];
     else if (k === 'enableLiveLearn') enableLiveLearn = s[k];
     else if (k === 'enableUnbanNotice') enableUnbanNotice = s[k];
@@ -2376,7 +2902,17 @@ function applyFeatureState(s) {
   }
 }
 
-function pauseAllFeatures() {
+function persistFeatureState() {
+  const patch = { ...featureStateNow(), liveFlagsSnapshot, featuresPaused };
+  if (saveConfig(patch) === false) {
+    pendingFeatureConfig = patch;
+    pushLog('error', '[系统] 场控开关已在本次运行生效，但快照保存失败，重启前请检查配置');
+  }
+}
+
+function pauseAllFeatures(forStartup = false) {
+  // 若已经收到下播通知，就按正常的暂停与恢复处理。
+  pausedForStartup = forStartup;
   if (featuresPaused && liveFlagsSnapshot) return;
   // 只在第一次暂停时记快照，别把"全关"的状态记进去
   liveFlagsSnapshot = featureStateNow();
@@ -2384,16 +2920,46 @@ function pauseAllFeatures() {
   const off = {};
   for (const k of FEATURE_KEYS) off[k] = false;
   applyFeatureState(off);
-  saveConfig({ liveFlagsSnapshot, featuresPaused: true });
+  if (!featureConfigReady) {
+    pushLog('error', '[系统] 启动时未读到原配置，场控功能已暂停，保留弹幕监听。请检查配置后重启');
+    return;
+  }
+  persistFeatureState();
   pushLog('req', '[系统] 下播：已暂停全部功能（弹幕监听保留，用于检测开播）');
 }
 
+// 启动时可能已经开播，不能等到首次下播才停用未经核对的默认开关。
+if (!featureConfigReady) pauseAllFeatures(true);
+
 function resumeFeatures() {
-  if (!liveFlagsSnapshot) { featuresPaused = false; return; }
-  const snap = liveFlagsSnapshot || {};
+  if (!featuresPaused || !liveFlagsSnapshot) return;
+  let snap = liveFlagsSnapshot;
+  let shouldSave = true;
+  if (!featureConfigReady) {
+    // 暂停时拿到的可能是启动默认值。恢复前先核对原件，避免重新打开原本关闭的场控。
+    const cfg = loadConfig();
+    if (!cfg) {
+      pushLog('error', '[系统] 仍无法读取原配置，保留暂停状态，请检查配置后重启');
+      return;
+    }
+    if (cfg.roomId && String(cfg.roomId) !== String(ROOM_ID)) {
+      pushLog('error', '[系统] 原配置房间与当前房间不一致，保留暂停状态，请核对房间后重启');
+      return;
+    }
+    if (bossUids === null) restoreBossPolicy(cfg);
+    if (typeof cfg.enableDanmuWatch === 'boolean') enableDanmuWatch = cfg.enableDanmuWatch;
+    const saved = savedFeatureSnapshot(cfg);
+    snap = updateFeatureSnapshot(snap, cfg);
+    if (saved) snap = updateFeatureSnapshot(snap, saved);
+    // 仅因启动漏读临时暂停时，没有有效快照就没有需要清除的磁盘状态。
+    shouldSave = !pausedForStartup || !!saved;
+    featureConfigReady = true;
+  }
   applyFeatureState(snap);
   featuresPaused = false;
-  saveConfig({ liveFlagsSnapshot: null, featuresPaused: false });
+  pausedForStartup = false;
+  liveFlagsSnapshot = null;
+  if (shouldSave) persistFeatureState();
   const on = FEATURE_KEYS.filter(k => snap[k] === true).map(k => k.replace('enable', ''));
   pushLog('req', `[系统] 开播：已恢复下播前的功能（${on.length ? on.join('、') : '原本全关'}）`);
 }
@@ -2418,12 +2984,45 @@ function attackHit(text) {
 
 // 护主阶梯默认与场控阶梯相同，但可单独配置。
 let attackLadderMinutes = validateLadderMinutes(STARTUP_CFG.attackLadderMinutes) || DEFAULT_LADDER_MINUTES.slice();
+
+// 在途场控动作单独保留幂等锁。15 秒弹幕窗口结束后，若首个平台回执仍未返回，
+// 相同事件也不能重新累加阶梯或再次发起禁言。锁有界且带 TTL，避免异常退出路径留下无限增长。
+const inFlightModeration = new Map();
+const IN_FLIGHT_MODERATION_TTL_MS = 5 * 60 * 1000;
+const IN_FLIGHT_MODERATION_MAX = 1000;
+function moderationActionKey(roomId, generation, kind, identifier, content) {
+  return JSON.stringify([String(roomId), Number(generation) || 0, String(kind || ''),
+    String(identifier || ''), String(content || '').slice(0, 120)]);
+}
+function claimModerationAction(key) {
+  const now = Date.now();
+  for (const [candidate, value] of inFlightModeration) {
+    const at = typeof value === 'object' ? value.at : value;
+    if (!Number.isFinite(at) || now - at >= IN_FLIGHT_MODERATION_TTL_MS) inFlightModeration.delete(candidate);
+  }
+  if (inFlightModeration.has(key)) return false;
+  inFlightModeration.set(key, { at: now, receipt: null });
+  while (inFlightModeration.size > IN_FLIGHT_MODERATION_MAX) {
+    inFlightModeration.delete(inFlightModeration.keys().next().value);
+  }
+  return true;
+}
+function bindModerationReceipt(key, receipt) {
+  const value = inFlightModeration.get(key);
+  if (value && typeof value === 'object') value.receipt = receipt;
+}
+function releaseModerationAction(key) {
+  if (key) inFlightModeration.delete(key);
+}
+
 let ATK_LADDER = buildLadder(attackLadderMinutes);
 
 function registerAttack(uid, uname, text, word) {
-  const key = 'atk:' + (uid || uname);
+  const { roomId } = taskContext();
+  const { generation } = taskContext();
+  const key = JSON.stringify([roomId, 'protect', uid || uname]);
   const now = Date.now();
-  const rec = violationDB[key] || { count: 0, lastAt: 0 };
+  const rec = violationDB[key] || { roomId, id: 'atk:' + (uid || uname), count: 0, lastAt: 0 };
   if (now - (rec.lastAt || 0) > 24 * 3600 * 1000) rec.count = 0;   // 24 小时不犯，重新计
   rec.count = (rec.count || 0) + 1;
   rec.lastAt = now;
@@ -2439,13 +3038,18 @@ function registerAttack(uid, uname, text, word) {
 
   const atUid = uid && String(uid) !== '0' ? String(uid) : '';
   if (!dur) {
-    enqueueAdminTask('护主警告', () => sendDanmaku(`别骂主播，第 ${round} 次警告，再犯禁言 10 分钟`, atUid), true);
-    pushLog('error', `[护主] ${uname} 第 ${round} 次攻击主播 → ${step.label}（${word}）：${text.slice(0, 24)}`);
+    enqueueAdminTask('护主警告', () => sendDanmaku(`别骂主播，第 ${round} 次警告，再犯禁言 10 分钟`, atUid, '护主警告'), true);
+    pushLog('error', `[护主] 第 ${round} 次攻击主播 → ${step.label}`);
     return;
   }
 
-  enqueueDedupedCriticalTask('护主禁言', () => banUser1Hour(uid, uname, text, dur), `mute:protect:${String(uid)}:${dur}`);
-  pushLog('error', `[护主] ${uname} 第 ${round} 次攻击主播 → ${step.label}（${word}）：${text.slice(0, 24)}`);
+  const actionKey = moderationActionKey(roomId, generation, 'protect', uid || uname, `${text}|${dur}`);
+  if (!claimModerationAction(actionKey)) {
+    pushLog('req', '[护主] 忽略在途重复处罚事件');
+    return false;
+  }
+  enqueueAutoBan('护主', uid, uname, text, step, undefined, actionKey);
+  pushLog('error', `[护主] 第 ${round} 次攻击主播 → ${step.label}`);
 }
 
 // 老板指令：弹幕里说「禁言 某人」/「禁言@某人」，直接禁言对方
@@ -2453,18 +3057,52 @@ function resolveTarget(nameOrUid) {
   const s = String(nameOrUid || '').replace(/^@/, '').trim();
   if (!s) return null;
   if (/^\d{5,}$/.test(s)) return { uid: s, uname: s };
+  // 与桌面弹幕流使用同一房间和代次。先找精确昵称，避免相近名字被判成同一目标。
+  let partial = null;
   for (let i = danmuFeed.length - 1; i >= 0; i--) {
     const e = danmuFeed[i];
-    if (!e || !e.uname) continue;
-    if (!e.uid || e.uid === '0') continue;
-    if (e.uname === s || e.uname.includes(s) || s.includes(e.uname)) {
-      return { uid: String(e.uid), uname: e.uname };
+    if (!e?.uname || !e.uid || e.uid === '0' || !currentFeedItem(e)) continue;
+    if (e.uname === s) return { uid: String(e.uid), uname: e.uname };
+    if (!partial && (e.uname.includes(s) || s.includes(e.uname))) {
+      partial = { uid: String(e.uid), uname: e.uname };
     }
   }
-  return null;
+  return partial;
 }
 
-async function handleBossBan(bossName, text, replyTo) {
+// 老板指令只有限时禁言。省略沿用 10 分钟，显式无效值不能传给把 0 视为永久的通用入口。
+function parseBossBanDuration(text, target) {
+  const fields = String(text || '')
+    .replace(/禁言|封了|封掉|关小黑屋|小黑屋/, ' ')
+    .replace(/@\s*/g, ' ')
+    .split(/[\s，,。！!]+/).filter(Boolean);
+  const name = target?.uname;
+  let durationMs;
+  for (let i = 0; i < fields.length; i++) {
+    const field = fields[i];
+    // 先区分目标和时长，再合并分开的数字与单位，避免把「禁言 990001 分钟」的 UID 当时长。
+    if (i === 0 && field === target?.uid && !/^0+$/.test(field)) continue;
+    // 兼容「禁言@小明1分钟」。不能从负数、小数或科学计数法末尾截取一段正整数。
+    let value = name && !/^\d+$/.test(name) && field.startsWith(name) && field !== name
+      ? field.slice(name.length) : field;
+    if (/^(?:\d+|一)$/.test(value) && /^(?:分钟|小时|天)$/.test(fields[i + 1])) value += fields[++i];
+    const match = value.match(/^(\d+)(分钟|小时|天)$/);
+    if (!match && value !== '一天') {
+      const hasUnit = /分钟|小时|永久|[\d０-９零〇一二两三四五六七八九十半](天|分|秒)|^(天|分|秒)$/.test(value);
+      const looksLikeDuration = /^(?:[+＋\-−－.．\d０-９]|NaN|Infinity)|天$/i.test(value);
+      if (hasUnit || (looksLikeDuration && value !== name)) return null;
+      continue;
+    }
+    if (durationMs !== undefined) return null;
+    const minutes = match ? Number(match[1]) * ({ 分钟: 1, 小时: 60, 天: 1440 })[match[2]] : 1440;
+    durationMs = minutes * 60000;
+    if (!Number.isSafeInteger(durationMs) || durationMs <= 0 ||
+        !Number.isFinite(new Date(Date.now() + durationMs).getTime())) return null;
+  }
+  return durationMs ?? 10 * 60000;
+}
+
+async function handleBossBan(bossName, text, replyTo, sender) {
   const body = String(text || '').replace(/^\s*(禁言|封了|封掉|关小黑屋|小黑屋)\s*/, '');
 
   // 优先级：被回复/@ 的人 → 文本里的 @昵称 → 关键词后面的名字 → 纯数字 uid
@@ -2479,28 +3117,52 @@ async function handleBossBan(bossName, text, replyTo) {
     if (nameMatch) target = resolveTarget(nameMatch[1]);
   }
 
-  const durMatch = String(text).match(/(\d+)\s*(分钟|小时|天)/);
-  let dur = 10 * 60 * 1000;
-  if (durMatch) {
-    const n = Number(durMatch[1]);
-    dur = durMatch[2] === '分钟' ? n * 60 * 1000 : durMatch[2] === '小时' ? n * 3600 * 1000 : n * 24 * 3600 * 1000;
-  } else if (/一天|1天|24小时/.test(text)) {
-    dur = 24 * 3600 * 1000;
+  const dur = parseBossBanDuration(text, target);
+  // 回复时正文可能只有“禁言”。原文重送不能改罚新匹配的人，等价指令也不能重复执行。
+  const action = target && dur !== null ? ['bossBan', target.uid, dur] : null;
+  if (isDuplicate(sender, [text, replyTo], action)) {
+    pushLog('req', '[场控] 忽略重复老板禁言指令（15 秒去重窗口）');
+    return;
   }
-
-  if (!target) {
-    pushLog('error', `[老板] ${bossName} 让禁言，但没找到目标：${text.slice(0, 24)}`);
-    enqueueAdminTask('老板提示', () => sendDanmaku('没找到这个人，先回复他再发「禁言」，或者发「禁言 昵称」', ''), true);
+  if (dur === null) {
+    pushLog('error', '[老板] 禁言时长无效，未执行。请省略时长或指定一个正整数，单位为分钟、小时或天');
     return;
   }
 
-  const ok = await banUser1Hour(target.uid, target.uname, `老板${bossName}指令`, dur);
-  const label = dur >= 24 * 3600 * 1000 ? '24 小时' : dur >= 3600 * 1000 ? Math.round(dur / 3600000) + ' 小时' : Math.round(dur / 60000) + ' 分钟';
-  if (ok) {
-    pushLog('error', `[老板] ${bossName} 指令：禁言 ${target.uname}(${target.uid}) ${label}`);
-    enqueueAdminTask('老板播报', () => sendDanmaku(`已按老板要求禁言 ${target.uname}，${unbanClock(dur)} 解禁（${label}）`, ''), true);
-  } else {
-    pushLog('error', `[老板] 禁言 ${target.uname} 失败`);
+  if (!target) {
+    pushLog('error', '[老板] 禁言指令没找到目标，未执行');
+    enqueueAdminTask('老板提示', () => sendDanmaku('没找到这个人，先回复他再发「禁言」，或者发「禁言 昵称」', '', '老板提示'), true);
+    return;
+  }
+
+  const { roomId, generation } = taskContext();
+  const actionKey = JSON.stringify([String(roomId), Number(generation) || 0, 'boss',
+    String(sender || ''), JSON.stringify(action)]);
+  const inFlight = handleBossBan.inFlight || (handleBossBan.inFlight = new Map());
+  const inFlightTtlMs = 5 * 60 * 1000;
+  const now = Date.now();
+  for (const [candidate, at] of inFlight) {
+    if (!Number.isFinite(at) || now - at >= inFlightTtlMs) inFlight.delete(candidate);
+  }
+  if (inFlight.has(actionKey)) {
+    pushLog('req', '[场控] 忽略在途重复老板禁言指令');
+    return;
+  }
+  inFlight.set(actionKey, now);
+  try {
+    const ok = await banUser1Hour(target.uid, target.uname, `老板${bossName}指令`, dur);
+    if (ok) {
+      const label = formatDuration(dur);
+      // 按禁言确认时刻计算，播报排队不能把解禁时间往后推。
+      const release = `${unbanClock(dur)} 解禁（${label}）`;
+      const notice = `已按老板要求禁言 ${target.uname}，${release}`;
+      pushLog('error', `[老板] ${DRY_RUN ? '演练' : '已执行'}指令：禁言 ${label}`);
+      enqueueAdminTask('老板播报', () => sendDanmaku(notice, '', '老板禁言播报，' + release), true);
+    } else {
+      pushLog('error', '[老板] 禁言指令执行失败');
+    }
+  } finally {
+    inFlight.delete(actionKey);
   }
 }
 
@@ -2509,6 +3171,7 @@ async function handleBossBan(bossName, text, replyTo) {
 const attackCache = new Map();
 
 async function aiAttackReview(text) {
+  const usageTarget = currentSessionUsage();
   const key = String(text || '').slice(0, 80);
   const cached = getAiReviewCache(attackCache, key);
   if (cached !== undefined) return cached;
@@ -2535,7 +3198,7 @@ async function aiAttackReview(text) {
     if (enc.includes('gzip') || (buf[0] === 0x1f && buf[1] === 0x8b)) buf = zlib.gunzipSync(buf);
     const j = JSON.parse(buf.toString('utf8'));
     if (j.error) throw new Error(j.error.message);
-    recordUsage('review', j.usage);
+    recordUsage('review', j.usage, usageTarget);
 
     let out = '';
     for (const item of (j.output || [])) {
@@ -2546,8 +3209,8 @@ async function aiAttackReview(text) {
     const bad = !!(parsed && parsed.bad);
     setAiReviewCache(attackCache, key, bad, Date.now(), 300);
     return bad;
-  } catch (e) {
-    pushLog('error', `[护主] AI 复核失败: ${e.message}，按关键字处理`);
+  } catch {
+    pushLog('error', '[护主] AI 复核失败，按关键字处理');
     return true;
   }
 }
@@ -2672,7 +3335,7 @@ function getRecentAssistantReplies(history, uid, now = Date.now()) {
   return recent.slice(-ASSISTANT_REPLY_HISTORY_MAX);
 }
 
-function sendReplyChunks(text, uname, uid) {
+function sendReplyChunks(text, uname, uid, isKeyword = false) {
   const chunks = cleanReplyText(text)
     .split('\n')
     .map(s => cleanReplyText(s.trim()))
@@ -2687,29 +3350,28 @@ function sendReplyChunks(text, uname, uid) {
   const canRealAt = !!(uid && String(uid) !== '0');
   const out = chunks.map((c, i) => (i === 0 && !canRealAt ? withMention(uname, c) : c));
 
-  aiReplyState.sent += out.length;
-  aiReplyState.lastReply = out.join(' / ');
-  aiReplyState.lastAt = Date.now();
+  // 保留原有回复冷却起点，面板和历史只累计真正发出的分段。
   lastAiReplyAt = Date.now();
-
-  out.forEach((c) => {
+  const confirmed = [];
+  out.forEach(chunk => {
     enqueueAdminTask('AI回复', async () => {
-      const ok = await sendDanmaku(c, canRealAt ? String(uid) : '');
-      if (ok) {
-        rememberReplyIfSent(c, true);
-        rememberAssistantReply(assistantReplyHistory, uid, c);
-        pushLog('reply', '[AI] -> ' + c);
-        return;
+      let sent = chunk;
+      const result = await sendDanmakuResult(chunk, canRealAt ? String(uid) : '');
+      if (!result.ok) {
+        if (!result.canRewrite) return;
+        sent = sanitizeForSend(chunk);
+        if (!sent || sent === chunk) return;
+        pushLog('req', `[弹幕] 被审核拦下，改写成安全版重试：${sent}`);
+        if (!await sendDanmaku(sent, '')) return;
       }
-      const safe = sanitizeForSend(c);
-      if (safe && safe !== c) {
-        pushLog('req', `[弹幕] 被审核拦下，改写成安全版重试：${safe}`);
-        const retryOk = await sendDanmaku(safe, '');
-        if (retryOk) {
-          rememberReplyIfSent(safe, true);
-          rememberAssistantReply(assistantReplyHistory, uid, safe);
-        }
-      }
+      confirmed.push(sent);
+      aiReplyState.sent++;
+      if (isKeyword && confirmed.length === 1) aiReplyState.keywordSent++;
+      aiReplyState.lastReply = confirmed.join(' / ');
+      aiReplyState.lastAt = Date.now();
+      rememberReplyIfSent(sent, true);
+      rememberAssistantReply(assistantReplyHistory, uid, sent);
+      pushLog('reply', '[AI] -> ' + sent);
     });
   });
 }
@@ -2920,21 +3582,24 @@ function buildReplyContinuityHint(text, context) {
 }
 
 const LEARN_INTERVAL_MS = Number(STARTUP_CFG.learnIntervalMin || 5) * 60 * 1000;
-let enableLiveLearn = STARTUP_CFG.enableLiveLearn === true;   // 默认关闭，面板可开
 // 手动指定的老板（uid），跟大航海/35级牌子并列
-let bossUids = Array.isArray(STARTUP_CFG.bossUids) ? STARTUP_CFG.bossUids.slice() : ['3691011106671472'];
+let bossUids = null;
+let BOSS_MEDAL = null;
+function restoreBossPolicy(cfg) {
+  if (!cfg || (cfg.bossUids !== undefined && !Array.isArray(cfg.bossUids))) return false;
+  bossUids = cfg.bossUids?.slice() || ['3691011106671472'];
+  BOSS_MEDAL = Number(cfg.bossMedalLevel || 35);
+  return true;
+}
+restoreBossPolicy(startupConfig);
 
 function isBossUid(uid) {
-  return !!uid && bossUids.map(String).includes(String(uid));
+  return !!uid && String(uid) !== '0' && !!bossUids?.some(value =>
+    (typeof value === 'string' || Number.isSafeInteger(value)) && String(value) === String(uid));
 }
 
-function saveBossUids() {
-  saveConfig({ bossUids });
-}
-
-const BOSS_MEDAL = Number(STARTUP_CFG.bossMedalLevel || 35);  // 多少级牌子以上算老板
 function fanTier(medalLevel, guardLevel, uid) {
-  if (isBossUid(uid) || guardLevel > 0 || medalLevel >= BOSS_MEDAL) return 'boss';   // 名单 / 大航海 / 高等级牌子
+  if (isBossUid(uid) || guardLevel > 0 || (BOSS_MEDAL > 0 && medalLevel >= BOSS_MEDAL)) return 'boss';
   if (medalLevel >= 30) return 'veteran';                            // 30 级以上老粉
   return 'fan';
 }
@@ -3059,14 +3724,14 @@ async function autoReply(uid, uname, text, medalLevel = 0, medalName = '', isKey
       }
     }
 
-    sendReplyChunks(reply, uname, uid);
-    if (isKeyword) aiReplyState.keywordSent += 1;
+    sendReplyChunks(reply, uname, uid, isKeyword);
     // 日志在发送成功后由 sendReplyChunks 打（避免"显示回复了其实没发出去"）
   } catch (e) {
     aiReplyState.lastError = e.message;
     pushLog('error', `[AI] 回复失败: ${e.message}`);
   } finally {
     aiReplyState.busy = false;
+    if (enableScReplyQueue) drainScReplyQueue();
   }
 }
 
@@ -3224,17 +3889,44 @@ function signWbi(params, mixinKey) {
 async function resolveRoom() {
   const requestedRoomId = String(ROOM_ID);
   const requestedGeneration = roomGeneration;
+  const requestedAttempt = connectAttemptSeq;
   const cookie = await ensureBuvid();
   const r = await fetch(`https://api.live.bilibili.com/room/v1/Room/get_info?room_id=${requestedRoomId}`, {
+    signal: AbortSignal.timeout(BILI_REQUEST_TIMEOUT_MS),
     headers: { 'User-Agent': BILI_UA, 'Cookie': cookie, 'Referer': 'https://live.bilibili.com/' }
   });
+  if (r.ok === false) throw new Error(`房间信息获取失败: HTTP ${r.status}`);
   const j = await r.json();
   if (j.code !== 0 || !j.data?.room_id) throw new Error(`房间信息获取失败: ${j.code} ${j.message || ''}`);
   const resolvedRoomId = String(j.data.room_id);
-  // 请求期间如果已切换房间，旧响应只能返回给旧调用方，不能污染当前面板状态。
-  if (isCurrentRoomResolution(requestedRoomId, requestedGeneration, String(ROOM_ID), roomGeneration, shutdownRequested)) {
+  // 同房重连也可能在等待正文时被下一次尝试取代，写入和换场副作用都要先校验。
+  if (requestedAttempt === connectAttemptSeq &&
+      isCurrentRoomResolution(requestedRoomId, requestedGeneration, String(ROOM_ID), roomGeneration, shutdownRequested)) {
+    const status = j.data.live_status;
+    if (![0, 1, 2].includes(status)) throw new Error('房间开播状态无效');
+    // 配置短号可能不同于真实房号，只与本代上次确认的真实房号比较。
+    if (wsState.reconnects && wsState.realRoomId && wsState.realRoomId !== resolvedRoomId) {
+      throw new Error('重连时真实房号不一致，请核对房间');
+    }
+    const previous = wsState.liveStatus;
     wsState.realRoomId = resolvedRoomId;
-    wsState.liveStatus = j.data.live_status;
+    // 断线期间可能漏收开播或下播。只有已知状态跨场时才补事件。
+    if (previous === 1 && status !== 1) {
+      handlePreparingEvent();
+    } else if ((previous === 0 || previous === 2) && status === 1) {
+      handleLiveEvent();
+    } else if (previous === null && status === 1 && featuresPaused && liveFlagsSnapshot) {
+      // 换房或启动时已在直播，不会再收到开播通知。
+      resumeFeatures();
+    } else if (previous === 1 && status === 1 && featuresPaused && !featureConfigReady) {
+      // 同场重连只重试启动时未读到的配置，不撤销主动暂停。
+      resumeFeatures();
+    } else if (previous === null && status === 0 && sessionStats) {
+      // 重启后可能仅剩下播前的活动检查点。
+      resetAdminQueueView();
+      finishOfflineReport();
+    }
+    wsState.liveStatus = status;
     wsState.anchorUid = String(j.data.uid || '');
     wsState.roomTitle = String(j.data.title || '');
   }
@@ -3298,7 +3990,11 @@ function parsePackets(buf, depth = 0, onAuthResult = null, onHeartbeatPong = nul
     if (ver === 3) { try { body = zlib.brotliDecompressSync(body); } catch { continue; } }
     else if (ver === 2) { try { body = zlib.inflateSync(body); } catch { continue; } }
 
-    if (ver === 2 || ver === 3) { parsePackets(body, depth + 1, onAuthResult, onHeartbeatPong); continue; }
+    if (ver === 2 || ver === 3) {
+      // 内层认证拒绝已使整条连接失效，外层也不能继续分发本帧。
+      if (parsePackets(body, depth + 1, onAuthResult, onHeartbeatPong) === false) return false;
+      continue;
+    }
     if (op === 3) {
       if (onHeartbeatPong) onHeartbeatPong();
       continue;
@@ -3306,7 +4002,10 @@ function parsePackets(buf, depth = 0, onAuthResult = null, onHeartbeatPong = nul
     if (op === 8) {
       try {
         const r = JSON.parse(body.toString('utf8'));
-        if (onAuthResult && Number.isInteger(r.code)) onAuthResult(r.code);
+        if (onAuthResult && Number.isInteger(r.code)) {
+          onAuthResult(r.code);
+          if (r.code !== 0) return false;
+        }
         if (r.code === 0) pushLog('search', `[弹幕] 已连接房间 ${wsState.realRoomId}，开始接收全量弹幕`);
       } catch { /* ignore malformed auth response */ }
       continue;
@@ -3315,32 +4014,54 @@ function parsePackets(buf, depth = 0, onAuthResult = null, onHeartbeatPong = nul
     let json;
     try { json = JSON.parse(body.toString('utf8')); } catch { continue; }
     if (typeof json.cmd !== 'string') continue;
-    if (json.cmd.startsWith('DANMU_MSG')) onDanmu(json);
-    else if (json.cmd === 'SUPER_CHAT_MESSAGE') onSuperChat(json);
+    if (json.cmd.startsWith('DANMU_MSG')) adminEventScope.run(currentAdminContext(), onDanmu, json);
+    else if (json.cmd === 'SUPER_CHAT_MESSAGE') adminEventScope.run(currentAdminContext(), onSuperChat, json);
     else if (json.cmd === 'SEND_GIFT') onGift(json, 'gift');
     else if (json.cmd === 'GUARD_BUY') onGift(json, 'guard');
     else if (json.cmd === 'PREPARING') {
       handlePreparingEvent();
     }
     else if (json.cmd === 'ROOM_BLOCK_MSG') onRoomBlock(json);
-    else if (json.cmd === 'LIVE') {
-      wsState.liveStatus = 1;
-      clearLiveContext(liveCtx);
-      clearScExempt('新一场直播开始');
-      pushLog('req', '[弹幕] 本场直播已开始（开播状态 → 直播中）');
-      resumeFeatures();
-    }
+    else if (json.cmd === 'LIVE') handleLiveEvent();
   }
 }
 
-function handlePreparingEvent() {
-  wsState.liveStatus = 0;
+function handleLiveEvent() {
+  // 重查已补过开播，迟到的同态通知不能清掉新场豁免或覆盖手动更改。
+  if (wsState.liveStatus === 1) {
+    if (featuresPaused) resumeFeatures();
+    return;
+  }
+  if (typeof clearScReplyQueue === 'function') clearScReplyQueue('新场次');
+  resetAdminQueueView();
+  wsState.liveStatus = 1;
+  clearLiveContext(liveCtx);
+  clearScExempt('新一场直播开始');
+  pushLog('req', '[弹幕] 本场直播已开始（开播状态 → 直播中）');
+  resumeFeatures();
+}
+
+function finishOfflineReport() {
   try {
     finalizeSessionStats('下播');
   } catch (error) {
     // 报告失败已由 finalizeSessionStats 安排重试；下播暂停不能因此被跳过。
     pushLog('error', `[复盘] 下播时报告发布失败，场次数据已保留并安排自动重试：${error.message}`);
   }
+  // 换场通知触发的首次轮询也可能失败。沿用日志通道补发下播结果，不发送报告明细。
+  const status = reportStatus();
+  if (status.ended || status.checkpointRetry || status.checkpointBlocked) {
+    const notice = JSON.stringify({ adminQueueGeneration, reportStatus: status });
+    broadcastSse(clients, 'event: report-status\ndata: ' + notice + '\n\n');
+  }
+}
+
+function handlePreparingEvent() {
+  if (typeof clearScReplyQueue === 'function') clearScReplyQueue('直播结束');
+  if (wsState.liveStatus === 0 && featuresPaused) return;
+  if (wsState.liveStatus !== 0) resetAdminQueueView();
+  wsState.liveStatus = 0;
+  finishOfflineReport();
   clearLiveContext(liveCtx);
   clearScExempt('本场直播结束');
   pushLog('req', '[弹幕] 本场直播已结束（开播状态 → 未开播）');
@@ -3352,7 +4073,6 @@ function handlePreparingEvent() {
 const scExempt = new Map(); // uid -> 过期时间
 const SC_EXEMPT_TTL_MS = 12 * 3600 * 1000;
 const SC_EXEMPT_MAX = 5000;
-
 function isScExempt(uid) {
   if (!uid) return false;
   const key = String(uid);
@@ -3393,7 +4113,60 @@ function resolveScPrice(d) {
   return price;
 }
 
-// 醒目留言（SC）：单独解析，也进弹幕流（金色高亮）
+const SC_REPLY_QUEUE_LIMIT = 16;
+const SC_REPLY_MAX_WAIT_MS = 45000;
+const scReplyQueue = createScReplyQueue({ limit: SC_REPLY_QUEUE_LIMIT, ttlMs: SC_REPLY_MAX_WAIT_MS, now: () => Date.now() });
+// 来源查询默认关闭。启用真实来源前必须注入授权查询实现，并保持人工审核。
+const scSourceVerifier = typeof createScSourceVerifier === 'function'
+  ? createScSourceVerifier({ enabled: false }) : null;
+// 沿用单条弹幕的 UTF-16 长度上限。Unicode 模式下只匹配未配对的代理项。
+function isValidScReviewDraft(draft) {
+  return typeof draft === 'string' && draft.length <= MAX_DANMU_LENGTH &&
+    !/[\uD800-\uDFFF]/u.test(draft) && !!cleanReplyText(draft);
+}
+const scReviewInbox = typeof createScReviewInbox === 'function'
+  ? createScReviewInbox({ now: () => Date.now(), isDraftValid: isValidScReviewDraft }) : null;
+let scReplyEpoch = 0;
+let cancelScReply = null;
+
+function resolveScEventId(data, uid, text, price) {
+  const explicit = [data?.id, data?.message_id, data?.messageId, data?.msg_id, data?.trans_id,
+    data?.transaction_id].map(value => String(value ?? '').trim()).find(value => value && value !== '0');
+  // 回放键固定长度。旧格式缺少事件号时采用时间等字段，去重表不留原文。
+  const time = data?.start_time ?? data?.time ?? data?.ts ?? data?.timestamp ?? '';
+  const key = explicit ? 'id:' + explicit : JSON.stringify([uid, price, time, text]);
+  return crypto.createHash('sha256').update(key).digest('hex');
+}
+
+function isCurrentScItem(item) {
+  const sameContext = DRY_RUN && enableScReplyQueue && !featuresPaused && !shutdownRequested && wsState.liveStatus === 1 &&
+    item.roomId === String(ROOM_ID) && item.generation === adminQueueGeneration &&
+    item.roomGeneration === roomGeneration && item.epoch === scReplyEpoch;
+  if (!sameContext) return false;
+  const waited = Date.now() - item.enqueuedAt;
+  // 超时任务会在执行前被跳过。仅人工审核任务恢复待审，不自动重试。
+  if (waited >= SC_REPLY_MAX_WAIT_MS && typeof item.onWaitExpired === 'function') item.onWaitExpired();
+  return waited < SC_REPLY_MAX_WAIT_MS;
+}
+
+function clearScReplyQueue(reason) {
+  scReplyEpoch++;
+  resumeScOnSlot = null;
+  cancelScReply?.();
+  scSourceVerifier?.clear?.();
+  if (scReplyQueue.size) pushLog('req', `[SC] ${reason}，清理 ${scReplyQueue.size} 个待处理回复`);
+  scReplyQueue.clearPending();
+  if (typeof clearScReviewInbox === 'function') clearScReviewInbox(reason);
+}
+
+function clearScReviewInbox(reason) {
+  if (typeof scReviewInbox?.clear !== 'function') return;
+  const count = scReviewInbox.size;
+  scReviewInbox.clear();
+  if (count) pushLog('req', `[SC] ${reason}，清理 ${count} 个待审核建议`);
+}
+
+// 醒目留言（SC）：保留展示、场控豁免和旧回复路径，排队仅在演练中生效。
 function onSuperChat(json) {
   try {
     const d = json.data || {};
@@ -3404,7 +4177,21 @@ function onSuperChat(json) {
     const price = resolveScPrice(d);
     const medal = d.medal_info || {};
 
-    pushLog('req', `[SC raw] price=${d.price} gold=${d.gold} price_text=${d.price_text || ''} time=${d.time || ''}`);
+    const violation = isViolation(text);
+    const queuedMode = DRY_RUN && enableScReplyQueue;
+    if (DRY_RUN) {
+      const item = { ...currentAdminContext(), eventId: resolveScEventId(d, uid, text, price) };
+      if (scReplyQueue.hasSeen(item)) return;
+      if (queuedMode && !featuresPaused && !shutdownRequested && wsState.liveStatus === 1) {
+        // 用原消息识别，防止展示用的表情剔除和正文限长隐藏其他编号或链接。
+        const analysis = enableScIntent ? analyzeScMessage(d.message, violation) : null;
+        const result = scReplyQueue.enqueue({
+          ...item, analysis, roomGeneration, epoch: scReplyEpoch, uid, uname: uname.slice(0, 32),
+          text: analysis ? '' : text.slice(0, 240), reviewText: text.slice(0, 240), price
+        });
+        if (!result.accepted) pushLog('req', '[SC] 排队未受理，保留展示与豁免');
+      }
+    }
 
     pushFeed({
       t: Date.now(), uid, uname, text, replyTo: '',
@@ -3413,60 +4200,151 @@ function onSuperChat(json) {
       isAdmin: false, guard: 0,
       isAnchor: !!(uid && wsState.anchorUid && uid === wsState.anchorUid),
       isSelf: !!(uid && selfUid && uid === selfUid),
-      violation: isViolation(text)
+      violation
     });
 
-    pushLog('req', `[SC ￥${price}] ${uname}: ${text.slice(0, 40)}`);
-
-    // 本场豁免场控
-    if (uid && uid !== '0') {
-      addScExempt(uid);
-      pushLog('req', `[场控] ${uname} 发了 SC，本场豁免场控（共 ${scExempt.size} 人）`);
-    }
-
-    // 先回答内容，再感谢
-    replySuperChat(uid, uname, text, price);
-  } catch (e) {
-    pushLog('error', `[SC] 解析异常: ${e.message}`);
+    if (uid && uid !== '0') addScExempt(uid);
+    pushLog('req', '[SC] 已收到醒目留言');
+    if (featuresPaused || shutdownRequested || wsState.liveStatus === 0) return;
+    if (queuedMode) drainScReplyQueue();
+    else replySuperChat(uid, uname, text, price);
+  } catch {
+    pushLog('error', '[SC] 解析异常');
   }
 }
 
+// 开关关闭时保留忙时只感谢的旧行为。演练时不向模型提交留言。
 async function replySuperChat(uid, uname, text, price) {
-  const canRealAt = !!(uid && String(uid) !== '0');
+  let answer = '';
   try {
     if (aiReplyState.busy) {
       pushLog('req', '[SC] 正在回上一条，本条 SC 只感谢不回答');
     } else {
       aiReplyState.busy = true;
       try {
-        const { text: reply } = await callDeepSeekText(
+        answer = DRY_RUN ? await simulateScAnswer(text) : (await callDeepSeekText(
           `水友「${uname}」发了 ￥${price} 的醒目留言（SC），内容是：${text}\n请直接回答或回应他这条内容，不超过40字，不要道谢、不要加前缀。`
-        );
-        const answer = cleanReplyText(reply).split('\n').map(s => s.trim()).filter(Boolean)[0] || '';
-        if (answer) {
-          const cut = canRealAt ? answer.slice(0, MAX_DANMU_LENGTH) : withMention(uname, answer);
-          enqueueAdminTask('SC回答', () => sendDanmaku(cut, canRealAt ? String(uid) : ''));
-          aiReplyState.sent++;
-          aiReplyState.lastReply = cut;
-          aiReplyState.lastAt = Date.now();
-          pushLog('reply', `[SC] 回答 -> ${cut}`);
-        }
+        )).text;
       } finally {
         aiReplyState.busy = false;
+        if (typeof drainScReplyQueue === 'function') drainScReplyQueue();
       }
     }
-
-    // 感谢放在后面（走同一个发送队列，所以顺序有保证）
-    const thanksBody = `感谢你的 ￥${price} SC，牛圣记你一功！`;
-    const thanks = canRealAt ? thanksBody.slice(0, MAX_DANMU_LENGTH) : withMention(uname, thanksBody);
-    enqueueAdminTask('SC感谢', () => sendDanmaku(thanks, canRealAt ? String(uid) : ''));
-    pushLog('reply', `[SC] 感谢 -> ${thanks}`);
-  } catch (e) {
-    pushLog('error', `[SC] 回答失败: ${e.message}`);
+    enqueueScMessages(uid, uname, price, answer);
+  } catch {
+    pushLog('error', '[SC] 回答失败');
   }
 }
 
-// 礼物 / 上舰：进弹幕流、进存档，金额按金瓜子换算成元（1 元 = 1000）
+function enqueueScMessages(uid, uname, price, reply, item = null) {
+  const target = uid && String(uid) !== '0' ? String(uid) : '';
+  const context = item ? { generation: item.generation, roomId: item.roomId, scReply: item } : taskContext();
+  const current = () => !item || isCurrentScItem(item);
+  const enqueue = (label, body, isAnswer) => {
+    const cut = target ? body.slice(0, MAX_DANMU_LENGTH) : withMention(uname, body);
+    enqueueAdminTask(label, async () => {
+      if (!current() || !await sendDanmaku(cut, target, label) || !current()) return;
+      if (isAnswer) {
+        aiReplyState.sent++;
+        aiReplyState.lastReply = cut;
+        aiReplyState.lastAt = Date.now();
+      }
+      pushLog('reply', isAnswer ? '[SC] 回答 -> 已完成' : '[SC] 感谢 -> 已完成');
+    }, !!item, context);
+  };
+  const answer = cleanReplyText(reply).split('\n').map(s => s.trim()).find(Boolean);
+  if (answer) enqueue('SC回答', answer, true);
+  enqueue('SC感谢', `感谢你的 ￥${price} SC，牛圣记你一功！`, false);
+}
+
+// 只用本地固定话术演练，查证对象不交给模型、工具或外部服务。
+async function simulateScAnswer(text, intent) {
+  if (intent === 'question') return '演练回答：问题收到啦。';
+  if (intent === 'recommendation') return '演练回答：推荐记下啦。';
+  if (intent === 'joke') return '演练回答：这个梗接住了。';
+  if (intent === 'thanks') return '演练回答：心意收到啦。';
+  return text ? '演练回答：收到你的留言了。' : '';
+}
+
+// 最多预放两组回答和感谢，给普通互动留空间。由公共队列出队唤醒，不轮询。
+function canStageScReply() {
+  const interactions = adminQueue.filter(task => !task.critical);
+  return interactions.length + 2 <= ADMIN_INTERACTION_QUEUE_LIMIT && interactions.filter(task => task.scReply).length <= 2;
+}
+
+async function stageScReview(item, stopped) {
+  if (!item?.analysis?.needsReview || typeof scReviewInbox?.add !== 'function') return null;
+  const lookup = item.analysis.lookup;
+  let verification = null;
+  if (lookup && typeof scSourceVerifier?.verify === 'function') {
+    try {
+      verification = await Promise.race([scSourceVerifier.verify(lookup), stopped]);
+    } catch {
+      verification = { ok: false, reason: 'query-failed', answer: null, evidence: null };
+    }
+    if (verification === null) {
+      // 清空队列时已撤销所有查询，单条超时只撤销当前编号的在途结果。
+      if (item.epoch === scReplyEpoch && lookup.bv) scSourceVerifier.clear?.(lookup.bv);
+      return null;
+    }
+  }
+  if (!isCurrentScItem(item)) return null;
+  const suggestion = verification?.ok === true && lookup?.bv && verification.evidence?.bv === lookup.bv
+    ? cleanReplyText(verification.answer?.summary) : '';
+  return scReviewInbox.add({
+    roomId: item.roomId,
+    generation: item.generation,
+    eventId: item.eventId,
+    prompt: item.reviewText,
+    // 无法完整放入一条弹幕的摘要只保留在核验证据中，交由人工撰写。
+    draft: isValidScReviewDraft(suggestion) ? suggestion : '',
+    intent: item.analysis.intent,
+    reference: item.analysis.reference,
+    lookup,
+    verification
+  });
+}
+
+async function drainScReplyQueue() {
+  if (!DRY_RUN || !enableScReplyQueue || featuresPaused || shutdownRequested || cancelScReply || aiReplyState.busy) return;
+  if (!scReplyQueue.size || resumeScOnSlot) return;
+  if (!canStageScReply()) {
+    resumeScOnSlot = drainScReplyQueue;
+    return;
+  }
+  const item = scReplyQueue.takeNext(currentAdminContext());
+  if (!item || !isCurrentScItem(item)) return;
+  aiReplyState.busy = true;
+  let timer;
+  try {
+    const stopped = new Promise(resolve => {
+      cancelScReply = () => resolve(null);
+      timer = setTimeout(cancelScReply, SC_REPLY_MAX_WAIT_MS - (Date.now() - item.enqueuedAt));
+    });
+    // 待审草稿仅供人工编辑和确认，自动队列只保留一次演练感谢。
+    let reply = '';
+    if (item.analysis?.needsReview) {
+      if (!await stageScReview(item, stopped)) return;
+    } else {
+      reply = await Promise.race([simulateScAnswer(item.text, item.analysis?.intent), stopped]);
+    }
+    if (reply === null || !isCurrentScItem(item)) return;
+    // 等应答期间其他互动可能占用空位，保留已生成结果，避免拆成半组或再次生成。
+    const submit = () => {
+      if (isCurrentScItem(item)) enqueueScMessages(item.uid, item.uname, item.price, reply, item);
+    };
+    if (canStageScReply()) submit();
+    else resumeScOnSlot = () => { submit(); drainScReplyQueue(); };
+  } catch {
+    if (isCurrentScItem(item)) pushLog('error', '[SC] 演练回答失败');
+  } finally {
+    clearTimeout(timer);
+    cancelScReply = null;
+    aiReplyState.busy = false;
+    if (scReplyQueue.size) drainScReplyQueue();
+  }
+}
+// 礼物 / 上舰
 function onGift(json, kind) {
   try {
     const d = json.data || {};
@@ -3500,13 +4378,12 @@ function onGift(json, kind) {
 }
 
 // 有人在本房间被禁言/踢出时，B 站会推 ROOM_BLOCK_MSG，记一笔方便事后对账
-function onRoomBlock(json) {
+function onRoomBlock() {
   try {
-    const d = json.data || {};
-    const raw = JSON.stringify(d).slice(0, 300);
-    pushLog('error', `[场控] 本房间有人被禁言/踢出: ${raw}`);
+    pushLog('error', '[场控] 收到平台通知，本房间有人被禁言/踢出');
     if (enableDanmuLog) {
-      appendDanmuLog({ t: Date.now(), type: 'ROOM_BLOCK', data: d });
+      // 保留事件时间、类型和原有对象结构，不另存可能含身份及原因的整包数据。
+      appendDanmuLog({ t: Date.now(), type: 'ROOM_BLOCK', data: {} });
     }
   } catch (e) { /* 忽略 */ }
 }
@@ -3517,21 +4394,29 @@ const RECENT_DANMU_TTL_MS = 60000;
 const RECENT_DANMU_DUPLICATE_WINDOW_MS = 15000;
 const RECENT_DANMU_MAX = 5000;
 
-function isDuplicate(uid, text) {
-  const key = `${uid}|${text}`;
+function isDuplicate(uid, text, action) {
+  const key = JSON.stringify([String(ROOM_ID), uid, text]);
+  const actionKey = action && JSON.stringify([String(ROOM_ID), uid, action]);
   const now = Date.now();
-  const last = recentDanmu.get(key);
-  if (last !== undefined && now - last < RECENT_DANMU_DUPLICATE_WINDOW_MS) {
-    recentDanmu.delete(key);
-    recentDanmu.set(key, last);
-    return true;
+  // 先核对原文，再核对动作。等价写法沿用首次受理时间，后续重送不重新匹配到另一人。
+  function remember(k, at) {
+    recentDanmu.delete(k);
+    recentDanmu.set(k, at);
+    while (recentDanmu.size > RECENT_DANMU_MAX) recentDanmu.delete(recentDanmu.keys().next().value);
   }
-  if (last !== undefined) recentDanmu.delete(key);
+  for (const candidate of actionKey ? [key, actionKey] : [key]) {
+    const last = recentDanmu.get(candidate);
+    if (last !== undefined && now - last < RECENT_DANMU_DUPLICATE_WINDOW_MS) {
+      remember(key, last);
+      if (candidate !== key) remember(candidate, last);
+      return true;
+    }
+  }
   for (const [existingKey, at] of recentDanmu) {
     if (!Number.isFinite(at) || now - at >= RECENT_DANMU_TTL_MS) recentDanmu.delete(existingKey);
   }
-  recentDanmu.set(key, now);
-  while (recentDanmu.size > RECENT_DANMU_MAX) recentDanmu.delete(recentDanmu.keys().next().value);
+  remember(key, now);
+  if (actionKey) remember(actionKey, now);
   return false;
 }
 
@@ -3592,31 +4477,42 @@ function onDanmu(json) {
     wsState.lastDanmuAt = Date.now();
     wsState.lastDanmu = `${uname}: ${text}`;
 
-    if (DRY_RUN) pushLog('req', `[弹幕] ${uname}(uid=${uid || 0})${medalLevel ? `(牌${medalLevel}·${medalName})` : ''}: ${text}`);
-
     // 0) 老板指令：禁言 某人。重复投递时只允许执行一次。
-    const senderIsBoss = isBossUid(uid) || guardLevel > 0 || medalLevel >= BOSS_MEDAL;
+    // 指令权限按本条消息核对，匿名身份、外场牌或缺少来源的牌子不能单独授权。
+    const validId = value => typeof value === 'string' ? /^[1-9]\d*$/.test(value)
+      : Number.isSafeInteger(value) && value > 0;
+    const localMedal = medalIsThisRoom &&
+      (!medalRoomId || medalRoomId === '0' || validId(medal[3])) &&
+      (!medalAnchorUid || medalAnchorUid === '0' || (validId(medal[12]) &&
+        (!wsState.anchorUid || medalAnchorUid === String(wsState.anchorUid))));
+    const senderIsBoss = validId(user[0]) && (isBossUid(uid) ||
+      (validId(info[7]) && guardLevel <= 3) ||
+      (localMedal && validId(medal[0]) && BOSS_MEDAL > 0 && Number.isSafeInteger(medalLevel) && medalLevel >= BOSS_MEDAL));
     const replyRoute = classifyDanmuRoute(text, senderIsBoss);
     if (replyRoute === 'bossBan') {
-      if (isDuplicate(uid || uname, text)) {
-        pushLog('req', `[场控] 忽略重复老板禁言指令: ${uname}`);
-        return;
-      }
-      handleBossBan(uname, text, replyTo);
+      // 弹幕分发不等待请求。超时后上游可能已执行，保留去重记录并提示人工核查。
+      handleBossBan(uname, text, replyTo, uid || uname).catch(error => {
+        const reason = error?.name === 'AbortError' ? '请求超时' : '处理异常';
+        logAdminQueue('error', `[老板] 禁言指令${reason}，结果未确认，未自动重试，请核查禁言列表`);
+      });
       return;
     }
 
     // 1) 护主与关键词场控共享去重判定，避免同一重复事件重复累计处罚。
     const hitWord = keywordHit(text);
     if (guardLevel > 0 && hitWord) {
-      pushLog('req', `[场控] ${uname} 是大航海，跳过处理（内容: ${text.slice(0, 20)}）`);
+      pushLog('req', '[场控] 大航海，跳过处理');
     }
     const atk = enableAttackGuard && guardLevel <= 0 && !isScExempt(uid) ? attackHit(text) : '';
     const hasKeywordModeration = enableAutoBan && enableDanmuWatch && !!hitWord && guardLevel <= 0;
     const hasAttackModeration = !!atk;
     const duplicateModeration = (hasKeywordModeration || hasAttackModeration) && isDuplicate(uid || uname, text);
     if (duplicateModeration) {
-      pushLog('req', `[场控] 忽略重复处罚事件: ${uname}（15 秒去重窗口）`);
+      pushLog('req', '[场控] 忽略重复处罚事件（15 秒去重窗口）');
+    }
+
+    if (DRY_RUN && !hasKeywordModeration && !hasAttackModeration) {
+      pushLog('req', `[弹幕] ${uname}(uid=${uid || 0})${medalLevel ? `(牌${medalLevel}·${medalName})` : ''}: ${text}`);
     }
 
     // 1.5) 护主：攻击主播 → 按阶梯警告/禁言
@@ -3632,7 +4528,7 @@ function onDanmu(json) {
 
     if (hasKeywordModeration && !duplicateModeration) {
       if (isScExempt(uid)) {
-        pushLog('req', `[场控] ${uname} 是本场 SC 用户，本次豁免（内容: ${text.slice(0, 20)}）`);
+        pushLog('req', '[场控] 本场 SC 用户，本次豁免');
         return;
       }
       if (enableAiReview) {
@@ -3711,6 +4607,13 @@ function scheduleReconnect(reason, sourceSocketSeq = null) {
     if (isDuplicateSocketDropEvent(sourceSocketSeq, lastHandledSocketDropSeq)) return;
     lastHandledSocketDropSeq = sourceSocketSeq;
   }
+  // 恢复房管身份也会主动重连。先使在途准备和旧订阅失效，再关闭，避免关闭回调重入。
+  connectAttemptSeq++;
+  const previous = ws;
+  ws = null;
+  if (previous && previous.readyState < WebSocket.CLOSING) {
+    try { previous.close(); } catch {}
+  }
   wsState.connected = false;
   wsState.reconnects++;
   wsState.lastError = reason || '';
@@ -3734,7 +4637,8 @@ function scheduleReconnect(reason, sourceSocketSeq = null) {
           wsLoginMode = 'login';
           loginFailures = 0;
           pushLog('req', '[弹幕] 重新尝试房管身份连接');
-          scheduleReconnect('retry login');
+          // 房号尚未解析时，现有流程会在解析后读取新身份，不能再并发查询同一房间。
+          if (wsState.realRoomId) scheduleReconnect('retry login');
         }
       }, 5 * 60 * 1000);
     }
@@ -3756,7 +4660,8 @@ function scheduleReconnect(reason, sourceSocketSeq = null) {
 }
 
 async function connectDanmuWs() {
-  if (shutdownRequested || !wsState.enabled) return;
+  // 换房解析与身份重试可能交错，同一房间已有连接（含握手中）时复用它。
+  if (shutdownRequested || !wsState.enabled || ws) return;
   const myGeneration = roomGeneration;
   const myAttempt = ++connectAttemptSeq;
   const isCurrentAttempt = () => isCurrentWsAttempt(
@@ -3764,7 +4669,9 @@ async function connectDanmuWs() {
   );
   clearTimeout(reconnectTimer); reconnectTimer = null;
 
-  const realRoomId = wsState.realRoomId || await awaitCurrentWsAttempt(resolveRoom(), isCurrentAttempt);
+  // 启动和切房已解析一次。重连时房号仍在，但上一次连接的开播状态已不可信。
+  const realRoomId = (!wsState.reconnects && wsState.realRoomId) ||
+    await awaitCurrentWsAttempt(resolveRoom(), isCurrentAttempt);
   if (!isCurrentAttempt() || !realRoomId) return;
   // 有登录 cookie 就用房管身份连：B 站才会给「隐私保护用户」的真 uid/昵称（否则 uid=0，禁言必失败）
   const useLogin = LISTEN_AS === 'admin' && !!selfUid && wsLoginMode === 'login';
@@ -3776,19 +4683,29 @@ async function connectDanmuWs() {
   const host = hosts[Math.floor(Math.random() * Math.min(hosts.length, 3))];
   const url = `wss://${host.host}:${host.wss_port || 443}/sub`;
   const mySeq = ++socketSeq;
+  // 认证或心跳超时后立即让旧连接失效，重连退避和准备期间还没有新的 socket 序号。
   const isCurrentSocket = () => isCurrentWsSocket(
     mySeq, socketSeq, myGeneration, roomGeneration, shutdownRequested
-  );
+  ) && ws === socket && mySeq !== lastHandledSocketDropSeq;
   authOk = false;
 
   wsState.loginMode = 'pending';
   const socket = new WebSocket(url);
   socket.binaryType = 'arraybuffer';
   ws = socket;
+  // 断网可能卡在 open 之前。握手和认证串行，共用清理路径，打开后重新给足认证时间。
+  authResponseTimer = setTimeout(() => {
+    if (isCurrentSocket() && socket.readyState === WebSocket.CONNECTING) {
+      scheduleReconnect('danmu socket open timeout', mySeq);
+    }
+  }, 15000);
 
   socket.onopen = () => {
     if (process.env.DEBUG_WS === '1') console.error('[WSDEBUG open]', safeLogText(url), 'login=' + useLogin);
-    if (!isCurrentSocket()) { try { socket.close(); } catch {} return; }
+    if (!isCurrentSocket()) {
+      if (socket.readyState === WebSocket.OPEN) { try { socket.close(); } catch {} }
+      return;
+    }
     try {
       socket.send(makePacket(7, JSON.stringify({
         uid: useLogin ? Number(selfUid) : 0,
@@ -3889,18 +4806,24 @@ async function startDanmuWatch() {
 
 // 面板上改房间号：断开旧房间、清状态、连新房间（并写进 config.json，重启也生效）
 // 不限制格式：数字、短号、甚至整条直播间链接都行，只要求非空
-async function switchRoom(newRoomId) {
+async function switchRoom(newRoomId, commitSettings) {
   let id = String(newRoomId == null ? '' : newRoomId).trim();
   if (!id) throw new Error('房间号不能为空');
   // 顺手支持整条链接：https://live.bilibili.com/31511973?xxx -> 31511973
   const m = id.match(/live\.bilibili\.com\/(\d+)/i);
   if (m) id = m[1];
-  if (id === ROOM_ID) { pushLog('req', `[系统] 房间号没变，还是 ${id}`); return; }
+  if (id === ROOM_ID) {
+    pushLog('req', `[系统] 房间号没变，还是 ${id}`);
+    return commitSettings?.();
+  }
 
   // 只有确认目标房间有效且确实发生切换后，才结束当前场次并清理旧语境。
   finalizeSessionStats('换房间');
+  // 原场次收尾成功后，先保存房号及同次提交的开关，再更换连接和房间代次。
+  if ((commitSettings ? commitSettings(id) : saveConfig({ roomId: id })) === false) return false;
   clearLiveContext(liveCtx);
 
+  if (typeof clearScReplyQueue === 'function') clearScReplyQueue('切换房间');
   const old = ROOM_ID;
   const switchGeneration = ++roomGeneration;
   connectAttemptSeq++; // 立即使尚未完成的旧连接准备流程失效
@@ -3912,7 +4835,6 @@ async function switchRoom(newRoomId) {
   sessionCheckpointTimer = null;
   checkpointRetryController.cancel();
   restoreSessionCheckpoint();
-  saveConfig({ roomId: id });
 
   // 断开旧连接
   socketSeq++;
@@ -3926,12 +4848,17 @@ async function switchRoom(newRoomId) {
   wsState.loginMode = 'pending';
   wsState.realRoomId = null;
   wsState.anchorUid = '';
+  wsState.roomTitle = '';
   wsState.liveStatus = null;
   wsState.danmuCount = 0;
   wsState.zeroUidCount = 0;
+  wsState.lastDanmuAt = 0;
+  wsState.lastDanmu = '';
   wsState.reconnects = 0;
   wsState.lastError = '';
   scExempt.clear();
+  resetAdminQueueView();
+  broadcastSse(feedClients, feedRoomFrame());
 
   pushLog('req', `[系统] 监听房间已从 ${old} 切换到 ${id}，正在重连...`);
   try {
@@ -3951,13 +4878,24 @@ async function switchRoom(newRoomId) {
 // 房间历史：记最近用过的 12 个，面板上一点就切
 function recordRoomHistory(id, name) {
   try {
-    const cfg = loadConfig();
+    const cfg = loadConfig(true);
     let hist = Array.isArray(cfg.roomHistory) ? cfg.roomHistory : [];
     hist = hist.filter(x => x && String(x.id) !== String(id));
     hist.unshift({ id: String(id), name: String(name || ''), at: Date.now() });
     hist = hist.slice(0, 12);
-    saveConfig({ roomHistory: hist });
-  } catch (e) { /* 忽略 */ }
+    if (saveConfig({ roomHistory: hist })) {
+      wsState.roomHistoryVersion = (wsState.roomHistoryVersion || 0) + 1;
+      return;
+    }
+  } catch { /* 不以空列表覆盖暂时不可读的历史 */ }
+  pushLog('error', '[系统] 当前房间已切换，最近房间历史未能保存');
+}
+
+function roomSettings() {
+  return {
+    roomId: ROOM_ID, realRoomId: wsState.realRoomId, roomGeneration,
+    roomHistoryVersion: wsState.roomHistoryVersion || 0, roomHistory: loadConfig()?.roomHistory || []
+  };
 }
 
 // ==================================================================
@@ -4113,11 +5051,19 @@ function handleChat(req, res) {
     try {
       const { uid, uname, content, identifier } = extractUserInfo(req);
       if (isViolation(content)) {
+        // 桌面重送和恢复监听后的同一事件都要在累计违规次数之前拦截。
+        const text = content.replace(/\[[^\]]*\]/g, '').trim() || content;
+        if (isDuplicate(identifier, text)) {
+          pushLog('req', '[场控/gui] 忽略重复处罚事件（15 秒去重窗口）');
+          return chatReplyCompat(res, wantStream, '未新增处罚任务');
+        }
         const action = handleViolation(identifier, uid, uname, content, 'gui');
-        return chatReplyCompat(res, wantStream, action === 'banned' ? '已禁言1小时' : '已发送警告');
+        const reply = action === 'not_queued' ? '未新增处罚任务'
+          : action === 'ban_pending' ? '禁言结果待确认' : '警告发送结果待确认';
+        return chatReplyCompat(res, wantStream, reply);
       }
-    } catch (e) {
-      pushLog('error', `[场控] 拦截逻辑异常: ${e.message}`);
+    } catch {
+      pushLog('error', '[场控] 拦截逻辑异常，请核查违规档案');
     }
   }
 
@@ -4130,34 +5076,177 @@ function handleChat(req, res) {
 }
 
 // ====== 网页 API 与 Dashboard ======
+// 退出排空期间 HTTP 仍在监听。阻止重新挂入实时连接和发起新的场控操作。
+app.use('/events', (req, res, next) => {
+  if (shutdownRequested) return res.status(204).end();
+  next();
+});
+app.use(['/api/bans', '/api/ban', '/api/unban', '/api/test-ban', '/api/settings', '/api/sc-review', '/api/test/live', '/api/test-danmaku'], (req, res, next) => {
+  if (!shutdownRequested || (req.method === 'GET' && req.baseUrl.toLowerCase() === '/api/settings')) return next();
+  res.status(503).json({ ok: false, success: false, error: '服务正在退出，未受理新操作' });
+});
+
+function currentScReviewContext() {
+  return { roomId: String(ROOM_ID), generation: adminQueueGeneration };
+}
+
+function scReviewActionAllowed() {
+  return DRY_RUN && enableScReplyQueue && !featuresPaused && !shutdownRequested && wsState.liveStatus === 1;
+}
+
+// 只对曾核验成功的记录追加时效检查。未启用来源时仍可手填审核稿。
+function scReviewEvidenceDeadline(item) {
+  if (item.verification?.ok !== true) return Infinity;
+  const expiresAt = item.verification.evidence?.expiresAt;
+  return Number.isFinite(expiresAt) ? expiresAt : 0;
+}
+
+function scReviewPreview(item) {
+  if (Date.now() < scReviewEvidenceDeadline(item)) return item;
+  const verification = { ...item.verification, ok: false, reason: 'expired', answer: null };
+  return { ...item, verification };
+}
+
+function queueConfirmedScReview(item, draft) {
+  const roomId = String(ROOM_ID);
+  const generation = adminQueueGeneration;
+  const roomGenerationAtConfirm = roomGeneration;
+  if (!isValidScReviewDraft(draft)) return false;
+  const deadline = scReviewEvidenceDeadline(item);
+  const key = item.key;
+  const reopen = () => scReviewInbox.reopen(key, { roomId, generation }, item.confirmRevision);
+  return enqueueAdminTask('SC审核回复', async () => {
+    if (!DRY_RUN || featuresPaused || shutdownRequested || wsState.liveStatus !== 1 ||
+        String(ROOM_ID) !== roomId || adminQueueGeneration !== generation || roomGeneration !== roomGenerationAtConfirm) return;
+    // 限频等待期间证据可能到期。保留对应人工稿，不自动查证或重试。
+    if (Date.now() >= deadline) {
+      reopen();
+      return;
+    }
+    // 人工稿可能在限频等待中到期。按原审核键复核，沿用收件箱的稿龄和房间隔离规则。
+    const current = scReviewInbox.get(key, { roomId, generation });
+    if (current?.status !== 'confirmed' || current.confirmRevision !== item.confirmRevision) return;
+    await sendDanmaku(draft, '', 'SC审核回复');
+  }, false, {
+    roomId,
+    generation,
+    scReply: {
+      roomId, generation, roomGeneration: roomGenerationAtConfirm, epoch: scReplyEpoch,
+      enqueuedAt: Date.now(), eventId: item.eventId, onWaitExpired: reopen
+    }
+  });
+}
+
+app.get('/api/sc-review', (req, res) => {
+  const context = currentScReviewContext();
+  const items = typeof scReviewInbox?.list === 'function' ? scReviewInbox.list(context) : [];
+  res.json({ ok: true, enabled: scReviewActionAllowed(), dryRun: DRY_RUN, ...context, items: items.map(scReviewPreview) });
+});
+
+const SC_REVIEW_DRAFT_ERROR = '请填写完整有效的回复正文，长度上限为 ' + MAX_DANMU_LENGTH + ' 个 UTF-16 单元';
+// 保存或恢复待审后，编辑、确认和跳过都必须来自最新版本。
+function scReviewRevisionAllowed(req, res, current) {
+  if (!current) {
+    res.status(404).json({ ok: false, error: 'not-found' });
+    return false;
+  }
+  // 仅初始版本兼容旧面板省略版本号。
+  const revision = Object.hasOwn(req.body, 'confirmRevision') ? req.body.confirmRevision : 0;
+  if (revision === current.confirmRevision) return true;
+  res.status(409).json({ ok: false, error: '审核状态已变化，请刷新后重新确认' });
+  return false;
+}
+
+app.post('/api/sc-review/edit', (req, res) => {
+  if (!scReviewActionAllowed()) return res.status(409).json({ ok: false, error: 'SC审核仅在演练且直播中可操作' });
+  const key = String(req.body?.key || '').trim();
+  if (!key) return res.status(400).json({ ok: false, error: '缺少审核项' });
+  const context = currentScReviewContext();
+  if (!scReviewRevisionAllowed(req, res, scReviewInbox.get(key, context))) return;
+  const result = scReviewInbox.update(key, context, { draft: req.body?.draft });
+  if (result.reason === 'invalid-draft') return res.status(400).json({ ok: false, error: SC_REVIEW_DRAFT_ERROR });
+  if (!result.ok) return res.status(result.reason === 'closed' ? 409 : 404).json({ ok: false, error: result.reason });
+  res.json({ ok: true, item: scReviewPreview(result.item) });
+});
+
+app.post('/api/sc-review/confirm', (req, res) => {
+  if (!scReviewActionAllowed()) return res.status(409).json({ ok: false, error: 'SC审核仅在演练且直播中可操作' });
+  const context = currentScReviewContext();
+  const key = String(req.body?.key || '').trim();
+  if (!key) return res.status(400).json({ ok: false, error: '缺少审核项' });
+  const current = scReviewInbox.get(key, context);
+  if (!current) return res.status(404).json({ ok: false, error: '审核项不存在或已过期' });
+  if (Date.now() >= scReviewEvidenceDeadline(current)) {
+    return res.status(409).json({ ok: false, error: '核验证据已过期，无法确认该回复' });
+  }
+  if (!scReviewRevisionAllowed(req, res, current)) return;
+  // 只有省略正文才确认已保存稿，显式清空不能回退到核验建议。
+  const draft = Object.hasOwn(req.body, 'draft') ? req.body.draft : current.draft;
+  const edited = scReviewInbox.update(key, context, { draft }, { forConfirmation: true });
+  if (edited.reason === 'invalid-draft') return res.status(400).json({ ok: false, error: SC_REVIEW_DRAFT_ERROR });
+  if (!edited.ok) return res.status(edited.reason === 'closed' ? 409 : 404).json({ ok: false, error: edited.reason });
+  const approved = scReviewInbox.confirm(key, context);
+  if (!approved.ok) return res.status(approved.reason === 'closed' ? 409 : 404).json({ ok: false, error: approved.reason });
+  if (!queueConfirmedScReview(approved.item, approved.item.draft)) {
+    scReviewInbox.reopen(key, context, approved.item.confirmRevision);
+    return res.status(503).json({ ok: false, error: '管理员队列已满，审核项已恢复待处理' });
+  }
+  res.json({ ok: true, queued: true, item: approved.item });
+});
+
+app.post('/api/sc-review/skip', (req, res) => {
+  if (!scReviewActionAllowed()) return res.status(409).json({ ok: false, error: 'SC审核仅在演练且直播中可操作' });
+  const key = String(req.body?.key || '').trim();
+  if (!key) return res.status(400).json({ ok: false, error: '缺少审核项' });
+  const context = currentScReviewContext();
+  if (!scReviewRevisionAllowed(req, res, scReviewInbox.get(key, context))) return;
+  const result = scReviewInbox.skip(key, context);
+  if (!result.ok) return res.status(result.reason === 'closed' ? 409 : 404).json({ ok: false, error: result.reason });
+  res.json({ ok: true, skipped: true, item: result.item });
+});
+
 app.get('/api/settings', (req, res) => {
-  res.json({ enableAutoBan, enableWarning, enableLadder, enableUnbanNotice, enableAiReview, enableIdleChat, enableReplyVeteran, enableReplyBoss, enableAttackGuard, enableBanAnnounce, enableLiveLearn, enableDanmuWatch, enableAiReplyAll, enableKeywordReply, enableDanmuLog, ladderMinutes, attackLadderMinutes, danmuKeepDays: DANMU_KEEP_DAYS, roomId: ROOM_ID, roomHistory: (loadConfig().roomHistory || []), keywords: KEYWORD_TRIGGERS, dryRun: DRY_RUN });
+  res.json({ enableAutoBan, enableWarning, enableLadder, enableUnbanNotice, enableAiReview, enableIdleChat, enableReplyVeteran, enableReplyBoss, enableScReplyQueue, enableScIntent, enableAttackGuard, enableBanAnnounce, enableLiveLearn, enableDanmuWatch, enableAiReplyAll, enableKeywordReply, enableDanmuLog, ladderMinutes, attackLadderMinutes, danmuKeepDays: DANMU_KEEP_DAYS, ...roomSettings(), keywords: KEYWORD_TRIGGERS, dryRun: DRY_RUN });
 });
 
 // ====== 违规词库（面板可随时增删） ======
 // 护主词库（攻击主播），跟广告词库完全分开
 // 老板名单（uid），名单里的 uid 一律按老板对待
+function bossPolicyReady(res) {
+  // 启动漏读时不能把默认名单当作已确认的授权，也不能用它覆盖恢复可读的原件。
+  if (bossUids !== null || restoreBossPolicy(loadConfig())) return true;
+  res.status(503).json({ ok: false, error: '老板名单暂不可用，请核对配置后重试' });
+  return false;
+}
+
 app.get('/api/boss-list', (req, res) => {
+  if (!bossPolicyReady(res)) return;
   res.json({ uids: bossUids, medalLevel: BOSS_MEDAL });
 });
 
 app.post('/api/boss-list', (req, res) => {
-  const { add = '', remove = '' } = req.body || {};
-  if (add) {
-    const u = String(add).trim().replace(/\D/g, '');
-    if (!u) return res.status(400).json({ ok: false, error: 'uid 必须是数字' });
-    if (!bossUids.includes(u)) { bossUids.push(u); saveBossUids(); }
-    pushLog('req', `[老板] 添加 ${u}（共 ${bossUids.length} 个）`);
-    return res.json({ ok: true, uids: bossUids });
+  const { add, remove } = req.body || {};
+  if ((add === undefined) === (remove === undefined)) {
+    return res.status(400).json({ ok: false, error: '每次只能添加或移除一个 UID' });
   }
-  if (remove) {
-    const u = String(remove).trim();
-    bossUids = bossUids.filter(x => String(x) !== u);
-    saveBossUids();
-    pushLog('req', `[老板] 移除 ${u}（共 ${bossUids.length} 个）`);
-    return res.json({ ok: true, uids: bossUids });
+  const adding = add !== undefined;
+  const value = adding ? add : remove;
+  const uid = typeof value === 'string' || Number.isSafeInteger(value) ? String(value).trim() : '';
+  // 允许删除旧版录入的零值，但不能授予匿名用户或把多段数字拼成另一个 UID。
+  if (!(adding ? /^[1-9]\d*$/ : /^\d+$/).test(uid)) {
+    return res.status(400).json({ ok: false, error: '请填写完整的正整数 UID' });
   }
-  res.status(400).json({ ok: false, error: '需要 add 或 remove' });
+  if (!bossPolicyReady(res)) return;
+  const next = adding ? (isBossUid(uid) ? bossUids : [...bossUids, uid])
+    : bossUids.filter(x => String(x) !== uid);
+  if (next.length !== bossUids.length) {
+    if (!saveConfig({ bossUids: next })) {
+      return res.status(503).json({ ok: false, error: '名单未保存，原权限未变，请重试' });
+    }
+    bossUids = next;
+    pushLog('req', '[老板] 已' + (adding ? '添加' : '移除') + '指定成员（共 ' + bossUids.length + ' 个）');
+  }
+  res.json({ ok: true, uids: bossUids });
 });
 
 app.get('/api/attack-words', (req, res) => {
@@ -4258,95 +5347,102 @@ app.post('/api/words', (req, res) => {
 });
 
 app.post('/api/settings', async (req, res) => {
+  if (req.body.enableScIntent === true && !DRY_RUN) {
+    return res.status(400).json({ success: false, error: 'SC 识别仅支持本地演练' });
+  }
+  if (req.body.enableScReplyQueue === true && !DRY_RUN) {
+    return res.status(400).json({ success: false, error: 'SC 排队仅支持本地演练' });
+  }
   const nextLadderMinutes = req.body.ladderMinutes !== undefined ? validateLadderMinutes(req.body.ladderMinutes) : null;
   const nextAttackLadderMinutes = req.body.attackLadderMinutes !== undefined ? validateLadderMinutes(req.body.attackLadderMinutes) : null;
   if (req.body.ladderMinutes !== undefined && !nextLadderMinutes) return res.status(400).json({ success: false, error: '场控阶梯格式无效：需要 2-8 个递增分钟数，第一项必须为 0，范围 0-43200' });
   if (req.body.attackLadderMinutes !== undefined && !nextAttackLadderMinutes) return res.status(400).json({ success: false, error: '护主阶梯格式无效：需要 2-8 个递增分钟数，第一项必须为 0，范围 0-43200' });
-  if (nextLadderMinutes) { ladderMinutes = nextLadderMinutes; LADDER = buildLadder(ladderMinutes); }
-  if (nextAttackLadderMinutes) { attackLadderMinutes = nextAttackLadderMinutes; ATK_LADDER = buildLadder(attackLadderMinutes); }
-  if (typeof req.body.enableAutoBan === 'boolean') enableAutoBan = req.body.enableAutoBan;
-  if (typeof req.body.enableWarning === 'boolean') enableWarning = req.body.enableWarning;
-  if (typeof req.body.enableUnbanNotice === 'boolean') enableUnbanNotice = req.body.enableUnbanNotice;
-  if (typeof req.body.enableLadder === 'boolean') {
-    enableLadder = req.body.enableLadder;
-    pushLog('req', '[系统] 阶梯处罚已' + (enableLadder ? '开启' : '关闭'));
+  // 只提交明确修改的字段。暂停时把开播目标放入同一次原子替换，成功后再改内存和提示。
+  const patch = {};
+  for (const key of FEATURE_KEYS) {
+    if (typeof req.body[key] === 'boolean') patch[key] = req.body[key];
   }
-  if (typeof req.body.enableReplyVeteran === 'boolean') {
-    enableReplyVeteran = req.body.enableReplyVeteran;
-    pushLog('req', '[系统] 老粉(30+)回复已' + (enableReplyVeteran ? '开启' : '关闭'));
-  }
-  if (typeof req.body.enableReplyBoss === 'boolean') {
-    enableReplyBoss = req.body.enableReplyBoss;
-    pushLog('req', '[系统] 老板回复已' + (enableReplyBoss ? '开启' : '关闭'));
-  }
-  if (typeof req.body.enableBanAnnounce === 'boolean') {
-    enableBanAnnounce = req.body.enableBanAnnounce;
-    pushLog('req', '[系统] 禁言播报已' + (enableBanAnnounce ? '开启' : '关闭'));
-  }
-  if (typeof req.body.enableLiveLearn === 'boolean') {
-    enableLiveLearn = req.body.enableLiveLearn;
-    pushLog('req', '[系统] 实时学习已' + (enableLiveLearn ? '开启' : '关闭'));
-  }
-  if (typeof req.body.enableAttackGuard === 'boolean') {
-    enableAttackGuard = req.body.enableAttackGuard;
-    pushLog('req', '[系统] 护主模式已' + (enableAttackGuard ? '开启' : '关闭'));
+  if (typeof req.body.enableDanmuWatch === 'boolean') patch.enableDanmuWatch = req.body.enableDanmuWatch;
+  if (typeof req.body.enableDanmuLog === 'boolean') patch.enableDanmuLog = req.body.enableDanmuLog;
+  if (nextLadderMinutes) patch.ladderMinutes = nextLadderMinutes;
+  if (nextAttackLadderMinutes) patch.attackLadderMinutes = nextAttackLadderMinutes;
+  const saveFailed = () => res.status(503).json({ success: false, error: '配置未保存，请检查文件格式、目录权限和磁盘空间后重试' });
+  if (req.body.clearRooms) {
+    patch.roomHistory = [];
+  } else if (req.body.removeRoom) {
+    const id = String(req.body.removeRoom);
+    try {
+      patch.roomHistory = (loadConfig(true).roomHistory || []).filter(x => x && String(x.id) !== id);
+    } catch { return saveFailed(); }
   }
 
-  if (typeof req.body.enableIdleChat === 'boolean') {
-    enableIdleChat = req.body.enableIdleChat;
-    pushLog('req', '[系统] 冷场救场已' + (enableIdleChat ? '开启' : '关闭'));
-  }
-  if (typeof req.body.enableAiReview === 'boolean') {
-    enableAiReview = req.body.enableAiReview;
-    pushLog('req', '[系统] 命中词 AI 复核已' + (enableAiReview ? '开启' : '关闭'));
-  }
-  if (typeof req.body.enableDanmuLog === 'boolean') {
-    enableDanmuLog = req.body.enableDanmuLog;
-    pushLog('req', '[系统] 弹幕存档已' + (enableDanmuLog ? '开启（写 logs/danmu-日期.jsonl）' : '关闭'));
-  }
-  if (typeof req.body.enableDanmuWatch === 'boolean') {
-    enableDanmuWatch = req.body.enableDanmuWatch;
-    if (!enableDanmuWatch) pushLog('req', '[系统] 全量弹幕场控已关闭（仍会接收弹幕，但不再判定）');
-    else pushLog('req', '[系统] 全量弹幕场控已开启');
-  }
-  if (typeof req.body.enableAiReplyAll === 'boolean') {
-    enableAiReplyAll = req.body.enableAiReplyAll;
-    pushLog('req', `[系统] 本场粉丝牌${AI_REPLY_MIN_MEDAL}级+回复已${enableAiReplyAll ? '开启' : '关闭'}`);
-  }
-  if (typeof req.body.enableKeywordReply === 'boolean') {
-    enableKeywordReply = req.body.enableKeywordReply;
-    pushLog('req', `[系统] 关键词回复(${KEYWORD_TRIGGERS.join('/')})已${enableKeywordReply ? '开启' : '关闭'}`);
-  }
-  if (req.body.removeRoom) {
-    const id = String(req.body.removeRoom);
-    const hist = (loadConfig().roomHistory || []).filter(x => x && String(x.id) !== id);
-    saveConfig({ roomHistory: hist });
-  }
-  if (req.body.clearRooms) {
-    saveConfig({ roomHistory: [] });
+  function commitSettings(roomId) {
+    if (roomId) patch.roomId = roomId;
+    if (!Object.keys(patch).length) return true;
+    if (!saveConfig(patch)) return false;
+    if (patch.roomHistory) wsState.roomHistoryVersion = (wsState.roomHistoryVersion || 0) + 1;
+    if (featuresPaused) liveFlagsSnapshot = updateFeatureSnapshot(liveFlagsSnapshot, patch);
+    if (nextLadderMinutes) { ladderMinutes = nextLadderMinutes; LADDER = buildLadder(ladderMinutes); }
+    if (nextAttackLadderMinutes) { attackLadderMinutes = nextAttackLadderMinutes; ATK_LADDER = buildLadder(attackLadderMinutes); }
+    applyFeatureState(patch);
+    if (typeof patch.enableLadder === 'boolean') {
+      pushLog('req', '[系统] 阶梯处罚已' + (enableLadder ? '开启' : '关闭'));
+    }
+    if (typeof patch.enableReplyVeteran === 'boolean') {
+      pushLog('req', '[系统] 老粉(30+)回复已' + (enableReplyVeteran ? '开启' : '关闭'));
+    }
+    if (typeof patch.enableReplyBoss === 'boolean') {
+      pushLog('req', '[系统] 老板回复已' + (enableReplyBoss ? '开启' : '关闭'));
+    }
+    if (typeof patch.enableBanAnnounce === 'boolean') {
+      pushLog('req', '[系统] 禁言播报已' + (enableBanAnnounce ? '开启' : '关闭'));
+    }
+    if (typeof patch.enableLiveLearn === 'boolean') {
+      pushLog('req', '[系统] 实时学习已' + (enableLiveLearn ? '开启' : '关闭'));
+    }
+    if (typeof patch.enableAttackGuard === 'boolean') {
+      pushLog('req', '[系统] 护主模式已' + (enableAttackGuard ? '开启' : '关闭'));
+    }
+
+    if (typeof patch.enableIdleChat === 'boolean') {
+      pushLog('req', '[系统] 冷场救场已' + (enableIdleChat ? '开启' : '关闭'));
+    }
+    if (typeof patch.enableAiReview === 'boolean') {
+      pushLog('req', '[系统] 命中词 AI 复核已' + (enableAiReview ? '开启' : '关闭'));
+    }
+    if (typeof patch.enableDanmuLog === 'boolean') {
+      enableDanmuLog = patch.enableDanmuLog;
+      pushLog('req', '[系统] 弹幕存档已' + (enableDanmuLog ? '开启（写 logs/danmu-日期.jsonl）' : '关闭'));
+    }
+    if (typeof patch.enableDanmuWatch === 'boolean') {
+      enableDanmuWatch = patch.enableDanmuWatch;
+      if (!enableDanmuWatch) pushLog('req', '[系统] 全量弹幕场控已关闭（仍会接收弹幕，但不再判定）');
+      else pushLog('req', '[系统] 全量弹幕场控已开启');
+    }
+    if (typeof patch.enableAiReplyAll === 'boolean') {
+      pushLog('req', `[系统] 本场粉丝牌${AI_REPLY_MIN_MEDAL}级+回复已${enableAiReplyAll ? '开启' : '关闭'}`);
+    }
+    if (typeof patch.enableKeywordReply === 'boolean') {
+      pushLog('req', `[系统] 关键词回复(${KEYWORD_TRIGGERS.join('/')})已${enableKeywordReply ? '开启' : '关闭'}`);
+    }
+    return true;
   }
   if (req.body.roomId !== undefined) {
     try {
-      await switchRoom(req.body.roomId);
+      if (await switchRoom(req.body.roomId, commitSettings) === false) return saveFailed();
     } catch (e) {
+      const status = reportStatus();
+      if (String(req.body.roomId ?? '').trim() && (status.ended || status.retry)) {
+        return res.status(500).json({
+          success: false, error: '复盘报告尚未写入，已保留原房间并安排重试',
+          adminQueueGeneration, reportStatus: status
+        });
+      }
       return res.status(400).json({ success: false, error: e.message });
     }
-  }
-  saveConfig({
-    enableAutoBan, enableWarning, enableLadder, enableUnbanNotice, enableIdleChat, enableReplyVeteran, enableReplyBoss, enableAttackGuard, enableBanAnnounce, enableLiveLearn, enableDanmuWatch,
-    enableAiReplyAll, enableKeywordReply, enableDanmuLog, ladderMinutes, attackLadderMinutes
-  });
-  // 暂停期间用户手动改的开关，也记进快照，开播时按最新的来
-  if (featuresPaused) {
-    const snap = Object.assign({}, liveFlagsSnapshot || {});
-    let changed = false;
-    for (const k of FEATURE_KEYS) {
-      if (typeof req.body[k] === 'boolean') { snap[k] = req.body[k]; changed = true; }
-    }
-    if (changed) { liveFlagsSnapshot = snap; saveConfig({ liveFlagsSnapshot: snap }); }
-  }
+  } else if (!commitSettings()) return saveFailed();
   pushLog('req', `[系统] 配置更新: 场控=${enableAutoBan ? '开' : '关'}, 首次警告=${enableWarning ? '开' : '关'}, 全量监听=${enableDanmuWatch ? '开' : '关'}, 粉丝牌回复=${enableAiReplyAll ? '开' : '关'}, 关键词回复=${enableKeywordReply ? '开' : '关'}`);
-  res.json({ success: true, roomId: ROOM_ID, realRoomId: wsState.realRoomId, roomHistory: (loadConfig().roomHistory || []), enableAutoBan, enableWarning, enableUnbanNotice, enableDanmuWatch, enableAiReplyAll, enableKeywordReply, enableDanmuLog, ladderMinutes, attackLadderMinutes, aiReplyMinMedal: AI_REPLY_MIN_MEDAL });
+  res.json({ success: true, ...roomSettings(), enableScReplyQueue, enableScIntent, enableAutoBan, enableWarning, enableUnbanNotice, enableDanmuWatch, enableAiReplyAll, enableKeywordReply, enableDanmuLog, ladderMinutes, attackLadderMinutes, aiReplyMinMedal: AI_REPLY_MIN_MEDAL });
 });
 
 // 模拟开播/下播（测试用）：state=0 下播暂停，state=1 开播恢复
@@ -4359,6 +5455,13 @@ app.post('/api/test/live', (req, res) => {
 });
 app.get('/api/danmu-watch', (req, res) => {
   res.json({
+    roomId: String(ROOM_ID),
+    roomGeneration,
+    roomHistoryVersion: wsState.roomHistoryVersion || 0,
+    adminQueueGeneration,
+    reportStatus: reportStatus(),
+    adminQueue: adminQueueStatus(adminQueue, adminCurrentTask, Date.now(), adminQueueGeneration),
+    featureFlags: featureStateNow(),
     connected: wsState.connected,
     realRoomId: wsState.realRoomId,
     liveStatus: wsState.liveStatus,
@@ -4376,7 +5479,7 @@ app.get('/api/danmu-watch', (req, res) => {
     enabled: enableDanmuWatch,
     dryRun: DRY_RUN,
     banHours: BAN_HOURS,
-    pendingUnbans: pendingUnbans.map(x => ({ uname: x.uname, unbanAt: x.unbanAt })),
+    pendingUnbans: pendingForRoom(String(ROOM_ID)).map(x => ({ uname: x.uname, unbanAt: unbanTiming(x).unbanAt })),
     aiReply: {
       enabled: enableAiReplyAll,
       minMedal: AI_REPLY_MIN_MEDAL,
@@ -4393,13 +5496,17 @@ app.get('/api/danmu-watch', (req, res) => {
   });
 });
 
+function pendingForRoom(roomId) {
+  return pendingUnbans.filter(item => !item.needsRoomReview && String(item.roomId) === roomId);
+}
+
 // 本地调试：DEBUG_DANMU=1 时可用假弹幕走一遍完整链路（生产不注册）
 if (process.env.DEBUG_DANMU === '1' && DRY_RUN) {
   app.post('/debug/danmu', (req, res) => {
     const { uid = 10001, uname = '测试水友', text = '你好', medal = 0, admin = 0, guard = 0, replyTo = '', replyMid = '', medalAnchor = '', medalRoom = '' } = req.body || {};
     const info0 = [];
     info0[15] = { extra: JSON.stringify({ reply_uname: replyTo, reply_mid: Number(replyMid) || (replyTo ? 1 : 0), content: text }) };
-    onDanmu({
+    adminEventScope.run(currentAdminContext(), onDanmu, {
       cmd: 'DANMU_MSG',
       info: [
         info0,
@@ -4416,7 +5523,7 @@ if (process.env.DEBUG_DANMU === '1' && DRY_RUN) {
   // 假 SC，用来验证弹幕流里的醒目留言样式
   app.post('/debug/sc', (req, res) => {
     const { uid = 90001, uname = 'SC测试号', text = '加油！', price = 30 } = req.body || {};
-    onSuperChat({
+    adminEventScope.run(currentAdminContext(), onSuperChat, {
       cmd: 'SUPER_CHAT_MESSAGE',
       data: {
         uid: Number(uid), price, message: text,
@@ -5012,7 +6119,12 @@ async function radarStatus(req, res) {
   if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress))
     return res.sendStatus(403);
   if (req.method === 'POST' && shutdownRequested) return res.sendStatus(503);
-  res.json(await clipRadar(req.method === 'POST'));
+  if (typeof clipRadar.panelStatus === 'function')
+    return res.json(await clipRadar.panelStatus(req.method === 'POST'));
+  const status = await clipRadar(req.method === 'POST');
+  if (status.state === 'online' && typeof clipRadar.embeddable === 'function')
+    status.embeddable = await clipRadar.embeddable();
+  res.json(status);
 }
 app.get('/api/clip-radar', radarStatus);
 app.post('/api/clip-radar', radarStatus);
@@ -5069,8 +6181,15 @@ app.get('/api/reports/:id', (req, res) => {
 });
 
 app.post('/api/report/finalize', (req, res) => {
-  const r = finalizeSessionStats('手动');
-  res.json({ ok: !!r, report: r });
+  try {
+    const r = finalizeSessionStats('手动');
+    res.json({ ok: !!r, report: r, adminQueueGeneration, reportStatus: reportStatus() });
+  } catch {
+    res.status(500).json({
+      ok: false, error: '复盘生成失败', retry: reportRetryController.pending,
+      adminQueueGeneration, reportStatus: reportStatus()
+    });
+  }
 });
 
 // 从某天的存档生成复盘（可以自己挑日期）
@@ -5121,8 +6240,8 @@ app.post('/api/reports/generate', (req, res) => {
 
 // ====== 违规档案（阶梯处罚的依据，持久化） ======
 app.get('/api/violations', (req, res) => {
-  const list = Object.entries(violationDB).map(([id, r]) => ({
-    id,
+  const list = Object.values(violationDB).filter(r => r.roomId === String(ROOM_ID)).map(r => ({
+    id: r.id,
     name: r.name || '',
     uid: r.uid || '',
     count: r.count || 0,
@@ -5131,42 +6250,113 @@ app.get('/api/violations', (req, res) => {
     unbanAt: r.unbanAt || 0,
     lastAction: (r.history && r.history.length) ? r.history[r.history.length - 1].action : ''
   })).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0)).slice(0, 100);
-  res.json({ list, ladder: LADDER.map(x => x.label), enabled: enableLadder, windowDays: VIOLATION_WINDOW_MS / 86400000 });
+  const roomId = String(ROOM_ID);
+  const autoBans = recentAutoBans.filter(item => item.roomId === roomId && item.generation === adminQueueGeneration)
+    .map(({ source, at, name, action, result, notQueued }) => ({ source, at, name, action, result, notQueued }));
+  res.json({ roomId, roomGeneration, adminQueueGeneration, autoBans, list,
+    ladder: LADDER.map(x => x.label), enabled: enableLadder, windowDays: VIOLATION_WINDOW_MS / 86400000 });
 });
 
 // ====== 禁言管理（面板手动解禁 / 测试禁言） ======
-// 禁言列表缓存：面板每几秒轮询一次，不能每次都打 B 站（会被风控）
-let bansCache = { at: 0, records: [], error: '' };
+// 只保留当前房间的一次读取。切回同号房间也算新代次，旧请求只能完成自己的 Promise。
+let bansCache = null;
+
+function invalidateBans(roomId) {
+  if (bansCache?.roomId === roomId) bansCache = null;
+}
+
+// 先占用在途编号，完成后才进入最近 128 次的重送窗口。只记编号，不保存操作正文。
+const recentBanActions = new Set();
+const activeBanActions = new Set();
+function beginBanAction(body, label) {
+  if ((body?.roomId !== undefined && body.roomId !== String(ROOM_ID)) ||
+      (body?.roomGeneration !== undefined && body.roomGeneration !== roomGeneration)) {
+    return { conflict: '房间已切换，请刷新禁言列表' };
+  }
+  // 兼容未传操作编号的手机端和旧面板。
+  if (body?.banActionId === undefined) return {};
+  if (typeof body.banActionId !== 'string' || !body.banActionId || body.banActionId.length > 64) {
+    return { conflict: '操作编号无效，请刷新面板' };
+  }
+  const key = ROOM_ID + ':' + roomGeneration + ':' + body.banActionId;
+  if (activeBanActions.has(key) || recentBanActions.has(key)) {
+    logAdminQueue('req', `[面板] ${label}已拦截重复提交，请核查首次结果`);
+    return { conflict: '已拦截重复提交，首次结果请核查记录' };
+  }
+  activeBanActions.add(key);
+  return { key };
+}
+
+function finishBanAction(key) {
+  if (!key || !activeBanActions.delete(key)) return;
+  recentBanActions.add(key);
+  if (recentBanActions.size > 128) recentBanActions.delete(recentBanActions.values().next().value);
+}
+
+function unconfirmedBanAction(res, label) {
+  const error = label + '结果未确认，请核查禁言列表';
+  logAdminQueue('error', '[面板] ' + error);
+  return res.status(500).json({ ok: false, error });
+}
+
+async function readBanRecords(roomId) {
+  try {
+    const page = await fetchSilentPage(1, roomId);
+    if (!Number.isInteger(page?.code)) return { records: [], error: '禁言列表响应无效' };
+    if (page.code !== 0) return { records: [], error: '禁言列表查询失败，B 站返回 ' + page.code };
+    const rows = page.data?.data;
+    const wrongRoom = value => [value?.room_id, value?.roomid, value?.roomId]
+      .some(id => id != null && unbanRoomId(id) !== roomId);
+    if (!Array.isArray(rows) || wrongRoom(page) || wrongRoom(page.data) || rows.some(wrongRoom)) {
+      return { records: [], error: '禁言列表缺失或房间不符' };
+    }
+    const validId = id => typeof id === 'string' ? !!id && id === id.trim() && id !== '0' : Number.isSafeInteger(id) && id > 0;
+    if (rows.some(r => !validId(r?.id) || !validId(r?.tuid))) {
+      return { records: [], error: '禁言记录号或用户 ID 无效' };
+    }
+    return {
+      records: rows.map(r => ({
+        tuid: String(r.tuid), uname: r.tname, ctime: r.ctime,
+        recordId: String(r.id), byAdmin: r.admin_level === 1
+      })),
+      error: ''
+    };
+  } catch {
+    return { records: [], error: '禁言列表请求失败，请稍后重试' };
+  }
+}
 
 app.get('/api/bans', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const roomId = String(ROOM_ID);
+  const scope = { roomId, roomGeneration };
   // 桌面验收会自动刷新列表，隔离模式下不向直播平台发起查询。
-  if (UI_SMOKE_TEST) return res.json({ pending: [], records: [], total: 0, error: '', banHours: BAN_HOURS });
-  let records = [];
-  let error = '';
+  if (UI_SMOKE_TEST) return res.json({ ...scope, pending: [], records: [], total: 0, error: '', banHours: BAN_HOURS });
+  if (!pendingUnbanPersistence.ready) {
+    return res.json({ ...scope, error: '解禁队列尚未恢复，正在重试，请核查场控日志' });
+  }
   const force = String(req.query.fresh || '') === '1';
-  if (!force && Date.now() - bansCache.at < 60000) {
-    records = bansCache.records;
-    error = bansCache.error;
-  } else {
-    try {
-      const j = await fetchSilentPage(1);
-      if (j.code === 0) {
-        records = (j.data?.data || []).map(r => ({
-          tuid: String(r.tuid), uname: r.tname, ctime: r.ctime,
-          recordId: String(r.id), byAdmin: r.admin_level === 1
-        }));
-      } else {
-        error = `B 站返回 ${j.code} ${j.message || ''}`;
-      }
-    } catch (e) { error = e.message; }
-    bansCache = { at: Date.now(), records, error };
+  if (force || bansCache?.roomId !== roomId || bansCache.roomGeneration !== roomGeneration ||
+      performance.now() >= bansCache.expiresAt) {
+    // 同代轮询共享在途查询。强刷替换旧查询，成功后缓存一分钟，失败允许下次轮询重试。
+    const entry = { ...scope, expiresAt: Infinity };
+    entry.result = readBanRecords(roomId).then(result => {
+      entry.expiresAt = result.error ? 0 : performance.now() + 60000;
+      return result;
+    });
+    bansCache = entry;
+  }
+  const current = bansCache;
+  const { records, error } = await current.result;
+  if (current !== bansCache || roomId !== String(ROOM_ID) || scope.roomGeneration !== roomGeneration) {
+    return res.status(409).json({ roomId: String(ROOM_ID), roomGeneration, error: '房间或禁言列表已变化，请刷新' });
   }
 
   res.json({
-    pending: pendingUnbans.map(x => ({
+    ...scope,
+    pending: pendingForRoom(roomId).map(x => ({
       tuid: x.tuid, uname: x.uname, recordId: x.recordId,
-      bannedAt: x.bannedAt, unbanAt: x.unbanAt,
-      remainMs: Math.max(0, x.unbanAt - Date.now())
+      bannedAt: x.bannedAt, ...unbanTiming(x)
     })),
     records,
     total: records.length,
@@ -5187,62 +6377,96 @@ function findPendingUnbanForManual(items, tuid, recordId) {
 
 // 手动解禁：传 tuid 或 recordId 都行
 app.post('/api/unban', async (req, res) => {
-  bansCache.at = 0;
+  if (!pendingUnbanPersistence.ready) {
+    return res.status(503).json({ ok: false, error: '解禁队列尚未恢复，未执行解禁' });
+  }
+  const { conflict, key } = beginBanAction(req.body, '手动解禁');
+  if (conflict) return res.status(409).json({ ok: false, error: conflict });
+  const context = currentAdminContext();
+  const { roomId } = context;
   const { tuid = '', recordId = '' } = req.body || {};
   try {
     let id = recordId ? String(recordId) : '';
     let uname = '';
     let uid = String(tuid || '');
 
-    const item = findPendingUnbanForManual(pendingUnbans, tuid, recordId);
+    const item = findPendingUnbanForManual(pendingForRoom(roomId), tuid, recordId);
+    if (item && uid && String(item.tuid) !== uid) {
+      return res.status(409).json({ ok: false, error: '待解禁用户与记录不符，请刷新列表' });
+    }
+    if (id && !item && pendingUnbans.some(x => String(x.recordId) === id)) {
+      return res.status(409).json({ ok: false, error: '禁言记录不属于当前房间，请刷新列表' });
+    }
     if (item) { id = item.recordId; uname = item.uname || ''; uid = uid || String(item.tuid || ''); }
 
     // 名字一定要拿到真实昵称：优先按 uid 查，其次按记录 id 查，绝不拿 uid 当名字播报
     if (!uname || /^\d+$/.test(uname)) {
       try {
         let rec = null;
-        if (uid) rec = await findSilentRecord(uid);
-        if (!rec && id) rec = await findSilentRecordById(id);
+        if (uid) rec = await findSilentRecord(uid, roomId);
+        if (!rec && id) rec = await findSilentRecordById(id, roomId);
         if (rec) { id = id || String(rec.id); uname = rec.tname || uname; uid = uid || String(rec.tuid || ''); }
       } catch (e) { /* 查不到就用下面的兜底 */ }
+      // 查昵称期间原记录可能刚登记、被替换或已销账，旧快照不能绕过新待办的核查。
+      if (id && item !== findPendingUnbanForManual(pendingForRoom(roomId), uid, id)) {
+        return res.status(409).json({ ok: false, error: '待解禁记录已变化，请刷新列表' });
+      }
     }
 
     if (!id) return res.status(404).json({ ok: false, error: '找不到这个人的禁言记录（可能已经解禁了）' });
 
-    const succeeded = await unbanByRecord({ recordId: String(id), tuid: String(uid), uname: uname || '这位水友' }, 'manual');
+    // 保留本次操作原有的核查状态，写盘的标记供中断后恢复使用。
+    const target = {
+      ...item, roomId, recordId: String(id), tuid: String(item?.tuid || uid), uname: uname || '这位水友'
+    };
+    if (!saveUnbanIntent(item)) {
+      return res.status(503).json({ ok: false, error: '无法保存解禁核查状态，未执行解禁' });
+    }
+    const succeeded = await unbanByRecord(target, 'manual', context.generation);
     if (!succeeded) {
       return res.status(502).json({ ok: false, error: '解禁未能确认成功，请检查场控日志和待处理队列' });
     }
     res.json({ ok: true, recordId: id, uname: uname || '' });
-  } catch (e) {
-    res.status(500).json({ ok: false, error: e.message });
+  } catch {
+    return unconfirmedBanAction(res, '手动解禁');
+  } finally {
+    finishBanAction(key);
+    invalidateBans(roomId);
   }
 });
 
 // 测试禁言：给指定 uid 禁言，minutes 分钟后自动解禁（默认 1 分钟）
 app.post('/api/test-ban', async (req, res) => {
-  const { uid = '', uname = '测试号', minutes = 1 } = req.body || {};
-  if (!uid || String(uid) === '0') return res.status(400).json({ ok: false, error: 'uid 不能为空' });
-  const mins = Math.min(1440, Math.max(0.2, Number(minutes) || 1));
+  const { conflict, key } = beginBanAction(req.body, '测试禁言');
+  if (conflict) return res.status(409).json({ ok: false, error: conflict });
+  const roomId = String(ROOM_ID);
   try {
-const ok = await banUser1Hour(String(uid), String(uname), '面板禁言', Math.round(mins * 60000), true);
+    const { uid = '', uname = '测试号', minutes = 1 } = req.body || {};
+    if (!uid || String(uid) === '0') return res.status(400).json({ ok: false, error: 'uid 不能为空' });
+    const mins = Math.min(1440, Math.max(0.2, Number(minutes) || 1));
+    const ok = await banUser1Hour(String(uid), String(uname), '面板禁言', Math.round(mins * 60000), true);
     if (!ok) return res.status(500).json({ ok: false, error: '禁言失败，看日志' });
-    bansCache.at = 0;
+    invalidateBans(roomId);
     res.json({ ok: true, uid: String(uid), minutes: mins, note: `${mins} 分钟后自动解禁（可在面板「立即解禁」）` });
-  } catch (e) {
-    res.status(500).json({ ok: false, error: e.message });
+  } catch {
+    return unconfirmedBanAction(res, '测试禁言');
+  } finally {
+    finishBanAction(key);
   }
 });
 
 // 弹幕流里点人 -> 禁言（minutes 自定义，默认 60 分钟）
 app.post('/api/ban', async (req, res) => {
-  const { uid = '', uname = '', minutes = 60, msg = '' } = req.body || {};
-  if (!uid || String(uid) === '0') {
-    return res.status(400).json({ ok: false, error: '这个用户拿不到 uid（隐私保护），禁不了言' });
-  }
-  const permanent = (req.body && req.body.permanent === true) || Number(minutes) === 0;
-  const mins = permanent ? 0 : Math.min(14400, Math.max(0.2, Number(minutes) || 60));
+  const { conflict, key } = beginBanAction(req.body, '手动禁言');
+  if (conflict) return res.status(409).json({ ok: false, error: conflict });
+  const roomId = String(ROOM_ID);
   try {
+    const { uid = '', uname = '', minutes = 60, msg = '' } = req.body || {};
+    if (!uid || String(uid) === '0') {
+      return res.status(400).json({ ok: false, error: '这个用户拿不到 uid（隐私保护），禁不了言' });
+    }
+    const permanent = (req.body && req.body.permanent === true) || Number(minutes) === 0;
+    const mins = permanent ? 0 : Math.min(14400, Math.max(0.2, Number(minutes) || 60));
     // 没给名字就从最近弹幕里找一下，避免播报时 @ 一串数字
     let name = String(uname || '').trim();
     if (!name) {
@@ -5252,10 +6476,12 @@ app.post('/api/ban', async (req, res) => {
     const durMs = permanent ? 0 : Math.round(mins * 60000);
     const ok = await banUser1Hour(String(uid), name || String(uid), msg || '手动禁言', durMs, true);
     if (!ok) return res.status(500).json({ ok: false, error: '禁言失败，看日志' });
-    bansCache.at = 0;
+    invalidateBans(roomId);
     res.json({ ok: true, uid: String(uid), uname: name, minutes: mins, permanent });
-  } catch (e) {
-    res.status(500).json({ ok: false, error: e.message });
+  } catch {
+    return unconfirmedBanAction(res, '手动禁言');
+  } finally {
+    finishBanAction(key);
   }
 });
 
@@ -5264,18 +6490,37 @@ app.get('/events', (req, res) => {
   attachSseClient(res, clients, initialFrames);
 });
 
-// 弹幕流 SSE：先把最近的发一遍，再持续推送
+// 桌面按代次接续，旧客户端仍使用原来的完整游标序列。
+function currentFeedItem(entry) {
+  return entry.roomGeneration === roomGeneration && entry.roomId === String(ROOM_ID);
+}
+
 // 最近弹幕（首屏兜底，避免刚连上时空着）
 app.get('/api/danmu-recent', (req, res) => {
   const n = Math.min(FEED_MAX, Number(req.query.limit) || 120);
-  res.json({ items: danmuFeed.slice(-n) });
+  const items = danmuFeed.slice(-n);
+  if (req.query.scope !== '1') return res.json({ items });
+  res.json({ roomId: String(ROOM_ID), roomGeneration, items: items.filter(currentFeedItem) });
 });
 
 app.get('/events/danmu', (req, res) => {
   const cursor = req.query.after;
   const start = cursor ? danmuFeed.findIndex(entry => entry.feedId === cursor) + 1 : 0;
-  const initialFrames = danmuFeed.slice(start).map(entry => `data: ${JSON.stringify(entry)}\n\n`);
-  attachSseClient(res, feedClients, initialFrames);
+  const scoped = req.query.scope === '1';
+  // 订阅时固定房间和条目，等连接可写再逐条序列化，避免每个客户端复制整窗字符串。
+  const room = scoped ? feedRoomFrame() : '';
+  const items = danmuFeed.slice(start);
+  const snapshot = scoped ? items.filter(currentFeedItem) : items;
+  function* initialFrames() {
+    if (room) yield room;
+    for (const entry of snapshot) {
+      // 续写可能在 drain 回调内，隔离单条编码异常，避免中断其他消息和连接。
+      let data;
+      try { data = JSON.stringify(entry); } catch { continue; }
+      if (data !== undefined) yield `data: ${data}\n\n`;
+    }
+  }
+  attachSseClient(res, feedClients, initialFrames());
 });
 
 // ====== 弹幕存档：列表 + 单日数据（给图形化页面用） ======
@@ -5579,6 +6824,8 @@ app.get('/danmu', (req, res) => {
   header .workspace-nav a { color:#b4c4da; border:0; font-size:14px; background:none; text-decoration:none; }
   header .workspace-nav a[aria-current="page"],header .workspace-nav a:hover { background:#163837!important; color:#83f2d3!important; box-shadow:none!important; }
   .connection { font-size:13px; color:#9fb1c9; }
+  #retryFeed { margin-left:8px; min-height:32px; padding:5px 10px; background:#163837; color:#80efd5; border:1px solid #4fc8b0; border-radius:8px; font:inherit; cursor:pointer; }
+  #retryFeed:disabled { opacity:.7; cursor:wait; }
   #connState::before { content:""; display:inline-block; width:7px; height:7px; background:currentColor; border-radius:50%; margin:0 7px; }
   .tools { width:100%; gap:16px; border-top:1px solid #26354a; padding-top:16px; font-size:13px; }
   .tools :is(select,button),.tools input#q { background:#111c2d; border:1px solid #30415a; border-radius:8px; padding:8px 12px; font:inherit; color:#dbe6f5; min-height:38px; }
@@ -5641,7 +6888,9 @@ app.get('/danmu', (req, res) => {
     <a href="/reports">复盘报告</a>
     <a href="/words">词库管理</a>
   </nav>
-  <span class="connection">实时通道 <b id="connState" style="color:#d29922">连接中</b></span>
+  <span class="connection">实时通道 <b id="connState" role="status" aria-atomic="true" style="color:#d29922">连接中</b>
+    <button type="button" id="retryFeed" aria-describedby="connState" hidden>重连弹幕流</button>
+  </span>
   <div class="tools">
     <select id="kind" aria-label="消息类型"><option value="">全部消息</option><option value="chat">普通弹幕</option><option value="emote">含表情</option><option value="sc">醒目留言</option><option value="gift">礼物与上舰</option></select>
     <input id="q" aria-label="搜索弹幕" placeholder="搜索昵称、弹幕或回复对象">
@@ -5682,7 +6931,11 @@ app.get('/danmu', (req, res) => {
   const hideBotEl = document.getElementById('hideBot');
   const onlyBadEl = document.getElementById('onlyBad');
   let paused = false, rows = 0, cleared = false;
+  const feedLimit = 800;
   const feedItems = [];
+  // 已处理的前缀包含被筛掉的消息。后台页即使停帧，也只保留同一个有界窗口。
+  let total = 0, processed = 0, expiredRows = 0, feedFrame = null;
+  let hadItems = false;
 
   function hhmmss(ts) {
     const d = new Date(ts);
@@ -5701,7 +6954,8 @@ app.get('/danmu', (req, res) => {
     return true;
   }
 
-  function appendRow(e) {
+  function appendRow(item) {
+    const e = item.entry;
     const div = document.createElement('div');
     div.className = 'row' + (e.isSC ? ' sc' : '') + (e.violation ? ' bad' : '');
 
@@ -5768,21 +7022,112 @@ app.get('/danmu', (req, res) => {
     action.textContent = '操作';
     action.setAttribute('aria-label', '操作 ' + e.uname + ' 的弹幕');
     div.appendChild(action);
-    div.addEventListener('click', () => openModal(e));
+    div.addEventListener('click', () => openModal(item));
 
+    if (!rows && feedEl.children.length) feedEl.replaceChildren();
     feedEl.appendChild(div);
+    item.row = div;
+  }
+
+  function feedItem(entry) {
+    return { entry, row: null };
+  }
+
+  // 只在暂停且整表重绘时记录位置。按实际高度二分查找首个可见行，重复发言也各自定位。
+  let emptyPosition = null;
+  function pausedFeedPosition() {
+    if (!paused || !feedItems.length) return null;
+    if (!rows) return emptyPosition;
+    const top = feedEl.getBoundingClientRect().top;
+    let lo = 0, hi = rows - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (feedEl.children[mid].getBoundingClientRect().bottom <= top) lo = mid + 1;
+      else hi = mid;
+    }
+    const row = feedEl.children[lo];
+    return { item: feedItems.find(item => item.row === row), offset: row.getBoundingClientRect().top - top };
+  }
+
+  function restoreFeedPosition(position) {
+    // 连续输入暂时没有匹配时，保留原位置。原行已被筛掉则取后续首个匹配，末尾由浏览器限位。
+    emptyPosition = rows ? null : position;
+    if (!position || !rows) return;
+    const start = feedItems.indexOf(position.item);
+    const target = feedItems.find((item, i) => i >= start && item.row);
+    if (!target) {
+      feedEl.scrollTop = feedEl.scrollHeight;
+      return;
+    }
+    const rect = target.row.getBoundingClientRect();
+    // 窗口变宽后正文可能少换几行。旧偏移已越过行尾时从该行开头显示。
+    const offset = target === position.item && position.offset > -rect.height ? position.offset : 0;
+    feedEl.scrollTop += rect.top - feedEl.getBoundingClientRect().top - offset;
+  }
+
+  function restoreFeedFocus(item) {
+    // 只回到同一条仍在视野内的操作。过期、被筛掉或已滚出视野时不代选其他人。
+    const action = item?.row?.querySelector('.manage');
+    if (action?.isConnected) {
+      const rect = action.getBoundingClientRect();
+      const view = feedEl.getBoundingClientRect();
+      if (rect.bottom > view.top && rect.top < view.bottom) {
+        action.focus({ preventScroll: true });
+        return;
+      }
+    }
+    qEl.focus({ preventScroll: true });
   }
 
   function renderFeed() {
+    // 筛选、清屏、切房立即使用最新窗口，取消上一轮增量绘制。
+    if (feedFrame !== null) cancelAnimationFrame(feedFrame);
+    const position = pausedFeedPosition();
+    const focusedRow = document.activeElement?.parentNode;
+    const hadFocus = focusedRow?.parentNode === feedEl;
+    const focusedItem = hadFocus && feedItems.find(item => item.row === focusedRow);
     feedEl.replaceChildren();
-    rows = 0;
-    feedItems.forEach(e => {
-      if (!matches(e)) return;
-      appendRow(e);
+    rows = processed = expiredRows = 0;
+    hadItems = false;
+    paintFeed();
+    restoreFeedPosition(position);
+    if (hadFocus) restoreFeedFocus(focusedItem);
+  }
+
+  function paintFeed() {
+    feedFrame = null;
+    // 停帧时旧前缀可能全部过期，此时无匹配提示仍然有效。
+    const firstBatch = !hadItems;
+    hadItems = feedItems.length > 0;
+    const previousRows = rows;
+    // 暂停只停止跟随。先集中读取旧行高度，再移除并一次补偿滚动位置。
+    let top;
+    if (paused && expiredRows) {
+      top = feedEl.scrollTop;
+      for (let i = 0; i < expiredRows; i++) top -= feedEl.children[i].offsetHeight;
+    }
+    const focused = expiredRows ? document.activeElement : null;
+    for (let i = 0; i < expiredRows; i++) feedEl.children[0].remove();
+    if (focused && !focused.isConnected) qEl.focus({ preventScroll: true });
+    rows -= expiredRows;
+    expiredRows = 0;
+    const retained = rows;
+    for (; processed < feedItems.length; processed++) {
+      const item = feedItems[processed];
+      item.row = null;
+      try {
+        if (!matches(item.entry)) continue;
+        appendRow(item);
+      } catch {
+        // 延续逐条隔离，异常数据不能卡住整帧或让下一帧重复处理这一条。
+        continue;
+      }
       rows++;
-    });
-    document.getElementById('cnt').textContent = rows;
-    if (!rows) {
+    }
+    document.getElementById('total').textContent = total;
+    if (firstBatch || rows !== previousRows) document.getElementById('cnt').textContent = rows;
+    if (!rows && (firstBatch || previousRows)) {
+      if (feedEl.children.length) feedEl.replaceChildren();
       const empty = document.createElement('div');
       empty.className = 'feed-empty';
       empty.setAttribute('role', 'status');
@@ -5804,11 +7149,15 @@ app.get('/danmu', (req, res) => {
         title.textContent = '没有匹配的弹幕';
         description.textContent = '当前筛选条件没有匹配记录。试试清空关键词，或调整“隐藏自己发的”和“只看违规”筛选。';
         hint.textContent = 'NO MATCH · ADJUST FILTERS';
+      } else if (connection.includes('未响应')) {
+        title.textContent = '实时连接暂未响应';
+        description.textContent = '可以继续等待，或点击上方“重连弹幕流”重新连接。';
+        hint.textContent = 'WAITING FOR CONNECTION';
       } else if (connection.includes('断开')) {
         title.textContent = '实时连接暂不可用';
         description.textContent = '弹幕流正在尝试重新连接。页面会自动重试，连接恢复后会继续接收新弹幕。';
         hint.textContent = 'RECONNECTING · PLEASE WAIT';
-      } else if (connection.includes('连接中')) {
+      } else if (connection.includes('连接中') || connection.includes('重连中')) {
         title.textContent = '正在建立实时连接';
         description.textContent = '连接成功后，新弹幕会实时显示。也可以稍后刷新页面载入最近记录。';
         hint.textContent = 'CONNECTING · WAITING FOR LIVE EVENTS';
@@ -5820,66 +7169,136 @@ app.get('/danmu', (req, res) => {
       empty.append(mark, title, description, hint);
       feedEl.appendChild(empty);
     }
-    if (!paused) feedEl.scrollTop = feedEl.scrollHeight;
+    if (top !== undefined) feedEl.scrollTop = Math.max(0, top);
+    else if (!paused && rows > retained) feedEl.scrollTop = feedEl.scrollHeight;
   }
 
   let lastId = '';
+  let feedRoom;
+  function sameFeedRoom(e) {
+    return e.roomId === feedRoom?.roomId && e.roomGeneration === feedRoom?.roomGeneration;
+  }
+
+  function syncFeedRoom(next) {
+    if (sameFeedRoom(next)) return;
+    feedRoom = next;
+    closeModal();
+    feedItems.length = 0;
+    lastId = '';
+    cleared = false;
+    total = 0;
+    renderFeed();
+  }
+
   function addRow(e) {
     if (e.feedId) lastId = e.feedId;
     cleared = false;
-    feedItems.push(e);
-    const expired = feedItems.length > 800 ? feedItems.shift() : null;
-    if (expired && matches(expired)) {
-      const first = feedEl.querySelector('.row');
-      const offset = first.offsetHeight;
-      first.remove();
-      if (paused) feedEl.scrollTop -= offset;
-      rows--;
+    total++;
+    feedItems.push(feedItem(e));
+    if (feedItems.length > feedLimit) {
+      // 按实际绘制结果淘汰，接收时不重新执行筛选或读取布局。
+      const expired = feedItems.shift();
+      if (expired.row) expiredRows++;
+      expired.row = null;
+      if (emptyPosition?.item === expired) emptyPosition = null;
+      if (processed > 0) processed--;
     }
-    if (!rows) return renderFeed();
-    if (matches(e)) {
-      appendRow(e);
-      rows++;
-      if (!paused) feedEl.scrollTop = feedEl.scrollHeight;
-    }
-    document.getElementById('cnt').textContent = rows;
+    if (feedFrame === null) feedFrame = requestAnimationFrame(paintFeed);
   }
 
   // 先取历史，再从最后一个事件接续。真实重复发言拥有不同 ID，不能按正文去重。
-  fetch('/api/danmu-recent?limit=600', { cache: 'no-store', signal: AbortSignal.timeout(4000) })
+  let feedSuspended = false, feedWaitTimer, modalTimer;
+  const historyRead = new AbortController();
+  const historyTimeout = AbortSignal.timeout(4000);
+  fetch('/api/danmu-recent?limit=600&scope=1', {
+    cache: 'no-store', signal: AbortSignal.any ? AbortSignal.any([historyRead.signal, historyTimeout]) : historyTimeout
+  })
     .then(r => r.json()).then(d => {
-      const items = Array.isArray(d.items) ? d.items.slice(-800) : [];
+      if (historyRead.signal.aborted) return;
+      feedRoom = { roomId: d.roomId, roomGeneration: d.roomGeneration };
+      const items = Array.isArray(d.items) ? d.items.filter(sameFeedRoom).slice(-feedLimit) : [];
       lastId = items.at(-1)?.feedId || '';
       if (cleared) return;
-      feedItems.push(...items);
-      document.getElementById('total').textContent = items.length;
+      feedItems.push(...items.map(feedItem));
+      total = items.length;
       renderFeed();
-    }).catch(renderFeed).finally(connectFeed);
+    }).catch(() => { if (!historyRead.signal.aborted) renderFeed(); })
+    .finally(() => { if (!historyRead.signal.aborted) connectFeed(); });
 
-  let es = null;
+  const retryFeed = document.getElementById('retryFeed');
+  let es = null, feedRetryTimer = null;
+  function feedStatus(label, color, canRetry) {
+    const s = document.getElementById('connState');
+    s.textContent = label;
+    s.style.color = color;
+    retryFeed.disabled = !canRetry;
+    if (canRetry) retryFeed.hidden = false;
+    if (!rows) renderFeed();
+  }
+  function scheduleFeedRetry() {
+    feedStatus('已断开，3 秒后自动重连', '#f85149', true);
+    const timer = setTimeout(() => {
+      if (feedRetryTimer === timer) connectFeed();
+    }, 3000);
+    feedRetryTimer = timer;
+  }
   function connectFeed() {
-    es = new EventSource('/events/danmu' + (lastId ? '?after=' + encodeURIComponent(lastId) : ''));
-    es.onopen = () => { const s = document.getElementById('connState'); if (s) { s.textContent = '已连接'; s.style.color = '#3fb950'; } if (!rows) renderFeed(); };
-    es.onmessage = ev => {
+    if (feedSuspended) return;
+    if (feedRetryTimer !== null) {
+      clearTimeout(feedRetryTimer);
+      feedRetryTimer = null;
+    }
+    if (!retryFeed.hidden) feedStatus('重连中', '#d29922', false);
+    let source;
+    try { source = new EventSource('/events/danmu?scope=1' + (lastId ? '&after=' + encodeURIComponent(lastId) : '')); }
+    catch { return scheduleFeedRetry(); }
+    es = source;
+    feedWaitTimer = setTimeout(() => {
+      if (source === es) feedStatus('连接暂未响应', '#d29922', true);
+    }, 10000);
+    source.onopen = () => {
+      if (source !== es) return;
+      clearTimeout(feedWaitTimer);
+      retryFeed.hidden = true;
+      feedStatus('已连接', '#3fb950', false);
+    };
+    source.addEventListener('feed-room', ev => {
+      if (source !== es) return;
+      syncFeedRoom(JSON.parse(ev.data));
+    });
+    source.onmessage = ev => {
+      if (source !== es) return;
       try {
         const e = JSON.parse(ev.data);
-        document.getElementById('total').textContent = Number(document.getElementById('total').textContent || 0) + 1;
+        if (!sameFeedRoom(e)) return;
         addRow(e);
       } catch (err) {}
     };
-    es.onerror = () => {
-      try { es.close(); } catch (e) {}
-      const s = document.getElementById('connState'); if (s) { s.textContent = '已断开，重连中'; s.style.color = '#f85149'; }
-      if (!rows) renderFeed();
-      setTimeout(connectFeed, 3000);
+    source.onerror = () => {
+      if (source !== es) return;
+      clearTimeout(feedWaitTimer);
+      es = null;
+      source.close();
+      scheduleFeedRetry();
     };
   }
+  retryFeed.addEventListener('click', () => {
+    if (feedSuspended || retryFeed.hidden || retryFeed.disabled) return;
+    clearTimeout(feedWaitTimer);
+    const previous = es;
+    es = null;
+    previous?.close();
+    connectFeed();
+  });
 
 
   document.getElementById('pause').addEventListener('click', (ev) => {
     paused = !paused;
     ev.target.setAttribute('aria-pressed', String(paused));
-    if (!paused) feedEl.scrollTop = feedEl.scrollHeight;
+    if (!paused) {
+      emptyPosition = null;
+      feedEl.scrollTop = feedEl.scrollHeight;
+    }
     ev.target.textContent = paused ? '继续滚动' : '暂停滚动';
   });
   document.getElementById('clear').addEventListener('click', () => {
@@ -5893,6 +7312,8 @@ app.get('/danmu', (req, res) => {
 
   // ====== 点击弹幕 -> 禁言弹窗 ======
   const mask = document.getElementById('mask');
+  const banButtons = document.querySelectorAll('.modal button[data-min]');
+  const unbanButton = document.getElementById('mUnban');
   let current = null;
 
   function tip(msg, color) {
@@ -5901,65 +7322,119 @@ app.get('/danmu', (req, res) => {
     el.style.color = color || '#8b949e';
   }
 
-  function openModal(e) {
-    current = e;
+  function lockActions(locked) {
+    banButtons.forEach(btn => { btn.disabled = locked; });
+    unbanButton.disabled = locked;
+  }
+
+  function openModal(item) {
+    const e = item.entry;
+    if (!sameFeedRoom(e)) return;
+    // 每次打开都使用独立对象，即使关闭后又点了同一行，旧回执也不能改写新弹窗。
+    current = { ...e, item };
+    const scoped = typeof e.roomId === 'string' && e.roomId && Number.isSafeInteger(e.roomGeneration) && e.roomGeneration >= 0;
     document.getElementById('mWho').textContent =
-      e.uname + '  ·  uid ' + e.uid + (e.medal ? '  ·  ' + (e.medalName || '') + ' ' + e.medal + ' 级' : '');
+      (scoped ? '房间 ' + e.roomId + '  ·  ' : '') + e.uname + '  ·  uid ' + e.uid + (e.medal ? '  ·  ' + (e.medalName || '') + ' ' + e.medal + ' 级' : '');
     document.getElementById('mQuote').textContent = e.text;
     const noUid = !e.uid || e.uid === '0';
-    tip(noUid ? '这个用户拿不到 uid（隐私保护），禁不了言' : '禁言到期会自动解禁，也可以在监控面板手动解禁', noUid ? '#f85149' : '#6e7681');
+    lockActions(!scoped || noUid);
+    if (!scoped) tip('无法确认弹幕所属房间，请刷新页面', '#f85149');
+    else tip(noUid ? '这个用户拿不到 uid（隐私保护），禁不了言' : '禁言到期会自动解禁，也可以在监控面板手动解禁', noUid ? '#f85149' : '#6e7681');
     mask.classList.add('on');
     document.getElementById('mCancel').focus();
   }
 
-  function closeModal() { mask.classList.remove('on'); current = null; }
-
-  async function doBan(minutes) {
-    if (!current) return;
-    if (!current.uid || current.uid === '0') return tip('这个用户拿不到 uid，禁不了言', '#f85149');
-    const permanent = Number(minutes) === 0;
-    if (permanent && !confirm('确定永久禁言 ' + current.uname + ' ？\\n\\n永久禁言不会自动解禁，只能在面板里手动解')) return;
-    tip(permanent ? '正在永久禁言...' : '正在禁言...');
-    try {
-      const r = await fetch('/api/ban', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ uid: current.uid, uname: current.uname, minutes, msg: current.text })
-      });
-      const d = await r.json();
-      if (d.ok) {
-        tip(permanent ? ('已永久禁言 ' + current.uname) : ('已禁言 ' + current.uname + '，' + minutes + ' 分钟后自动解禁'), '#3fb950');
-        setTimeout(closeModal, 1200);
-      } else {
-        tip('失败：' + (d.error || ''), '#f85149');
-      }
-    } catch (e) { tip('请求失败：' + e.message, '#f85149'); }
+  function closeModal() {
+    clearTimeout(modalTimer);
+    const target = current;
+    const restore = target && !feedSuspended &&
+      (document.activeElement === document.body || mask.contains(document.activeElement));
+    mask.classList.remove('on');
+    current = null;
+    if (restore) restoreFeedFocus(sameFeedRoom(target) ? target.item : null);
   }
 
-  async function doUnban() {
-    if (!current) return;
-    tip('正在解禁...');
-    try {
-      const r = await fetch('/api/unban', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ tuid: current.uid, uname: current.uname })
-      });
-      const d = await r.json();
-      tip(d.ok ? ('已解禁 ' + (d.uname || current.uname)) : ('解禁失败：' + (d.error || '')), d.ok ? '#3fb950' : '#f85149');
-    } catch (e) { tip('请求失败：' + e.message, '#f85149'); }
-  }
-
-  document.querySelectorAll('.modal button[data-min]').forEach(btn => {
-    btn.addEventListener('click', () => doBan(Number(btn.dataset.min)));
+  // 离开文档才释放订阅。缓存页返回时首帧会确认房间，按最后收到的游标补齐。
+  window.addEventListener('pagehide', () => {
+    feedSuspended = true;
+    historyRead.abort();
+    clearTimeout(feedWaitTimer);
+    clearTimeout(feedRetryTimer);
+    feedRetryTimer = null;
+    const previous = es;
+    es = null;
+    previous?.close();
+    if (feedFrame !== null) cancelAnimationFrame(feedFrame);
+    feedFrame = null;
+    closeModal();
   });
-  document.getElementById('mUnban').addEventListener('click', doUnban);
+  window.addEventListener('pageshow', () => {
+    if (!feedSuspended) return;
+    feedSuspended = false;
+    feedStatus('重连中', '#d29922', false);
+    if (processed < feedItems.length) paintFeed();
+    connectFeed();
+  });
+
+  async function submitAction(minutes) {
+    const target = current;
+    if (!target || unbanButton.disabled || !sameFeedRoom(target)) return;
+    const { uid, uname, roomId, roomGeneration } = target;
+    const unban = minutes === undefined;
+    const permanent = minutes === 0;
+    if (permanent && !confirm('确定永久禁言 ' + uname + ' ？\\n\\n永久禁言不会自动解禁，只能在面板里手动解')) return;
+    lockActions(true);
+    tip(unban ? '正在解禁...' : permanent ? '正在永久禁言...' : '正在禁言...');
+    let closing = false;
+    try {
+      const payload = unban ? { tuid: uid, uname } : { uid, uname, minutes, msg: target.text };
+      const banActionId = crypto.getRandomValues(new Uint32Array(4)).join('-');
+      const r = await fetch(unban ? '/api/unban' : '/api/ban', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ ...payload, roomId, roomGeneration, banActionId })
+      });
+      const d = await r.json();
+      if (current !== target) return;
+      if (!r.ok || d.ok !== true) {
+        tip((unban ? '解禁失败：' : '失败：') + (d.error || '操作未确认，请核查记录'), '#f85149');
+      } else if (unban) {
+        tip('已解禁 ' + (d.uname || uname), '#3fb950');
+      } else {
+        tip(permanent ? ('已永久禁言 ' + uname) : ('已禁言 ' + uname + '，' + minutes + ' 分钟后自动解禁'), '#3fb950');
+        closing = true;
+        modalTimer = setTimeout(() => { if (current === target) closeModal(); }, 1200);
+      }
+    } catch (e) {
+      if (current === target) tip('请求失败，操作未确认，请核查房间 ' + roomId + ' 的记录', '#f85149');
+    } finally {
+      if (current === target && !closing) lockActions(false);
+    }
+  }
+
+  banButtons.forEach(btn => {
+    btn.addEventListener('click', () => submitAction(Number(btn.dataset.min)));
+  });
+  unbanButton.addEventListener('click', () => submitAction());
   document.getElementById('mCopy').addEventListener('click', async () => {
-    if (!current) return;
-    try { await navigator.clipboard.writeText(String(current.uid)); tip('uid 已复制', '#3fb950'); }
-    catch (e) { tip('复制失败，uid=' + current.uid, '#f85149'); }
+    const target = current;
+    if (!target) return;
+    try { await navigator.clipboard.writeText(String(target.uid)); if (current === target) tip('uid 已复制', '#3fb950'); }
+    catch (e) { if (current === target) tip('复制失败，uid=' + target.uid, '#f85149'); }
   });
   document.getElementById('mCancel').addEventListener('click', closeModal);
   mask.addEventListener('click', (e) => { if (e.target === mask) closeModal(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+  document.addEventListener('keydown', e => {
+    if (!current) return;
+    if (e.key === 'Escape') return closeModal();
+    if (e.key !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey) return;
+    // 首尾只在可用按钮间循环，避免反向 Tab 聚焦遮罩后的末行并带动列表滚动。
+    const buttons = mask.querySelectorAll('button:enabled');
+    const first = buttons[0], last = buttons[buttons.length - 1];
+    if (!mask.contains(document.activeElement) || document.activeElement === (e.shiftKey ? first : last)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    }
+  });
 </script>
 </body>
 </html>`);
@@ -6145,6 +7620,15 @@ app.get('/dashboard', (req, res) => {
   .command-column .bar.bans { min-height:64px; }
   .command-column .bar.bans > span:first-child { color:#8cecff; font-weight:600; }
   .command-column .bar.bans .testbox { width:100%; }
+  .bar.bans :disabled { opacity:.55; cursor:not-allowed; }
+  #autoBanResults { width:100%; min-width:0; overflow-wrap:anywhere; }
+  #autoBanResults summary { cursor:pointer; }
+  #autoBanResults[data-alert="true"] summary { color:#ffbc73; }
+  #autoBanRows { white-space:pre-wrap; max-height:12em; overflow:auto; line-height:1.7; }
+  .bar.bans .ban-select { max-width:min(340px,100%); }
+  .bar.bans .pending-list,.bar.bans .pending-item,#banHint { min-width:0; overflow-wrap:anywhere; }
+  #banHint { color:#bceeff; }
+  #banHint[data-error="true"] { color:#ffb48c; }
   .command-heading { display:flex; align-items:center; gap:12px; }
   .command-heading::after { content:""; flex:1; height:1px; background:linear-gradient(90deg,#58eaff88,transparent); }
   .command-column .word-list { max-width:100%; }
@@ -6241,6 +7725,8 @@ app.get('/dashboard', (req, res) => {
   .runtime-status [data-state="ok"] b { color:#7ee787; }
   .runtime-status [data-state="warn"] b { color:#eac55f; }
   .runtime-status [data-state="bad"] b { color:#ff8b85; }
+  #retryPanelStream { padding:5px 10px; font-size:13px; cursor:pointer; }
+  #retryPanelStream:disabled { opacity:.7; cursor:wait; }
   @media(max-width:760px) { .runtime-status { padding:8px 12px; gap:7px; } .runtime-status .status-pill { min-height:32px; padding:5px 8px; font-size:11px; } }
 
   .settings-feedback { display:none; margin:10px 20px 0; padding:9px 12px; border:1px solid #344b68; border-radius:9px; background:#132238; color:#c9d1d9; font-size:12px; line-height:1.5; }
@@ -6276,6 +7762,7 @@ app.get('/dashboard', (req, res) => {
   .log-toolbar button { padding:6px 10px; font-size:12px; }
   .log-toolbar #logFollow[aria-pressed="false"] { border-color:#a58aff !important; background:linear-gradient(135deg,#392b64,#241d43) !important; }
   #logCount { margin-left:auto; color:#9fb6d2; font-size:12px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  #logFilterStatus { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
   #logs .log-entry[hidden] { display:none !important; }
   @media(max-width:600px) { .log-toolbar input[type="search"] { flex-basis:100%; } #logCount { margin-left:0; } }
 
@@ -6341,7 +7828,23 @@ app.get('/dashboard', (req, res) => {
   .runtime-status { padding:0; background:none; border:0; gap:6px 24px; }
   .runtime-status .status-pill { background:none; border:0; min-height:24px; padding:0; font-size:13px; }
   .runtime-status .status-dot { box-shadow:none; }
+  .admin-queue { display:grid; grid-template-columns:1.5fr repeat(4,minmax(0,1fr)); align-items:center; padding:12px 0; row-gap:10px; border:1px solid #28374d; border-radius:14px; background:#111c2d; color:#aabbd1; font-size:13px; }
+  .admin-queue > span { padding:0 18px; border-left:1px solid #2b3c54; overflow-wrap:anywhere; }
+  .admin-queue > span:first-child { border:0; color:#e5edf8; font-size:15px; font-weight:600; }
+  .admin-queue b { margin-left:8px; color:#e5edf8; font-size:14px; font-variant-numeric:tabular-nums; }
+  #queueState { display:inline-block; padding:3px 9px; border-radius:6px; background:#24334a; font-size:13px; }
+  .admin-queue[data-state="ok"] #queueState { color:#86efd2; background:#153932; }
+  .admin-queue[data-state="warn"] #queueState { color:#ffd589; background:#433421; }
+  .admin-queue[data-state="bad"] #queueState { color:#ffafa9; background:#492932; }
+  .admin-queue .slow { color:#ffbf73; }
+  @media(width < 1024px) {
+    .admin-queue { grid-template-columns:repeat(4,minmax(0,1fr)); }
+    .admin-queue > span:first-child { grid-column:1/-1; }
+    .admin-queue > span { padding:0 12px; border:0; white-space:normal; }
+  }
   #radarBtn { margin-left:auto; padding:4px 12px; font-size:13px; }
+  #reportStatus { align-self:center; font-size:13px; color:#ffd589; }
+  #reportStatus:empty { display:none; }
   #radarBtn[data-online=true] { background:#153932 !important; border-color:#337365 !important; color:#86efd2 !important; }
   #radarSummary { margin-left:10px; color:#c2d3e4; font-weight:400; }
   #radarDialog { margin:auto; width:96vw; height:94vh; max-width:none; max-height:none; border:1px solid #37516b; border-radius:16px; background:#101b2c; color:#e3ecfa; overflow:hidden; }
@@ -6349,6 +7852,7 @@ app.get('/dashboard', (req, res) => {
   #radarDialog::backdrop { background:#030812d9; }
   .radar-toolbar { display:flex; align-items:center; gap:14px; padding:12px 18px; }
   #radarHint { font-size:13px; color:#adccdf; }
+  #radarStandalone { color:#86caff; font-size:13px; }
   #radarClose { margin-left:auto; }
   #radarFrame { flex:1; width:100%; border:0; background:#0d1117; }
   #radarFrame:not([src]) { display:none; }
@@ -6376,13 +7880,14 @@ app.get('/dashboard', (req, res) => {
   .control-group:nth-child(-n+2) { grid-row:span 2; }
   .control-group:nth-child(2) { grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:24px; }
   .control-group-title,.settings-feedback { grid-column:1/-1; margin:0 0 6px; }
+  header .controls .settings-feedback { white-space:normal; overflow-wrap:anywhere; }
   header .switch-label,header .switch-label:has(input:checked) { min-height:44px; padding:5px 2px; border:0; border-radius:0; border-top:1px solid #213147; background:none; box-shadow:none; font-size:14px; }
   header .switch-label:hover { background:#19293e; }
   .switch-state { margin-left:auto; margin-right:6px; font-size:12px; color:#99a9c1; }
   .switch-label:has(input:checked) .switch-state { color:#70dec3; }
   .switch { flex:none; }
   header .switch-label:focus-within { outline:2px solid #83f2d3; outline-offset:-2px; }
-  .slider { background:#42526a; }
+  .slider { background:#61748e; }
   input:checked + .slider { background:#178673; box-shadow:none; }
   .jump { display:flex; align-items:center; justify-content:space-evenly; gap:6px; padding:8px; }
   header .jump a { color:#88dcd1 !important; font-size:13px; }
@@ -6393,14 +7898,70 @@ app.get('/dashboard', (req, res) => {
   .command-column .bar.metrics > span:has(#lastDanmu) { grid-column:1/-1; }
   .command-column .bar.metrics :is(#lastDanmu,#watchState,#aiLast) { white-space:normal; }
   .command-column input[type=checkbox] { width:auto; }
+  #scReview { min-width:0; padding:12px; border:1px solid #344965; border-radius:10px; background:#111c2d; line-height:1.6; overflow-wrap:anywhere; }
+  #scReview summary { color:#83f2d3; cursor:pointer; font-weight:600; }
+  #scReview button { min-height:34px; margin:6px 4px 2px 0; padding:5px 10px; cursor:pointer; }
+  #scReview button:disabled { opacity:.6; cursor:default; }
+  #scReview :focus-visible { outline:2px solid #83f2d3; outline-offset:2px; }
+  #scReviewList { max-height:52vh; overflow:auto; }
+  #scReview article { border-top:1px solid #344965; padding:12px 4px; margin-top:8px; }
+  #scReview p { margin:6px 0; color:#c3d3e8; white-space:pre-wrap; }
+  #scReview textarea { display:block; box-sizing:border-box; width:100%; padding:8px; resize:vertical; background:#0a101b; color:#edf5ff; border:1px solid #536986; border-radius:6px; font:inherit; }
+  #scReview [role=status] { color:#ffda98; }
   header .jump a:focus-visible { outline:2px solid #83f2d3; }
   #logSearch,#roomInput { scroll-margin-top:96px; }
+  #logSearch::placeholder { color:#aabbd1; opacity:1; }
+  #logSearch:focus-visible,#logTypeFilter:focus-visible,#roomInput:focus-visible,.admin-queue:focus-visible,.quick-nav a:focus-visible {
+    outline:2px solid #83f2d3 !important; outline-offset:3px;
+  }
+  /* 保留原生 Tab 顺序。普通桌面只在键盘进入时显示跳转入口。 */
+  .quick-nav { position:fixed; top:8px; left:12px; z-index:100; display:flex; gap:6px; padding:6px; background:#111c2d; border:1px solid #496280; border-radius:12px; transform:translateY(-150%); }
+  .quick-nav:focus-within { transform:none; }
+  header .quick-nav a { padding:7px 10px; color:#9debdc !important; font-size:13px; }
+  header .switch-label { overflow:clip; transition:background-color .15s; }
+  .switch input { position:absolute; inset:0; width:100%; height:100%; margin:0; scroll-margin-block:14px; }
+  .controls,.admin-queue,.jump a { scroll-margin-block:8px; }
+  #toggleAutoBan { scroll-margin-top:68px; }
+  html { scroll-padding-top:8px; }
   @media(max-width:1100px) {
+    html { scroll-padding-bottom:calc(42px + env(safe-area-inset-bottom)); }
+    header .workspace-nav { order:1; width:100%; margin:0; }
+    header h1 { margin-right:auto; }
+  }
+  /* 缩放后仍让概览用双栏、开关用三栏，窄窗才切为单栏。 */
+  @media(width < 760px) {
+    .admin-queue { grid-template-columns:repeat(2,minmax(0,1fr)); }
     .overview,header .controls { grid-template-columns:minmax(0,1fr); }
     .control-group:nth-child(-n+2) { grid-row:auto; }
     .control-group:nth-child(2) { grid-template-columns:minmax(0,1fr); }
-    header .workspace-nav { order:1; width:100%; margin:0; }
-    header h1 { margin-right:auto; }
+  }
+  @media(min-width:760px) and (max-width:1200px) {
+    .admin-queue > span { padding:0 8px; font-size:12px; white-space:normal; }
+    .admin-queue > span:first-child { font-size:12px; }
+    .admin-queue b { margin-left:4px; font-size:12px; white-space:nowrap; }
+    .control-group:nth-child(2) { column-gap:16px; }
+  }
+  @media(min-width:760px) and (width < 1024px) {
+    header .control-group { padding-inline:8px; }
+    header .switch-label > span:first-child { white-space:normal; overflow-wrap:anywhere; }
+  }
+  /* 双栏窄窗给“轮播/已下播”和七位累计值留出一行。 */
+  @media(min-width:760px) and (width < 960px) {
+    .metric { padding-inline:10px; gap:8px; }
+    .metric svg { width:32px; height:32px; padding:6px; }
+    .metric strong { font-size:22px; }
+    #hudLive { font-size:17px; }
+  }
+  /* 横向短窗的标题已隐藏，让工作区和操作按钮共用一行，保留开关的点击高度。 */
+  @media(min-width:760px) and (max-width:1100px) and (max-height:600px) {
+    header .topline { min-height:0; padding-block:4px; row-gap:6px; }
+    header .workspace-nav { order:0; width:auto; margin-right:auto; }
+    header .control-group { padding-block:8px 5px; }
+    .control-group-title { margin-bottom:4px; }
+    .metric,.telemetry-panel { padding-block:12px; }
+  }
+  @media(min-width:760px) and (max-height:550px) {
+    header .quick-nav { position:static; transform:none; flex-basis:100%; padding:0; border:0; background:none; }
   }
   @media(max-width:600px) {
     body { padding:0 10px 20px; }
@@ -6411,6 +7972,11 @@ app.get('/dashboard', (req, res) => {
 <header>
   <div class="topline">
     <h1><svg width="36" height="36" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#68dfc5"/><path d="M7 15V8l9 5a22 22 0 0 1 8 0l9-5v14C33 36 7 36 7 22Z" fill="#0c2431"/><path d="M13 20v3m14-3v3m-9 2 2 1.5 2-1.5" fill="none" stroke="#8ef3da" stroke-width="2.4" stroke-linecap="round"/></svg>鱼鱼猫<span>场控台</span></h1>
+    <nav class="quick-nav" aria-label="快速定位">
+      <a href="#adminQueue">管理员队列</a>
+      <a href="#toggleAutoBan">功能开关</a>
+      <a href="#logSearch">日志搜索</a>
+    </nav>
     <nav class="workspace-nav" aria-label="工作区导航">
       <a href="/dashboard" aria-current="page">监控面板</a>
       <a href="/danmu" target="_blank" rel="noopener">弹幕流 ↗</a>
@@ -6421,22 +7987,35 @@ app.get('/dashboard', (req, res) => {
     <button id="btnPanelPwd">面板密码</button>
     <button id="btnFinalize">生成复盘</button>
   </div>
-<section class="runtime-status" aria-label="系统连接状态" aria-live="polite">
-  <span class="status-pill" id="statusBiliWatch" data-state="pending"><i class="status-dot"></i>直播间监听 <b>检查中</b></span>
-  <span class="status-pill" id="statusBiliRole" data-state="pending"><i class="status-dot"></i>B站权限 <b>检查中</b></span>
-  <span class="status-pill" id="statusPanelStream" data-state="pending"><i class="status-dot"></i>面板实时通道 <b>连接中</b></span>
-  <span class="status-pill" id="statusBiliCookie" data-state="pending"><i class="status-dot"></i>B站 Cookie <b>检查中</b></span>
+<section class="runtime-status" aria-label="系统连接状态">
+  <span class="status-pill" id="statusBiliWatch" role="status" aria-atomic="true" data-state="pending"><i class="status-dot"></i>直播间监听 <b>检查中</b></span>
+  <span class="status-pill" id="statusBiliRole" role="status" aria-atomic="true" data-state="pending"><i class="status-dot"></i>B站权限 <b>检查中</b></span>
+  <span class="status-pill" id="statusPanelStream" role="status" aria-atomic="true" data-state="pending"><i class="status-dot"></i>面板实时通道 <b>连接中</b></span>
+  <button type="button" id="retryPanelStream" aria-describedby="statusPanelStream" hidden>重连面板通道</button>
+  <span class="status-pill" id="statusBiliCookie" role="status" aria-atomic="true" data-state="pending"><i class="status-dot"></i>B站 Cookie <b>检查中</b></span>
+  <span id="reportStatus" role="status" aria-atomic="true"></span>
   <button id="radarBtn" hidden>切片雷达<span id="radarSummary"></span> ↗</button>
 </section>
 <dialog id="radarDialog" aria-label="切片雷达">
   <div class="radar-toolbar">
     <strong>切片雷达</strong><span id="radarHint" role="status">正在连接本机雷达</span>
+    <a id="radarStandalone" hidden target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">独立打开雷达 ↗</a>
     <button id="radarStart" hidden>启动雷达</button>
     <button id="radarClose" autofocus>返回场控</button>
   </div>
   <iframe id="radarFrame" title="切片雷达工作区" referrerpolicy="no-referrer"
-    sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads"></iframe>
+    sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"></iframe>
 </dialog>
+<section class="admin-queue" id="adminQueue" tabindex="-1" aria-label="管理员队列" data-state="pending"
+  aria-describedby="queueState queuePendingInfo queueWaitInfo queueInteractionInfo queueRunInfo"
+  data-room-generation="${roomGeneration}" data-queue-generation="${adminQueueGeneration}"
+  data-backlog="${ADMIN_BACKLOG_STEP}" data-wait-ms="${ADMIN_WAIT_WARN_MS}" data-run-ms="${ADMIN_RUN_WARN_MS}">
+  <span role="status" aria-atomic="true">管理员队列 <b id="queueState">读取中</b></span>
+  <span id="queuePendingInfo">关键待执行 <b id="queueCritical">—</b></span>
+  <span id="queueWaitInfo">关键最长等待 <b id="queueWait">—</b></span>
+  <span id="queueInteractionInfo">互动待执行 <b id="queueInteraction">—</b></span>
+  <span id="queueRunInfo">当前执行 <b id="queueRun">—</b></span>
+</section>
 <div class="overview">
   <section class="hud-deck" aria-label="实时遥测概览">
     <div class="metric"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v14H3z M8 2l4 5 4-5 M8 14h2l2-3 2 6 1-3h2"/></svg><div>直播状态<strong id="hudLive">--</strong></div></div>
@@ -6446,10 +8025,10 @@ app.get('/dashboard', (req, res) => {
   </section>
 <section class="telemetry-panel" aria-label="实时增量趋势"><div class="telemetry-head"><h2>弹幕与回复趋势</h2><div class="telemetry-legend"><span>● 弹幕 <b id="trendDanmu">--</b></span><span>● AI 回复 <b id="trendAi">--</b></span></div></div><div class="plot"><svg viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="最近采样的弹幕和 AI 回复增量"><g stroke="#4b7590" opacity=".35"><path d="M0 10H600 M0 35H600 M0 60H600 M0 85H600 M0 110H600"/></g><polyline id="trendDanmuLine" stroke="#6af4ff"/><polyline id="trendAiLine" stroke="#d0a4ff"/></svg><span class="plot-empty">等待趋势数据</span></div><small id="trendNote">每 5 秒采样 · 最多显示最近 60 个采样点</small></section>
 </div>
-    <div class="controls" aria-label="功能开关">
+    <div class="controls" role="group" aria-label="功能开关">
       <section class="control-group" aria-label="场控防护">
         <h2 class="control-group-title">场控防护</h2>
-      <label class="switch-label">
+      <label class="switch-label" title="按广告和违规词库处理命中的弹幕">
         <span>场控拦截</span>
         <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
@@ -6457,15 +8036,15 @@ app.get('/dashboard', (req, res) => {
           <span class="slider"></span>
         </div>
       </label>
-      <label class="switch-label">
-        <span title="只对广告/违规词库生效">首次警告</span>
+      <label class="switch-label" title="启用阶梯处罚时，首次命中广告或违规词先警告">
+        <span>首次警告</span>
         <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleWarning">
           <span class="slider"></span>
         </div>
       </label>
-      <label class="switch-label" title="违规次数自动升级：警告 → 10分钟 → 1小时 → 24小时">
+      <label class="switch-label" title="按违规次数逐级处罚，关闭后直接使用场控阶梯的最后一档">
         <span>阶梯处罚</span>
         <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
@@ -6473,7 +8052,7 @@ app.get('/dashboard', (req, res) => {
           <span class="slider"></span>
         </div>
       </label>
-      <label class="switch-label" title="攻击主播：第 1 次禁言 10 分钟 → 第 2 次 1 小时 → 第 3 次 24 小时">
+      <label class="switch-label" title="有人攻击主播时，按已设置的护主阶梯处理">
         <span>护主模式</span>
         <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
@@ -6484,15 +8063,15 @@ app.get('/dashboard', (req, res) => {
       </section>
       <section class="control-group" aria-label="AI 互动">
         <h2 class="control-group-title">AI 互动</h2>
-      <label class="switch-label">
-        <span>本场粉丝牌25+</span>
+      <label class="switch-label" title="回复本场粉丝牌达到 ${AI_REPLY_MIN_MEDAL} 级的普通粉丝，老粉和老板由各自的开关控制">
+        <span>本场粉丝牌${AI_REPLY_MIN_MEDAL}+</span>
         <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleAi">
           <span class="slider"></span>
         </div>
       </label>
-      <label class="switch-label">
+      <label class="switch-label" title="弹幕命中设置的关键词时触发回复">
         <span>关键词回复</span>
         <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
@@ -6508,7 +8087,7 @@ app.get('/dashboard', (req, res) => {
           <span class="slider"></span>
         </div>
       </label>
-      <label class="switch-label" title="30~39 级本场牌子单独开关">
+      <label class="switch-label" title="回复本场粉丝牌达到 30 级且未归为老板的粉丝">
         <span>老粉30+</span>
         <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
@@ -6516,7 +8095,7 @@ app.get('/dashboard', (req, res) => {
           <span class="slider"></span>
         </div>
       </label>
-      <label class="switch-label" title="40+ 牌子或大航海单独开关">
+      <label class="switch-label" title="回复老板名单中的用户、大航海成员或粉丝牌达到 ${BOSS_MEDAL} 级的用户">
         <span>老板</span>
         <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
@@ -6524,7 +8103,7 @@ app.get('/dashboard', (req, res) => {
           <span class="slider"></span>
         </div>
       </label>
-      <label class="switch-label" title="每 5 分钟总结一次本场语境 + 给建议词（约 ￥0.003/次）">
+      <label class="switch-label" title="定期用 AI 总结本场话题并推荐广告词和护主词">
         <span>实时学习</span>
         <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
@@ -6532,7 +8111,7 @@ app.get('/dashboard', (req, res) => {
           <span class="slider"></span>
         </div>
       </label>
-      <label class="switch-label" title="命中违禁词后再让 AI 判一次，减少误杀">
+      <label class="switch-label" title="命中违规词或护主词时，先用 AI 复核再决定是否处理">
         <span>AI复核</span>
         <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
@@ -6540,7 +8119,7 @@ app.get('/dashboard', (req, res) => {
           <span class="slider"></span>
         </div>
       </label>
-      <label class="switch-label">
+      <label class="switch-label" title="手动或自动解禁成功后，在直播间发送提示">
         <span>解禁播报</span>
         <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
@@ -6551,7 +8130,7 @@ app.get('/dashboard', (req, res) => {
       </section>
       <section class="control-group" aria-label="监听与记录">
         <h2 class="control-group-title">监听与记录</h2>
-      <label class="switch-label">
+      <label class="switch-label" title="对全量弹幕进行违规词检查，关闭后仍会接收弹幕">
         <span>全量弹幕</span>
         <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
@@ -6559,8 +8138,8 @@ app.get('/dashboard', (req, res) => {
           <span class="slider"></span>
         </div>
       </label>
-      <label class="switch-label">
-        <span title="按天存档到 logs/danmu-日期.jsonl，超过保留天数会自动清理">弹幕存档</span>
+      <label class="switch-label" title="按天保存弹幕，超过保留天数后自动清理">
+        <span>弹幕存档</span>
         <span class="switch-state" aria-hidden="true">已关闭</span>
         <div class="switch">
           <input type="checkbox" id="toggleDanmuLog">
@@ -6582,10 +8161,10 @@ app.get('/dashboard', (req, res) => {
   <span>弹幕监听：<b id="watchState">--</b></span>
   <span>房间：<b id="roomId">--</b></span>
   <span>开播：<b id="liveState">--</b></span>
-  <span>已收弹幕：<b id="danmuCount">0</b></span>
+  <span>已收弹幕：<b id="danmuCount">--</b></span>
   <span>监听身份：<b id="loginMode">--</b></span>
   <span>SC豁免：<b id="scCount">0</b></span>
-  <span>AI已回：<b id="aiSent">0</b></span>
+  <span>AI已回：<b id="aiSent">--</b></span>
   <span>最近回复：<b id="aiLast">--</b></span>
   <span>最近：<b id="lastDanmu">--</b></span>
   <div class="testbox">
@@ -6598,6 +8177,24 @@ app.get('/dashboard', (req, res) => {
 </section>
 <section class="command-column" aria-label="场控与策略">
 <h2 class="section-title command-heading">场控与策略</h2>
+<details id="scReview" hidden>
+  <summary>SC 人工审核 · 仅演练 <span id="scReviewCount"></span></summary>
+  <button id="scReviewRefresh" type="button">刷新待审</button>
+  <span id="scReviewStatus" role="status" aria-atomic="true"></span>
+  <div id="scReviewList"></div>
+  <template id="scReviewCard">
+    <article>
+      <strong></strong>
+      <p class="evidence"></p>
+      <p class="saved"></p>
+      <label>回复正文<textarea rows="2" autocomplete="off" spellcheck="false"></textarea></label>
+      <button type="button" data-action="edit" disabled>保存草稿</button>
+      <button type="button" data-action="confirm" disabled>确认模拟入队</button>
+      <button type="button" data-action="skip" disabled>跳过</button>
+      <button type="button" data-action="dismiss" hidden>清除此页副本</button>
+    </article>
+  </template>
+</details>
 <div class="bar" style="gap:10px;flex-wrap:wrap">
   <strong>处罚阶梯（分钟）</strong>
   <label>场控 <input id="ladderMinutes" class="small" style="width:150px" placeholder="0,10,60,1440"></label>
@@ -6606,23 +8203,28 @@ app.get('/dashboard', (req, res) => {
   <span id="ladderHint" style="font-size:12px;color:#8b949e">0=警告，其余为禁言分钟；递增排列</span>
 </div>
 <div class="bar bans">
-  <span>待解禁：<b id="pendingCount">0</b></span>
+  <span>禁言房间：<b id="banRoom">--</b></span>
+  <span>待解禁：<b id="pendingCount">--</b></span>
   <span id="pendingList" class="pending-list">--</span>
   <div class="testbox">
     <input id="tbUid" class="small" placeholder="uid">
     <input id="tbMin" class="small" placeholder="分钟" value="1">
-    <button id="tbBtn">测试禁言</button>
+    <button id="tbBtn" disabled>测试禁言</button>
     <label style="font-size:12px;color:#8b949e"><input type="checkbox" id="banAnnounce" style="vertical-align:-2px"> 播报</label>
   </div>
 </div>
 <div class="bar bans">
-  <span>最近禁言：</span>
-  <select id="recentBan" class="ban-select"></select>
-  <button id="unbanBtn" class="warn-btn">立即解禁</button>
-  <span id="banHint" style="color:#8b949e"></span>
+  <label for="recentBan">最近禁言：</label>
+  <select id="recentBan" class="ban-select" disabled></select>
+  <button id="unbanBtn" class="warn-btn" disabled>立即解禁</button>
+  <span id="banHint" role="status" aria-atomic="true"></span>
 </div>
 <div class="bar bans">
   <span>违规档案：</span>
+  <details id="autoBanResults" hidden>
+    <summary><span id="autoBanSummary" role="status" aria-atomic="true"></span></summary>
+    <div id="autoBanRows" tabindex="0"></div>
+  </details>
   <span id="violationList" class="pending-list">--</span>
 </div>
 <div class="bar bans">
@@ -6640,7 +8242,7 @@ app.get('/dashboard', (req, res) => {
 </section>
 <section class="command-column" aria-label="实时运行日志">
 <h2 class="section-title command-heading">实时运行日志</h2>
-<div class="log-toolbar" aria-label="日志筛选与显示">
+<div class="log-toolbar" role="search" aria-label="日志筛选与显示">
   <label for="logTypeFilter">类型</label>
   <select id="logTypeFilter" aria-label="筛选日志类型">
     <option value="all">全部</option><option value="req">请求</option><option value="search">搜索</option><option value="reply">回复</option><option value="error">错误</option>
@@ -6648,32 +8250,47 @@ app.get('/dashboard', (req, res) => {
   <input id="logSearch" type="search" placeholder="搜索日志内容..." aria-label="搜索日志内容">
   <button id="logFollow" type="button" aria-pressed="true">跟随最新</button>
   <button id="logClear" type="button">清空当前</button>
-  <span id="logCount" aria-live="polite">0 / 0 条</span>
+  <span id="logCount">0 / 0 条</span>
+  <span id="logFilterStatus" role="status" aria-atomic="true"></span>
 </div>
 <div id="logs"><div class="empty">等待请求...</div></div>
 </section>
 </main>
 <script>
-  // Mirror existing telemetry without extra network calls.
-  for (const [source,target] of [['danmuCount','hudDanmu'],['aiSent','hudAi'],['liveState','hudLive'],['pendingCount','hudPending']]) {
-    const from=document.getElementById(source), to=document.getElementById(target);
-    const sync=()=>{ to.textContent=from.textContent; };
-    sync(); new MutationObserver(sync).observe(from,{childList:true,characterData:true,subtree:true});
+  // 同一份读数同步更新详情和首页，数值相同时保留原文字节点。
+  const overview = { danmuCount: 'hudDanmu', aiSent: 'hudAi', liveState: 'hudLive', pendingCount: 'hudPending' };
+  function setReading(id, value) {
+    const text = String(value);
+    setStatusText(document.getElementById(id), text);
+    if (overview[id]) setStatusText(document.getElementById(overview[id]), text);
   }
 
   // 仅采样已展示的累计计数，不新增网络请求；计数重置时重新建立基线。
   const trendSamples = [];
   let trendPrevious = null;
+  let trendPaused = true;
+  function pauseTelemetry() {
+    trendPaused = true;
+    setReading('trendNote', '采样暂停，等待有效计数');
+    setReading('trendDanmu', '--');
+    setReading('trendAi', '--');
+  }
   function sampleTelemetry() {
     const read = id => { const raw = document.getElementById(id).textContent.trim(); return raw && Number.isFinite(Number(raw)) && Number(raw)>=0 ? Number(raw) : null; };
     const room = document.getElementById('roomId').textContent.trim();
     const now = [read('danmuCount'), read('aiSent')];
     if (!room || room === '--' || now.some(v=>v===null)) return;
-    if (!trendPrevious || trendPrevious.room!==room || now.some((v,n)=>v<trendPrevious.values[n])) {
-      trendPrevious = {room,values:now}; trendSamples.length=0;
-      for (const id of ['trendDanmu','trendAi']) document.getElementById(id).textContent='--';
-      for (const id of ['trendDanmuLine','trendAiLine']) document.getElementById(id).removeAttribute('points');
-      document.getElementById('trendNote').textContent='已建立基线，等待下一次采样';
+    const reset = !trendPrevious || trendPrevious.room!==room || now.some((v,n)=>v<trendPrevious.values[n]);
+    if (reset || trendPaused) {
+      // 中断后的首次有效读数只更新基线，避免把缺失期间的增量算进最近五秒。
+      trendPaused = false;
+      trendPrevious = {room,values:now};
+      if (reset) {
+        trendSamples.length=0;
+        for (const id of ['trendDanmuLine','trendAiLine']) document.getElementById(id).removeAttribute('points');
+      }
+      for (const id of ['trendDanmu','trendAi']) setReading(id, '--');
+      setReading('trendNote', '已建立基线，等待下一次采样');
       return;
     }
     const delta=now.map((v,n)=>v-trendPrevious.values[n]);
@@ -6681,24 +8298,27 @@ app.get('/dashboard', (req, res) => {
     if(trendSamples.length>60) trendSamples.shift();
     const max=Math.max(1,...trendSamples.flat());
     for(const [n,id] of ['trendDanmu','trendAi'].entries()){
-      document.getElementById(id).textContent='+'+delta[n];
+      setReading(id, '+' + delta[n]);
       const points=trendSamples.map((v,x)=>(x*600/59)+','+(110-v[n]*100/max));
       if(points.length===1) points.push('10,'+(110-delta[n]*100/max));
       document.getElementById(id+'Line').setAttribute('points',points.join(' '));
     }
-    document.getElementById('trendNote').textContent='每 5 秒采样 · '+trendSamples.length+'/60 个点 · 纵轴峰值 '+max+' 条/采样';
+    setReading('trendNote', '每 5 秒采样 · '+trendSamples.length+'/60 个点 · 纵轴峰值 '+max+' 条/采样');
   }
-  setInterval(sampleTelemetry,5000);
   const logsEl = document.getElementById('logs');
   const logTypeFilter = document.getElementById('logTypeFilter');
   const logSearch = document.getElementById('logSearch');
   const logFollow = document.getElementById('logFollow');
   const logClear = document.getElementById('logClear');
   const logCount = document.getElementById('logCount');
+  const logFilterStatus = document.getElementById('logFilterStatus');
   const MAX_LOG_ENTRIES = 500;
   let hasLogs = false;
   let followLogs = true;
-  function updateLogView() {
+  function setStatusText(el, text) {
+    if (el.textContent !== text) el.textContent = text;
+  }
+  function updateLogView(announce = false) {
     const type = logTypeFilter.value;
     const query = logSearch.value.trim().toLocaleLowerCase();
     const rows = logsEl.querySelectorAll('.log-entry');
@@ -6709,10 +8329,14 @@ app.get('/dashboard', (req, res) => {
       row.hidden = !(matchesType && matchesQuery);
       if (!row.hidden) visible++;
     });
-    logCount.textContent = visible + ' / ' + rows.length + ' 条';
+    setStatusText(logCount, visible + ' / ' + rows.length + ' 条');
+    const summary = '匹配 ' + visible + ' 条日志，共 ' + rows.length + ' 条';
+    logSearch.setAttribute('aria-description', summary);
+    // 保持计数可查，只在用户操作时播报，避免每条新日志都打断读屏。
+    setStatusText(logFilterStatus, announce ? summary : '');
   }
-  logTypeFilter.addEventListener('change', updateLogView);
-  logSearch.addEventListener('input', updateLogView);
+  logTypeFilter.addEventListener('change', () => updateLogView(true));
+  logSearch.addEventListener('input', () => updateLogView(true));
   logFollow.addEventListener('click', () => {
     followLogs = !followLogs;
     logFollow.setAttribute('aria-pressed', String(followLogs));
@@ -6722,7 +8346,7 @@ app.get('/dashboard', (req, res) => {
   logClear.addEventListener('click', () => {
     logsEl.replaceChildren();
     hasLogs = true;
-    updateLogView();
+    updateLogView(true);
   });
   function addLog(entry) {
     if (!hasLogs) { logsEl.replaceChildren(); hasLogs = true; }
@@ -6757,16 +8381,62 @@ app.get('/dashboard', (req, res) => {
     const el = document.getElementById(id);
     if (!el) return;
     const value = el.querySelector('b');
-    if (value) value.textContent = label;
-    el.dataset.state = state;
+    if (value) setStatusText(value, label);
+    if (el.dataset.state !== state) el.dataset.state = state;
   }
-  const es = new EventSource('/events');
-  es.onopen = () => setRuntimeStatus('statusPanelStream', '已连接', 'ok');
-  es.onmessage = (event) => { try { addLog(JSON.parse(event.data)); } catch (e) {} };
-  es.onerror = () => {
-    const closed = es.readyState === EventSource.CLOSED;
-    setRuntimeStatus('statusPanelStream', closed ? '连接已关闭' : '断线，自动重连中', closed ? 'bad' : 'warn');
-  };
+  const queueBar = document.getElementById('adminQueue');
+  const retryPanelStream = document.getElementById('retryPanelStream');
+  let es = null, panelWaitTimer;
+  function panelStreamIssue(label, state) {
+    setRuntimeStatus('statusPanelStream', label, state);
+    retryPanelStream.hidden = false;
+    retryPanelStream.disabled = false;
+    if (queueBar.dataset.state === 'ok') setQueueState('warn', '通道未连接');
+  }
+  function connectPanelStream() {
+    if (panelSuspended || es) return;
+    let source;
+    try { source = new EventSource('/events'); }
+    catch { return panelStreamIssue('连接失败，请重试', 'bad'); }
+    es = source;
+    // 等待过久只开放手动入口，不另起自动重连或轮询。
+    panelWaitTimer = setTimeout(() => {
+      if (source === es) panelStreamIssue('连接暂未响应', 'warn');
+    }, 10000);
+    source.onopen = () => {
+      if (source !== es) return;
+      clearTimeout(panelWaitTimer);
+      const previous = document.getElementById('statusPanelStream').dataset.state;
+      setRuntimeStatus('statusPanelStream', '已连接', 'ok');
+      retryPanelStream.hidden = true;
+      // 断线期间可能漏掉换场通知，重连时使旧响应失效。首次连接复用页面初始查询。
+      if (previous === 'warn' || previous === 'bad') refreshWatch(true);
+    };
+    source.onmessage = event => {
+      if (source !== es) return;
+      try { addLog(JSON.parse(event.data)); } catch (e) {}
+    };
+    source.onerror = () => {
+      if (source !== es) return;
+      clearTimeout(panelWaitTimer);
+      if (source.readyState === EventSource.CLOSED) {
+        es = null;
+        panelStreamIssue('连接已关闭，请重试', 'bad');
+      } else panelStreamIssue('断线，自动重连中', 'warn');
+    };
+    source.addEventListener('watch-reset', event => { if (source === es) onWatchReset(event); });
+    source.addEventListener('report-status', event => { if (source === es) onReportStatus(event); });
+  }
+  retryPanelStream.addEventListener('click', () => {
+    if (panelSuspended || retryPanelStream.hidden || retryPanelStream.disabled) return;
+    clearTimeout(panelWaitTimer);
+    retryPanelStream.disabled = true;
+    setRuntimeStatus('statusPanelStream', '手动重连中', 'warn');
+    const previous = es;
+    es = null;
+    previous?.close();
+    connectPanelStream();
+  });
 
   const toggleAutoBan = document.getElementById('toggleAutoBan');
   const toggleWarning = document.getElementById('toggleWarning');
@@ -6783,6 +8453,11 @@ app.get('/dashboard', (req, res) => {
   const toggleUnbanNotice = document.getElementById('toggleUnbanNotice');
   const toggleDanmuLog = document.getElementById('toggleDanmuLog');
 
+  // 把鼠标悬停说明同步给原生复选框，保留标签名称和浏览器提供的选中状态。
+  for (const label of document.querySelectorAll('.controls .switch-label')) {
+    label.querySelector('input').setAttribute('aria-description', label.title);
+  }
+
   function syncFeatureControlStates() {
     document.querySelectorAll('.controls .switch-label').forEach(label => {
       const input = label.querySelector('input[type="checkbox"]');
@@ -6792,30 +8467,91 @@ app.get('/dashboard', (req, res) => {
   }
   document.querySelector('.controls').addEventListener('change', syncFeatureControlStates);
 
-  async function loadSettings() {
+  // 同步场控开关和监听状态，保留正在编辑的房号和阶梯。
+  const banAnnounceEl = document.getElementById('banAnnounce');
+  const liveControls = {
+    enableAutoBan: toggleAutoBan, enableWarning: toggleWarning, enableAiReplyAll: toggleAi,
+    enableKeywordReply: toggleKeyword, enableAiReview: toggleAiReview, enableLadder: toggleLadder,
+    enableIdleChat: toggleIdle, enableReplyVeteran: toggleVeteran, enableReplyBoss: toggleBoss,
+    enableAttackGuard: toggleAttack, enableLiveLearn: toggleLearn, enableUnbanNotice: toggleUnbanNotice,
+    enableBanAnnounce: banAnnounceEl, enableDanmuWatch: toggleWatch
+  };
+  let flagVersion = 0;
+  function applyLiveFlags(flags) {
+    let changed = false;
+    for (const [key, control] of Object.entries(liveControls)) {
+      if (!control || control.disabled || typeof flags[key] !== 'boolean' || control.checked === flags[key]) continue;
+      control.checked = flags[key];
+      changed = true;
+    }
+    if (changed) syncFeatureControlStates();
+  }
+
+  let settingsRead;
+  let formRead;
+  let reloadForm = false;
+  let panelReads = new AbortController();
+  let listedRoom = '';
+  let listedHistory = [];
+  let listedVersion = '';
+  function roomListVersion(data) {
+    return [data.roomId, data.roomGeneration, data.roomHistoryVersion].join(':');
+  }
+  function showRoomSettings(data, switched = false) {
+    if (!data.roomId) return;
+    const input = document.getElementById('roomInput');
+    // 本窗口确认切换时回填目标，后台刷新保留正在输入的下一个房号。
+    if (switched || (input.value || '') === listedRoom) input.value = data.roomId;
+    listedRoom = String(data.roomId);
+    if (Array.isArray(data.roomHistory)) {
+      listedHistory = data.roomHistory;
+      listedVersion = roomListVersion(data);
+    }
+    // 历史记录使用解析后的房号，输入和场控提交仍用配置房号。
+    renderRoomChips(listedHistory, data.realRoomId || data.roomId);
+  }
+
+  function syncRoomSettings(d) {
+    if (!Number.isSafeInteger(d.roomHistoryVersion)) return;
+    const key = roomListVersion(d);
+    if (listedVersion === key || settingsRead?.key === key) return;
+    // 首屏设置和监听并行。仍在同一代时，沿用完整表单请求。
+    if (settingsRead && !settingsRead.key && settingsRead.generation === d.roomGeneration) {
+      settingsRead.key = key;
+      return;
+    }
+    // 其他窗口可能已切房，等待历史正文时也不能继续高亮旧房。
+    if (listedRoom !== d.roomId) showRoomSettings(d);
+    loadSettings(key);
+  }
+
+  async function loadSettings(expectedRoom = '') {
+    if (panelSuspended) return;
+    const version = flagVersion;
+    const read = { key: expectedRoom || listedVersion, generation: watchRoomGeneration };
+    settingsRead = read;
+    if (!expectedRoom) formRead = read;
     try {
-      const data = await (await fetch('/api/settings')).json();
-      toggleAutoBan.checked = data.enableAutoBan;
-      toggleWarning.checked = data.enableWarning;
-      toggleWatch.checked = data.enableDanmuWatch;
-      toggleAi.checked = data.enableAiReplyAll;
-      toggleKeyword.checked = data.enableKeywordReply;
-      toggleAiReview.checked = data.enableAiReview;
-      toggleLadder.checked = data.enableLadder;
-      toggleIdle.checked = data.enableIdleChat;
-      toggleVeteran.checked = data.enableReplyVeteran;
-      toggleBoss.checked = data.enableReplyBoss;
-      toggleAttack.checked = data.enableAttackGuard;
-      toggleLearn.checked = data.enableLiveLearn;
-      { const el = document.getElementById('banAnnounce'); if (el) el.checked = data.enableBanAnnounce !== false; }
-      toggleUnbanNotice.checked = data.enableUnbanNotice;
+      const timeout = AbortSignal.timeout(10000);
+      const signal = AbortSignal.any ? AbortSignal.any([panelReads.signal, timeout]) : timeout;
+      const response = await fetch('/api/settings', { cache: 'no-store', signal });
+      if (!response.ok) return;
+      const data = await response.json();
+      const legacy = !expectedRoom && !Number.isSafeInteger(data.roomHistoryVersion);
+      if (read === settingsRead && (!read.key || legacy || roomListVersion(data) === read.key)) {
+        showRoomSettings(data);
+      }
+      // 历史补读不改其他控件，也不能挤掉首屏独立的表单初始化。
+      if (read !== formRead) return;
+      if (version === flagVersion) applyLiveFlags({ enableBanAnnounce: true, ...data });
       toggleDanmuLog.checked = data.enableDanmuLog;
       document.getElementById('ladderMinutes').value = (data.ladderMinutes || [0, 10, 60, 1440]).join(', ');
       document.getElementById('attackLadderMinutes').value = (data.attackLadderMinutes || [0, 10, 60, 1440]).join(', ');
-      if (data.roomId) document.getElementById('roomInput').value = data.roomId;
-      renderRoomChips(data.roomHistory, data.roomId);
       syncFeatureControlStates();
-    } catch(e) {}
+    } catch(e) {} finally {
+      if (read === settingsRead) settingsRead = null;
+      if (read === formRead) formRead = null;
+    }
   }
   function showSettingsFeedback(message, state) {
     const el = document.getElementById('settingsFeedback');
@@ -6825,6 +8561,7 @@ app.get('/dashboard', (req, res) => {
   }
   async function updateSettings(key, val, control) {
     // 只提交当前开关，等待服务端确认后再允许下一次操作。
+    const restoreFocus = control && control.matches(':focus-visible');
     if (control) control.disabled = true;
     showSettingsFeedback('正在保存设置…', 'pending');
     try {
@@ -6838,7 +8575,8 @@ app.get('/dashboard', (req, res) => {
       if (!response.ok || !data.success) {
         throw new Error(data.error || ('HTTP ' + response.status));
       }
-      showSettingsFeedback('设置已保存：' + (control && control.closest('.switch-label') ? control.closest('.switch-label').querySelector('span').textContent : key), 'success');
+      const label = control === banAnnounceEl ? '禁言播报' : control?.closest('.switch-label')?.querySelector('span')?.textContent;
+      showSettingsFeedback('设置已保存：' + (label || key), 'success');
     } catch (error) {
       if (control) {
         control.checked = !val;
@@ -6846,7 +8584,15 @@ app.get('/dashboard', (req, res) => {
       }
       showSettingsFeedback('设置保存失败，已恢复原状态：' + (error.message || '网络错误'), 'error');
     } finally {
+      flagVersion++;
       if (control) control.disabled = false;
+      // 禁用复选框会使键盘焦点退回页面。用户已移到别处时不抢回焦点。
+      if (restoreFocus && document.activeElement === document.body) {
+        // 短窗里反馈行可能在固定底栏下方。整组放得下时才连同焦点一起移入视口。
+        const panel = control.closest('.controls');
+        if (panel && panel.offsetHeight + 64 <= innerHeight) panel.scrollIntoView({ block: 'nearest' });
+        control.focus({ preventScroll: true });
+      }
     }
   }
   document.getElementById('saveLadders').addEventListener('click', async () => {
@@ -6882,48 +8628,136 @@ app.get('/dashboard', (req, res) => {
   const radarHint = document.getElementById('radarHint');
   const radarStart = document.getElementById('radarStart');
   const radarSummary = document.getElementById('radarSummary');
+  const radarStandalone = document.getElementById('radarStandalone');
   let radarBusy = false;
+  let radarStarting = false;
+  let radarDialogVersion = 0;
+  let radarRead = null;
+  let radarGets = 0;
 
-  async function refreshRadar(start = false) {
-    if (radarBusy) return;
+  function clearRadarTarget() {
+    radarStandalone.hidden = true;
+    radarStandalone.removeAttribute('href');
+    radarFrame.removeAttribute('src');
+  }
+
+  async function refreshRadar(start = false, visiblePoll = false, {click} = {}) {
+    if (start && radarStarting) return;
+    if (radarBusy) {
+      if (start) return;
+      const old = radarRead;
+      const same = old.version === radarDialogVersion;
+      if (!radarDialog.open && (old.start || !same)) return;
+      if (!visiblePoll && (same || !old.start)) return;
+      if (!old.waiting) old.controller?.abort();
+      if (radarGets >= 2) {
+        old.cancelClick = old.click;
+        return;
+      }
+    }
+    const read = { version: radarDialogVersion, start, waiting: start, click };
+    const stale = () => read !== radarRead || read.version !== radarDialogVersion || read.cancelClick;
+    radarRead = read;
+    if (start) radarStarting = true;
+    else radarGets++;
     radarBusy = true;
     radarStart.disabled = true;
     try {
+      if (typeof AbortController === 'function') read.controller = new AbortController();
+      const signal = read.controller?.signal;
       const response = await fetch('/api/clip-radar', start
-        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }
-        : { cache: 'no-store' });
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal }
+        : { cache: 'no-store', signal });
       if (!response.ok) throw new Error();
+      read.waiting = false;
+      if (read !== radarRead) {
+        read.controller?.abort();
+        return;
+      }
       const data = await response.json();
+      if (stale()) return;
       radarBtn.hidden = !data.state || data.state === 'absent';
-      if (radarBtn.hidden) return;
       const online = data.state === 'online';
-      const message = online ? data.active + ' 场活跃 · ' + data.candidates + ' 个候选' :
-        ({ starting: '雷达正在启动', conflict: '雷达端口被占用或响应异常', config: '请检查雷达配置与端口', offline: '雷达未启动' })[data.state];
+      const embeddable = online && data.embeddable !== false;
+      const message = online ? data.active + ' 场活跃 · ' + data.candidates + ' 个候选' +
+        (embeddable ? '' : ' · 当前父页端口不可嵌入') :
+        ({ standaloneOffline: '局域网雷达未就绪，请单独启动', standalone: '局域网模式 · 请单独打开切片雷达', starting: '雷达正在启动', conflict: '雷达端口被占用或响应异常', config: '请检查雷达配置与端口',
+          offline: radarStarting && !start ? '启动请求待确认，请等待状态刷新' : '雷达未启动' })[data.state] || '雷达状态暂不可用';
       radarBtn.dataset.online = String(online);
-      radarSummary.textContent = message;
-      radarHint.textContent = message;
+      setStatusText(radarSummary, message);
+      const showTarget = online && radarDialog.open && Number.isInteger(data.port);
+      setStatusText(radarHint, showTarget && !embeddable
+        ? message + ' · 若未打开新页，请检查本站弹窗权限后重试' : message);
       radarStart.hidden = data.state !== 'offline';
-      if (online && radarDialog.open && Number.isInteger(data.port)) {
+      if (data.state === 'standalone') {
+        clearRadarTarget();
+        radarStandalone.href = 'http://' + (location.hostname === '127.0.0.1' ? 'localhost' : '127.0.0.1') + ':9961/';
+        radarStandalone.hidden = false;
+        return radarStandalone.href;
+      } else if (showTarget) {
         const host = location.hostname === '127.0.0.1' ? 'localhost' : '127.0.0.1';
         const url = 'http://' + host + ':' + data.port + '/';
-        if (radarFrame.src !== url) radarFrame.src = url;
+        radarStandalone.href = url;
+        radarStandalone.hidden = embeddable;
+        if (embeddable) {
+          if (radarFrame.src !== url) radarFrame.src = url;
+        } else {
+          radarFrame.removeAttribute('src');
+          return url;
+        }
+      } else if (!online) {
+        clearRadarTarget();
       }
       if (data.state === 'starting') setTimeout(refreshRadar, 2000);
     } catch {
-      radarHint.textContent = radarSummary.textContent = '雷达状态暂不可用';
+      if (stale()) return;
+      setStatusText(radarHint, '雷达状态暂不可用');
+      setStatusText(radarSummary, '雷达状态暂不可用');
       radarBtn.dataset.online = 'false';
+      clearRadarTarget();
     } finally {
-      radarBusy = false;
-      radarStart.disabled = false;
+      if (start) radarStarting = false;
+      else radarGets--;
+      const current = read === radarRead;
+      if (current) {
+        radarRead = null;
+        radarBusy = false;
+      }
+      radarStart.disabled = radarBusy || radarStarting;
+      const recheck = current ? read.version !== radarDialogVersion : start && radarBtn.dataset.online !== 'true';
+      if (!radarBusy && radarDialog.open && recheck) refreshRadar(false);
     }
   }
-  radarBtn.onclick = () => { radarDialog.showModal(); refreshRadar(); };
+  radarStandalone.onclick = radarStandalone.onauxclick = async event => {
+    if (event.type === 'auxclick' && event.button !== 1) return;
+    event.preventDefault();
+    if (!radarDialog.open || radarStandalone.hidden) return;
+    if (radarBusy && (!radarRead.cancelClick || radarGets >= 2)) return;
+    const clickedVersion = radarDialogVersion;
+    const expected = radarStandalone.href;
+    const confirmed = await refreshRadar(false, true, {click:true});
+    // Reopening cancels the old click.
+    if (clickedVersion !== radarDialogVersion) return;
+    if (confirmed && confirmed === expected && radarDialog.open && !radarStandalone.hidden) {
+      window.open(confirmed, '_blank', 'noopener,noreferrer');
+    }
+  };
+  radarBtn.onclick = () => {
+    radarDialog.showModal();
+    radarDialogVersion++;
+    if (radarBusy) {
+      clearRadarTarget();
+      setStatusText(radarHint, '正在连接本机雷达');
+      return;
+    }
+    refreshRadar(false, true);
+  };
   radarStart.onclick = () => refreshRadar(true);
   document.getElementById('radarClose').onclick = () => radarDialog.close();
-  radarDialog.onclose = () => { radarFrame.removeAttribute('src'); };
+  radarDialog.onclose = () => { radarFrame.removeAttribute('src'); radarStandalone.hidden = true; };
   if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
     refreshRadar();
-    setInterval(() => { if (!document.hidden) refreshRadar(); }, 10000);
+    setInterval(() => { if (!document.hidden) refreshRadar(false, true); }, 10000);
   }
 
   const btnPanelPwd = document.getElementById('btnPanelPwd');
@@ -6935,8 +8769,13 @@ app.get('/dashboard', (req, res) => {
   };
 
   async function refreshUsage() {
+    if (panelSuspended || document.hidden) return;
+    usageRequest?.abort();
+    const current = new AbortController();
+    usageRequest = current;
     try {
-      const u = await (await fetch('/api/usage')).json();
+      const u = await (await fetch('/api/usage', { signal: current.signal })).json();
+      if (current !== usageRequest) return;
       const box = document.getElementById('usageText');
       if (!box) return;
       const s = u.session || {};
@@ -6949,51 +8788,140 @@ app.get('/dashboard', (req, res) => {
         + '　|　累计：回复 ' + chat.calls + ' 次（' + (chat.in + chat.out) + ' tokens）、复核 ' + rev.calls + ' 次'
         + '　|　已回 ' + ((u.reply && u.reply.sent) || 0) + ' 条、重复跳过 ' + ((u.reply && u.reply.skipped) || 0) + ' 条'
         + '　|　弹幕发送 成功 ' + ((u.send && u.send.ok) || 0) + ' / 被拦 ' + ((u.send && u.send.fail) || 0) + ' / 无回显 ' + ((u.send && u.send.silent) || 0) + ' 条';
-    } catch (e) {}
-  }
-
-  async function refreshHealth() {
-    try {
-      const response = await fetch('/api/health');
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      const h = await response.json();
-      const cookie = h.cookie || {};
-      if (cookie.ok === true) setRuntimeStatus('statusBiliCookie', '有效', 'ok');
-      else if (cookie.ok === false) setRuntimeStatus('statusBiliCookie', '已失效', 'bad');
-      else setRuntimeStatus('statusBiliCookie', '检查中', 'warn');
-      const bar = document.getElementById('alertBar');
-      if (bar) {
-        if (cookie.ok === false) {
-          bar.style.display = 'block';
-          bar.textContent = '⚠ B站 Cookie 已失效（' + (cookie.msg || '') + '），禁言和发弹幕都会失败，请更新 SESSDATA';
-        } else if (cookie.ok === null) {
-          bar.style.display = 'block';
-          bar.style.background = '#9e6a03';
-          bar.textContent = 'Cookie 检查中...' + (cookie.msg || '');
-        } else bar.style.display = 'none';
-      }
-    } catch (e) {
-      setRuntimeStatus('statusBiliCookie', '状态获取失败', 'warn');
+    } catch (e) {} finally {
+      if (current === usageRequest) usageRequest = null;
     }
   }
 
+  let usageRequest, usageTimer, trendTimer;
+  function startPanelTimers() {
+    usageTimer = setInterval(refreshUsage, 15000);
+    trendTimer = setInterval(() => {
+      if (!panelSuspended && !document.hidden && !trendPaused) sampleTelemetry();
+    }, 5000);
+  }
+  startPanelTimers();
+
+  // 健康状态和禁言列表各自轮询。操作后的主动刷新也要取代之前的定时请求。
+  function createStatusPoll(url, interval, render, canRead = () => true) {
+    let timer, request, startedAt = null, resultAt = -Infinity;
+    async function refresh(resuming = false) {
+      if (panelSuspended || document.hidden || !canRead()) return;
+      const now = Date.now();
+      if (request) request.abort();
+      // 系统挂起期间可能错过整个周期，切回时只显示等待，不把旧请求当成新故障。
+      if (resuming && now - resultAt >= interval) render(null, true);
+      else if (request && now - startedAt >= interval) render(null);
+      startedAt = now;
+      clearInterval(timer);
+      timer = setInterval(refresh, interval);
+      const current = new AbortController();
+      request = current;
+      let data = null;
+      let failure = '';
+      try {
+        const response = await fetch(url, { cache: 'no-store', signal: current.signal });
+        if (response.ok) data = await response.json();
+        else failure = response.status === 409 ? '房间或列表已变化，请重新确认' : 'HTTP ' + response.status;
+      } catch { failure = '网络请求失败或响应无效'; }
+      // 正文可能已收齐，取消传输后仍会完成解析或抛错。
+      if (request !== current) return;
+      request = null;
+      resultAt = now;
+      if (Date.now() - now >= interval || data?.ok === false || data?.success === false) data = null;
+      render(data, false, failure);
+    }
+    function sync() {
+      if (document.hidden) {
+        if (request) request.abort();
+        request = null;
+        startedAt = null;
+      } else if (startedAt === null || Date.now() - startedAt >= interval) {
+        refresh(true);
+      }
+    }
+    document.addEventListener('visibilitychange', sync);
+    window.addEventListener('focus', sync);
+    refresh.cancel = () => {
+      clearInterval(timer);
+      if (request) request.abort();
+      request = null;
+      startedAt = null;
+    };
+    return refresh;
+  }
+
+  let panelSuspended = false;
+  const refreshHealth = createStatusPoll('/api/health', 60000, (data, pending) => {
+    const cookie = data?.cookie || {};
+    if (pending) setRuntimeStatus('statusBiliCookie', '检查中', 'pending');
+    else if (cookie.ok === true) setRuntimeStatus('statusBiliCookie', '有效', 'ok');
+    else if (cookie.ok === false) setRuntimeStatus('statusBiliCookie', '已失效', 'bad');
+    else if (cookie.ok === null) setRuntimeStatus('statusBiliCookie', '检查中', 'warn');
+    else setRuntimeStatus('statusBiliCookie', '状态获取失败', 'warn');
+    const bar = document.getElementById('alertBar');
+    if (bar) {
+      if (cookie.ok === false) {
+        bar.style.display = 'block';
+        bar.textContent = '⚠ B站 Cookie 已失效（' + (cookie.msg || '') + '），禁言和发弹幕都会失败，请更新 SESSDATA';
+      } else if (cookie.ok === null) {
+        bar.style.display = 'block';
+        bar.style.background = '#9e6a03';
+        bar.textContent = 'Cookie 检查中...' + (cookie.msg || '');
+      } else bar.style.display = 'none';
+    }
+  });
+
   const btnFinalize = document.getElementById('btnFinalize');
+  let finalizeTimer;
+  function resetFinalizeButton() {
+    clearTimeout(finalizeTimer);
+    finalizeTimer = null;
+    btnFinalize.textContent = '生成复盘';
+    btnFinalize.disabled = false;
+  }
   if (btnFinalize) btnFinalize.onclick = async () => {
+    const generation = watchQueueGeneration;
     btnFinalize.disabled = true;
+    let label = '生成失败';
+    let result;
     try {
-      const r = await (await fetch('/api/report/finalize', { method: 'POST' })).json();
-      btnFinalize.textContent = r.ok ? '已生成' : '本场无数据';
-      setTimeout(() => { btnFinalize.textContent = '生成复盘'; btnFinalize.disabled = false; }, 2000);
-    } catch (e) { btnFinalize.disabled = false; }
+      const response = await fetch('/api/report/finalize', { method: 'POST', signal: AbortSignal.timeout(10000) });
+      result = await response.json();
+      if (response.ok && result.ok === true) label = '已生成';
+      else if (response.ok && result.ok === false && !result.error) label = '本场无数据';
+      else if (result.retry === true) label = '重试中';
+    } catch {}
+    // 换场时已复位按钮，迟到的旧响应不能解锁新场正在提交的操作。
+    if (generation !== watchQueueGeneration) return;
+    if (panelSuspended) return resetFinalizeButton();
+    if (Number.isSafeInteger(result?.adminQueueGeneration) && result.adminQueueGeneration !== generation) {
+      resetFinalizeButton();
+      refreshWatch(true);
+      return;
+    }
+    btnFinalize.textContent = label;
+    // 先展示服务端的报告状态。后续监听请求失败也不能让提示随按钮一起消失。
+    if (result?.reportStatus && !olderReportStatus(result.reportStatus)) {
+      renderReportStatus(result.reportStatus);
+      refreshWatch();
+    }
+    finalizeTimer = setTimeout(resetFinalizeButton, 2000);
   };
   toggleUnbanNotice.addEventListener('change', () => updateSettings('enableUnbanNotice', toggleUnbanNotice.checked, toggleUnbanNotice));
   toggleDanmuLog.addEventListener('change', () => updateSettings('enableDanmuLog', toggleDanmuLog.checked, toggleDanmuLog));
 
   // 切换监听房间
   let roomOperationPending = false;
+  // 首次轮询可能尚未完成，先使用服务端生成页面时的房间和队列代次。
+  let watchRoomGeneration = Number(queueBar.dataset.roomGeneration);
+  let watchHistoryVersion = 0;
+  let watchQueueGeneration = Number(queueBar.dataset.queueGeneration);
+  let switchingFromRoomGeneration;
 
   function setRoomOperationPending(pending) {
     roomOperationPending = pending;
+    if (pending) settingsRead = null; // 更早的设置正文不能撤销切房、删除或清空历史。
     const button = document.getElementById('roomBtn');
     if (button) button.disabled = pending;
     const input = document.getElementById('roomInput');
@@ -7014,11 +8942,19 @@ app.get('/dashboard', (req, res) => {
     let data = {};
     try { data = await response.json(); } catch (e) {}
     if (!response.ok || !data.success) {
+      if (data.reportStatus && data.adminQueueGeneration === watchQueueGeneration && !olderReportStatus(data.reportStatus)) {
+        renderReportStatus(data.reportStatus);
+      }
       throw new Error(data.error || ('HTTP ' + response.status));
     }
     if (!Array.isArray(data.roomHistory)) {
       throw new Error('服务端未返回有效的房间历史，无法确认操作结果');
     }
+    // 提交期间其他窗口也能切房或修改历史。迟到的成功回执不能覆盖更新的监听快照。
+    if (data.roomGeneration < watchRoomGeneration ||
+        (data.roomGeneration === watchRoomGeneration && data.roomHistoryVersion < watchHistoryVersion)) return null;
+    settingsRead = null;
+    showRoomSettings(data, payload.roomId !== undefined);
     return data;
   }
 
@@ -7028,16 +8964,22 @@ app.get('/dashboard', (req, res) => {
     if (roomOperationPending) return;
     if (!confirm('确定把监听切到房间 ' + v + ' 吗？会断开当前房间')) return;
     setRoomOperationPending(true);
+    // 提交后房间归属尚未确认，先撤销旧轮询，不能让慢响应回填旧队列。
+    switchingFromRoomGeneration = watchRoomGeneration;
+    clearBanRoom('正在切换房间，等待确认…');
+    refreshWatch(true, true);
     try {
       const data = await postRoomSettings({ roomId: v });
-      renderRoomChips(data.roomHistory, data.roomId);
-      alert('已切到房间 ' + v + '（真实房间号 ' + (data.realRoomId || '?') + '）');
-      refreshWatch();
+      if (!data) return alert('房间信息已更新，正在确认当前房间');
+      alert('已切到房间 ' + (data.roomId || v) + '（真实房间号 ' + (data.realRoomId || '?') + '）');
       loadSettings();
     } catch (error) {
       alert('切换失败，当前房间状态未确认：' + (error.message || '网络错误'));
     } finally {
+      switchingFromRoomGeneration = undefined;
       setRoomOperationPending(false);
+      // 失败也要重新读取服务端实际状态，不能假定切房没有发生。
+      refreshWatch(true);
     }
   }
 
@@ -7083,8 +9025,7 @@ app.get('/dashboard', (req, res) => {
     if (roomOperationPending) return;
     setRoomOperationPending(true);
     try {
-      const data = await postRoomSettings({ removeRoom: id });
-      renderRoomChips(data.roomHistory, data.roomId);
+      await postRoomSettings({ removeRoom: id });
     } catch (error) {
       alert('删除房间历史失败，原列表已保留：' + (error.message || '网络错误'));
     } finally {
@@ -7097,8 +9038,7 @@ app.get('/dashboard', (req, res) => {
     if (!confirm('清空所有房间历史？')) return;
     setRoomOperationPending(true);
     try {
-      const data = await postRoomSettings({ clearRooms: true });
-      renderRoomChips(data.roomHistory, data.roomId);
+      await postRoomSettings({ clearRooms: true });
     } catch (error) {
       alert('清空房间历史失败，原列表已保留：' + (error.message || '网络错误'));
     } finally {
@@ -7106,54 +9046,538 @@ app.get('/dashboard', (req, res) => {
     }
   }
 
-  async function refreshViolations() {
-    try {
-      const d = await (await fetch('/api/violations')).json();
-      const box = document.getElementById('violationList');
-      const list = (d.list || []).slice(0, 6);
-      if (!list.length) { box.textContent = '暂无记录'; return; }
-      box.innerHTML = '';
-      list.forEach(v => {
-        const item = document.createElement('span');
-        item.className = 'pending-item';
-        const when = v.lastAt ? new Date(v.lastAt).toLocaleTimeString('zh-CN', { hour12: false }) : '';
-        item.textContent = (v.name || v.uid || v.id) + ' ×' + v.count + (v.lastAction ? ' · ' + v.lastAction : '') + (when ? ' · ' + when : '');
-        box.appendChild(item);
+  // 违规次数和阶梯是判定，队列执行回执单独展示。失败项不受档案只显示六人的限制。
+  const refreshViolations = createStatusPoll('/api/violations', 10000, (d, loading) => {
+    const box = document.getElementById('violationList');
+    const details = document.getElementById('autoBanResults');
+    if (!Array.isArray(d?.list) || d.roomGeneration !== watchRoomGeneration ||
+        d.adminQueueGeneration !== watchQueueGeneration || switchingFromRoomGeneration !== undefined ||
+        !banScope || d.roomId !== banScope.roomId) {
+      details.hidden = true;
+      box.textContent = loading ? '正在读取…' : '违规档案和禁言结果暂不可用';
+      return;
+    }
+    const results = Array.isArray(d.autoBans) ? d.autoBans : [];
+    details.hidden = !results.length;
+    const time = at => new Date(at).toLocaleTimeString('zh-CN', { hour12: false });
+    if (results.length) {
+      const labels = { success: '成功', failed: '失败', unknown: '未确认', pending: '待执行或确认', not_queued: '未新增', dry_run: '演练' };
+      const counts = {};
+      let repeats = 0;
+      const rows = results.map(entry => {
+        const key = Object.hasOwn(labels, entry.result) ? entry.result : 'unknown';
+        counts[key] = (counts[key] || 0) + 1;
+        repeats += entry.notQueued || 0;
+        return time(entry.at) + ' · ' + entry.source + ' · ' + entry.name + ' · ' + entry.action + ' · ' + labels[key] +
+          (entry.notQueued ? '（另有 ' + entry.notQueued + ' 次未新增）' : '');
       });
-    } catch (e) {}
+      const summary = Object.keys(labels).filter(key => counts[key]).map(key => labels[key] + ' ' + counts[key]);
+      if (repeats) summary.push('另有 ' + repeats + ' 次未新增');
+      details.dataset.alert = String(!!(counts.failed || counts.unknown || counts.not_queued));
+      setStatusText(document.getElementById('autoBanSummary'), '本场最近 ' + results.length + ' 条自动禁言回执 · ' +
+        summary.join(' · ') + (counts.unknown ? '（请核查禁言列表）' : ''));
+      setStatusText(document.getElementById('autoBanRows'), rows.join('\\n'));
+    }
+    const list = d.list.slice(0, 6);
+    if (!list.length) { box.textContent = '暂无记录'; return; }
+    box.replaceChildren();
+    list.forEach(v => {
+      const item = document.createElement('span');
+      item.className = 'pending-item';
+      item.textContent = (v.name || v.uid || v.id) + ' ×' + v.count + (v.lastAction ? ' · 判定 ' + v.lastAction : '') +
+        (v.lastAt ? ' · ' + time(v.lastAt) : '');
+      box.appendChild(item);
+    });
+  }, () => !!banScope);
+
+  let queueNeedsRecovery = false;
+  // 报告可能还在补写上一场，独立于当前场的积压、等待和恢复提示。
+  let reportAlert = '';
+  let reportConfirmed = false;
+  let lastReportSequence = 0;
+  // 同一场直播内也能多次手动收尾。晚到的操作响应不能撤销更新的轮询告警。
+  function olderReportStatus(status) {
+    return Number.isSafeInteger(status.sequence) && status.sequence < lastReportSequence;
+  }
+  function renderReportStatus(status) {
+    if (!Number.isSafeInteger(status?.ended) || status.ended < 0 ||
+        ![status.retry, status.checkpointBlocked, status.checkpointRetry].every(value => typeof value === 'boolean')) {
+      const previous = reportConfirmed ? reportAlert : reportAlert.replace('本场报告', '上场报告');
+      setReading('reportStatus', previous ? previous + '（状态待确认）' : '');
+      return;
+    }
+    reportConfirmed = true;
+    lastReportSequence = Number.isSafeInteger(status.sequence) ? status.sequence : 0;
+    const alerts = [];
+    if (status.ended > 0) alerts.push('已结束场次报告重试中');
+    if (status.retry) alerts.push('本场报告重试中');
+    if (status.checkpointBlocked) alerts.push('检查点异常，已暂停覆盖');
+    else if (status.checkpointRetry) alerts.push('检查点重试中');
+    reportAlert = alerts.join(' · ');
+    setReading('reportStatus', reportAlert);
+  }
+  function setQueueState(state, label) {
+    // 切回窗口时的“读取中”既不产生告警，也不抹掉尚未恢复的故障。
+    if (state !== 'pending') queueNeedsRecovery = state === 'bad' || state === 'warn';
+    if (queueBar.dataset.state !== state) queueBar.dataset.state = state;
+    const badge = document.getElementById('queueState');
+    // 只播报状态变化，不让每次轮询的秒数打断读屏。
+    setStatusText(badge, label);
+  }
+  function renderAdminQueue(d, pending = false) {
+    const q = d && d.adminQueue;
+    const valid = q && [q.pendingCritical, q.pendingInteraction, q.oldestCriticalWaitMs, q.currentRunMs]
+      .every(n => Number.isSafeInteger(n) && n >= 0)
+      && typeof q.running === 'boolean' && typeof q.currentCritical === 'boolean'
+      && (q.pendingCritical || !q.oldestCriticalWaitMs)
+      && (q.running || (!q.currentCritical && !q.currentRunMs));
+    function field(id, text, slow = false) {
+      const el = document.getElementById(id);
+      setStatusText(el, text);
+      el.classList.toggle('slow', slow);
+    }
+    if (!valid) {
+      for (const id of ['queueCritical', 'queueWait', 'queueInteraction', 'queueRun']) field(id, '—');
+      if (pending) return setQueueState('pending', '读取中');
+      setQueueState('warn', d ? '数据不可用' : '获取失败');
+      return;
+    }
+    const { backlog, waitMs, runMs } = queueBar.dataset;
+    const overloaded = q.pendingCritical >= Number(backlog);
+    const waiting = q.oldestCriticalWaitMs > Number(waitMs);
+    const slow = q.currentRunMs > Number(runMs);
+    const compact = (value, unit) => Math.ceil(value * 10) / 10 + unit;
+    const count = value => value >= 1e12 ? compact(value / 1e12, '万亿')
+      : value >= 1e8 ? compact(value / 1e8, '亿')
+        : value >= 1e4 ? compact(value / 1e4, '万') : String(value);
+    const duration = ms => ms < 60000 ? compact(ms / 1000, ' 秒')
+      : ms < 3600000 ? compact(ms / 60000, ' 分')
+        : ms < 86400000 ? compact(ms / 3600000, ' 小时') : compact(ms / 86400000, ' 天');
+    field('queueCritical', count(q.pendingCritical) + ' 项', overloaded);
+    field('queueWait', q.pendingCritical ? duration(q.oldestCriticalWaitMs) : '—', waiting);
+    field('queueInteraction', q.pendingInteraction + ' 项');
+    field('queueRun', q.running ? (q.currentCritical ? '关键' : '互动') + ' · ' + duration(q.currentRunMs) : '无', slow);
+
+    const issues = [overloaded && '积压', waiting && '等待过久', slow && '执行缓慢'].filter(Boolean);
+    if (issues.length) return setQueueState('bad', issues.join(' · '));
+    if (d.enabled !== true) return setQueueState('warn', d.enabled === false ? '监听关闭' : '监听未知');
+    if (d.connected !== true) return setQueueState('warn', '监听断开');
+    // 初次建连可能晚于首个有效快照，只有实际断线才标记异常。
+    const streamState = document.getElementById('statusPanelStream').dataset.state;
+    if (streamState === 'bad' || streamState === 'warn') return setQueueState('warn', '通道未连接');
+    const status = q.running ? '执行中' : (q.pendingCritical || q.pendingInteraction) ? '排队中' : '空闲';
+    setQueueState('ok', queueNeedsRecovery ? '已恢复' : status);
   }
 
-  async function refreshWatch() {
-    try {
-      const response = await fetch('/api/danmu-watch');
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      const d = await response.json();
-      const watch = document.getElementById('watchState');
-      const watchLabel = !d.enabled ? '监听已关闭' : (d.connected ? '已连接' : ('未连接' + (d.lastError ? ' · ' + d.lastError : '')));
-      watch.textContent = watchLabel;
-      watch.style.color = d.enabled && d.connected ? '#3fb950' : '#f85149';
-      setRuntimeStatus('statusBiliWatch', !d.enabled ? '监听已关闭' : (d.connected ? '已连接' : '未连接'), !d.enabled || !d.connected ? 'bad' : 'ok');
-      const live = d.liveStatus === 1 ? '直播中' : (d.liveStatus === 0 ? '未开播' : (d.liveStatus === 2 ? '轮播/已下播' : '未知'));
-      document.getElementById('roomId').textContent = d.realRoomId || '--';
-      document.getElementById('liveState').textContent = live;
-      document.getElementById('danmuCount').textContent = d.danmuCount;
-      document.getElementById('scCount').textContent = d.scExempt || 0;
-      const lm = document.getElementById('loginMode');
-      const admin = d.loginMode === 'login';
-      const pending = d.loginMode === 'pending';
-      lm.textContent = pending ? '认证中…' : admin ? '房管（可禁言）' : '游客（拿不到部分 uid）';
-      lm.style.color = pending ? '#d29922' : admin ? '#3fb950' : '#f85149';
-      setRuntimeStatus('statusBiliRole', pending ? '认证中' : admin ? '房管身份' : '游客身份', pending || !admin ? 'warn' : 'ok');
-      document.getElementById('lastDanmu').textContent = d.lastDanmu || '--';
-      document.getElementById('aiSent').textContent = d.aiReply ? d.aiReply.sent : 0;
-      document.getElementById('aiLast').textContent = (d.aiReply && d.aiReply.lastReply) || '--';
-    } catch(e) {
-      setRuntimeStatus('statusBiliWatch', '状态获取失败', 'warn');
-      setRuntimeStatus('statusBiliRole', '状态未知', 'warn');
-      const watch = document.getElementById('watchState');
-      if (watch) { watch.textContent = '状态获取失败'; watch.style.color = '#d29922'; }
+  // 审核只复用本页的演练状态和队列代次。展开时随监听刷新，不另起轮询。
+  function createScReviewPanel() {
+    const panel = document.getElementById('scReview');
+    const list = document.getElementById('scReviewList');
+    const count = document.getElementById('scReviewCount');
+    const status = document.getElementById('scReviewStatus');
+    const refresh = document.getElementById('scReviewRefresh');
+    const cards = new Map();
+    let scope = null, request = null, writing = false, ready = false, waitForRefresh = false;
+
+    function pause(drop = false) {
+      panel.hidden = true;
+      request?.abort();
+      request = null;
+      ready = writing = false;
+      if (!drop) return;
+      scope = null;
+      waitForRefresh = false;
+      cards.clear();
+      list.replaceChildren();
+      count.textContent = status.textContent = '';
+    }
+
+    function evidenceText(item) {
+      const v = item.verification;
+      const e = v?.evidence;
+      if (v?.reason === 'expired' || (v?.ok && !(e?.expiresAt > Date.now()))) return '核验证据已过期，请跳过。';
+      if (!v?.ok) return '暂无已核验内容，请人工核对。';
+      if (!e.bv || e.bv !== item.lookup?.bv) return '来源与视频编号不匹配，无法确认。';
+      return ['来源 ' + e.sourceId + ' · ' + e.bv + ' · 有效至 ' + new Date(e.expiresAt).toLocaleString(),
+        '标题：' + e.title, '简介：' + e.description, '已核验内容：' + e.summary].join('\\n');
+    }
+
+    function updateControls() {
+      refresh.disabled = writing;
+      for (const { item, input, edit, confirm, skip, dismiss, unknown, localOnly } of cards.values()) {
+        const v = item.verification;
+        const e = v?.evidence;
+        const expired = v?.reason === 'expired' || (v?.ok && (!(e?.expiresAt > Date.now()) || !e.bv || e.bv !== item.lookup?.bv));
+        input.readOnly = writing || !!unknown;
+        dismiss.hidden = !localOnly;
+        dismiss.disabled = !localOnly || writing;
+        skip.disabled = !ready || writing || !!unknown;
+        edit.disabled = skip.disabled || !input.value.trim();
+        confirm.disabled = edit.disabled || !!expired;
+      }
+    }
+
+    function showItem(item) {
+      let card = cards.get(item.key);
+      if (!card) {
+        const node = document.getElementById('scReviewCard').content.firstElementChild.cloneNode(true);
+        const input = node.querySelector('textarea');
+        card = { node, input, dirty: false };
+        input.addEventListener('input', () => {
+          card.dirty = true;
+          updateControls();
+        });
+        for (const button of node.querySelectorAll('button')) {
+          const action = button.dataset.action;
+          card[action] = button;
+          if (action === 'dismiss') {
+            button.addEventListener('click', () => {
+              if (!card.localOnly || writing || cards.get(card.item.key) !== card) return;
+              cards.delete(card.item.key);
+              card.input.value = '';
+              card.node.remove();
+              status.textContent = '已清除此页副本，未操作模拟队列。';
+              refresh.focus?.();
+            });
+            continue;
+          }
+          button.addEventListener('click', () => review(action, card));
+        }
+        cards.set(item.key, card);
+        list.append(node);
+      }
+      // 同一稿件重新待审时，以最新版本恢复操作，继续保留本地输入。
+      card.unknown = card.localOnly = false;
+      card.item = item;
+      // 用户清空也是一次编辑。刷新或恢复同一审核项时不得回填建议。
+      if (!card.dirty && card.input.value !== item.draft) card.input.value = item.draft;
+      card.node.querySelector('strong').textContent = (item.reopened ? '恢复待审 · ' : '') + item.prompt;
+      card.node.querySelector('.evidence').textContent = evidenceText(item);
+      card.node.querySelector('.saved').textContent = card.dirty && item.draft !== card.input.value
+        ? '已保留本地输入。请核对服务器草稿：' + (item.draft || '（空）') : '';
+    }
+
+    function inScope(item) {
+      return item && item.roomId === scope.roomId && String(item.generation) === String(scope.generation) &&
+        typeof item.key === 'string' && item.key && Number.isSafeInteger(item.confirmRevision) && item.confirmRevision >= 0;
+    }
+
+    async function review(action, card) {
+      if (!scope || panel.hidden || !panel.open || writing || (!card && request)) return;
+      if (card) {
+        updateControls();
+        if (!ready || cards.get(card.item.key) !== card || card[action].disabled) return;
+        request?.abort(); // 人工操作优先，丢弃尚未返回的列表。
+      }
+      // 禁用确认按钮可能使键盘焦点落回页面，先记下本次操作的焦点来源。
+      const confirmFocused = action === 'confirm' && document.activeElement === card.confirm;
+      const current = request = new AbortController();
+      const timer = setTimeout(() => current.abort(), 5000);
+      writing = !!card;
+      updateControls();
+      try {
+        const options = { cache: 'no-store', mode: 'same-origin', redirect: 'error', signal: current.signal };
+        if (card) {
+          const { key, confirmRevision } = card.item;
+          const body = { key, confirmRevision };
+          if (action !== 'skip') body.draft = card.input.value;
+          options.method = 'POST';
+          options.headers = { 'Content-Type': 'application/json' };
+          options.body = JSON.stringify(body);
+        }
+        const response = await fetch('/api/sc-review' + (card ? '/' + action : ''), options);
+        const data = await response.json();
+        if (current !== request) return;
+        if (current.signal.aborted) throw new Error();
+        if (!response.ok || data?.ok !== true) {
+          if (!card) throw new Error();
+          status.textContent = ({
+            400: '正文无效，请检查长度和字符。',
+            404: '审核项已过期或不存在，请刷新待审。',
+            409: '审核状态或证据已变化，请刷新待审并重新核对。未自动重试。',
+            503: '队列已满，草稿已恢复待审。请刷新后再确认。'
+          })[response.status] || '操作失败，请刷新待审并重新核对。';
+          waitForRefresh = response.status !== 400;
+          ready = !waitForRefresh;
+          return;
+        }
+        if (!card) {
+          if (data.dryRun !== true || data.enabled !== true || data.roomId !== scope.roomId ||
+              data.generation !== scope.generation) return pause(true);
+          if (!Array.isArray(data.items) || !data.items.every(i => inScope(i) && i.status === 'pending')) throw new Error();
+          const keys = new Set(data.items.map(i => i.key));
+          const restored = data.items.some(i => cards.get(i.key)?.unknown);
+          for (const [key, old] of cards) {
+            if (keys.has(key)) continue;
+            // 待审列表无法区分已入队、已过期和已被其他窗口处理。
+            if (old.unknown) {
+              if (old.localOnly) continue;
+              old.localOnly = true;
+              old.item = { key };
+              old.node.querySelector('strong').textContent = '确认结果未知 · 本页只读副本';
+              old.node.querySelector('.evidence').textContent = '此稿已不在待审列表，请先核对，勿重复提交。';
+              old.node.querySelector('.saved').textContent = '';
+              continue;
+            }
+            old.node.remove();
+            cards.delete(key);
+          }
+          data.items.forEach(showItem);
+          if (!ready || restored) {
+            if (cards.size > keys.size) status.textContent = '仍有确认结果未知的只读副本，请重新核对。';
+            else status.textContent = waitForRefresh || restored ? '已刷新，请重新核对后操作。' : '';
+          }
+          ready = true;
+          waitForRefresh = false;
+        } else {
+          const expectedRevision = card.item.confirmRevision + (action === 'edit' ? 1 : 0);
+          if (!inScope(data.item) || data.item.key !== card.item.key ||
+              data.item.confirmRevision !== expectedRevision) throw new Error();
+          if (action === 'edit') {
+            card.dirty = false;
+            showItem(data.item);
+            status.textContent = '草稿已保存，仍需人工确认。';
+          } else {
+            if (action === 'confirm' ? data.queued !== true : data.skipped !== true) throw new Error();
+            cards.delete(card.item.key);
+            card.node.remove();
+            status.textContent = action === 'confirm' ? '已加入模拟队列，若恢复待审请重新核对。' : '已跳过。';
+          }
+        }
+        count.textContent = '（待审 ' + [...cards.values()].filter(c => !c.localOnly).length + '）';
+      } catch {
+        if (current !== request) return;
+        ready = false;
+        if (action === 'confirm') card.unknown = card.dirty = true;
+        if (card) waitForRefresh = true;
+        status.textContent = card ? '操作结果未知，请刷新核对。未自动重试。' : '待审读取失败，已暂停操作，请刷新。';
+      } finally {
+        clearTimeout(timer);
+        if (current === request) {
+          request = null;
+          writing = false;
+          updateControls();
+          if (confirmFocused && waitForRefresh && panel.open && !panel.hidden && !document.hidden &&
+              (document.activeElement === document.body || document.activeElement === card.confirm)) {
+            refresh.focus();
+          }
+        }
+      }
+    }
+
+    refresh.addEventListener('click', () => review());
+    panel.addEventListener('toggle', () => { if (panel.open) review(); });
+    function sync(d) {
+      if (switchingFromRoomGeneration !== undefined || d.dryRun !== true || d.liveStatus !== 1 ||
+          d.featureFlags?.enableScReplyQueue !== true || !d.roomId || !Number.isSafeInteger(d.adminQueueGeneration)) return pause(true);
+      if (scope?.roomId !== d.roomId || scope.generation !== d.adminQueueGeneration) {
+        pause(true);
+        scope = { roomId: d.roomId, generation: d.adminQueueGeneration };
+      }
+      panel.hidden = false;
+      if (panel.open && !waitForRefresh) review();
+    }
+    return { sync, pause };
+  }
+  const scReviewPanel = createScReviewPanel();
+
+  function clearWatch(pending) {
+    scReviewPanel.pause();
+    renderReportStatus(null);
+    renderAdminQueue(null, pending);
+    const state = pending ? 'pending' : 'warn';
+    const label = pending ? '检查中' : '状态获取失败';
+    setRuntimeStatus('statusBiliWatch', label, state);
+    setRuntimeStatus('statusBiliRole', pending ? '检查中' : '状态未知', state);
+    const watch = document.getElementById('watchState');
+    setStatusText(watch, label);
+    watch.style.color = pending ? '' : '#d29922';
+    const identity = document.getElementById('loginMode');
+    setStatusText(identity, pending ? '检查中' : '状态未知');
+    identity.style.color = watch.style.color;
+    pauseTelemetry();
+    for (const id of ['roomId', 'liveState', 'danmuCount', 'scCount', 'aiSent', 'aiLast', 'lastDanmu']) {
+      setReading(id, '--');
     }
   }
+
+  const WATCH_INTERVAL_MS = 3000;
+  const WATCH_TIMEOUT_MS = 2500;
+  let watchVersion = 0;
+  let watchTimer = 0;
+  let watchStartedAt = 0;
+  let watchResultAt = -Infinity;
+  let watchRequest = null;
+  function syncQueueGeneration(generation) {
+    if (!Number.isSafeInteger(generation) || generation === watchQueueGeneration) return;
+    scReviewPanel.pause(true);
+    watchQueueGeneration = generation;
+    document.getElementById('autoBanResults').hidden = true;
+    queueNeedsRecovery = false;
+    reportConfirmed = false;
+    lastReportSequence = 0;
+    resetFinalizeButton();
+  }
+
+  async function refreshWatch(reset = false, defer = false) {
+    if (panelSuspended) return;
+    // 切房或切回前台时，主动刷新替换原定时器，仍按请求开始时间每三秒轮询。
+    const version = ++watchVersion;
+    const flagsAtStart = flagVersion;
+    clearTimeout(watchTimer);
+    // 隐藏或主动刷新时释放旧连接，仍用版本号拦截已进入解析阶段的旧结果。
+    if (watchRequest) watchRequest.abort();
+    watchRequest = null;
+    if (reset) clearWatch(true);
+    if (document.hidden) {
+      watchTimer = 0;
+      return;
+    }
+    const startedAt = Date.now();
+    watchStartedAt = startedAt;
+    watchTimer = setTimeout(refreshWatch, WATCH_INTERVAL_MS);
+    // 切房提交时只重排定时器。即使 POST 迟迟未返回，也能由通知或轮询读到新场次。
+    if (defer) return;
+    const request = new AbortController();
+    watchRequest = request;
+    const abort = () => request.abort();
+    let timeout;
+    try {
+      timeout = AbortSignal.timeout(WATCH_TIMEOUT_MS);
+      timeout.addEventListener('abort', abort, { once: true });
+      const response = await fetch('/api/danmu-watch', { cache: 'no-store', signal: request.signal });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const d = await response.json();
+      if (version !== watchVersion) return;
+      // 窗口挂起期间超时信号可能暂停，正文到达后再核对实际耗时。
+      if (Date.now() - startedAt >= WATCH_TIMEOUT_MS || !d || d.ok === false || d.success === false || d.error ||
+          typeof d.enabled !== 'boolean' || typeof d.connected !== 'boolean') throw new Error('监听状态无效或已过期');
+      // 旧房也可能在提交期间下播或开播。只有房间代次变化才说明服务端已切房。
+      if (switchingFromRoomGeneration !== undefined &&
+          (!Number.isSafeInteger(d.roomGeneration) || d.roomGeneration === switchingFromRoomGeneration)) return;
+      if (Number.isSafeInteger(d.roomGeneration) && watchRoomGeneration !== d.roomGeneration) {
+        reportAlert = '';
+        watchRoomGeneration = d.roomGeneration;
+        // 仍在提交时，输入框里是已提交的目标。按新房回填，禁言仍等提交结束。
+        if (switchingFromRoomGeneration !== undefined) showRoomSettings(d, true);
+      }
+      watchHistoryVersion = d.roomHistoryVersion;
+      // SSE 断开期间也可能换场。新场的第一份快照不能继承上一场的恢复提示。
+      const previousQueue = watchQueueGeneration;
+      const previousScope = banScope;
+      syncQueueGeneration(d.adminQueueGeneration);
+      scReviewPanel.sync(d);
+      if (switchingFromRoomGeneration === undefined) syncBanRoom(d);
+      if (banScope) syncRoomSettings(d);
+      // 先确认房号和两种代次，再读取违规档案。正常监听轮询不重排列表定时器。
+      if (banScope && (previousScope !== banScope || previousQueue !== watchQueueGeneration)) refreshViolations();
+      // 保存期间由控件锁定保护，保存完成后拒绝此前发出的旧读数。
+      if (d.featureFlags && flagsAtStart === flagVersion) {
+        flagVersion++;
+        applyLiveFlags({ ...d.featureFlags, enableDanmuWatch: d.enabled });
+      }
+      watchResultAt = startedAt;
+      renderReportStatus(d.reportStatus);
+      renderAdminQueue(d);
+      const watch = document.getElementById('watchState');
+      const watchLabel = !d.enabled ? '监听已关闭' : (d.connected ? '已连接' : ('未连接' + (d.lastError ? ' · ' + d.lastError : '')));
+      setStatusText(watch, watchLabel);
+      watch.style.color = d.enabled && d.connected ? '#3fb950' : '#f85149';
+      setRuntimeStatus('statusBiliWatch', !d.enabled ? '监听已关闭' : (d.connected ? '已连接' : '未连接'), !d.enabled || !d.connected ? 'bad' : 'ok');
+      // 监听断开时，快照里的直播状态和已认证身份可能来自上一次连接。
+      const live = d.liveStatus === 1 ? '直播中' : (d.liveStatus === 0 ? '未开播' : (d.liveStatus === 2 ? '轮播/已下播' : '未知'));
+      const count = n => Number.isSafeInteger(n) && n >= 0 ? n : '--';
+      const danmu = count(d.danmuCount);
+      const replies = count(d.aiReply?.sent);
+      setReading('roomId', d.realRoomId || '--');
+      setReading('liveState', d.connected ? live : '未知');
+      setReading('danmuCount', danmu);
+      setReading('scCount', d.scExempt || 0);
+      const lm = document.getElementById('loginMode');
+      const admin = d.connected && d.loginMode === 'login';
+      const guest = d.connected && d.loginMode === 'anon';
+      const pending = d.loginMode === 'pending';
+      setStatusText(lm, pending ? '认证中…' : admin ? '房管（可禁言）' : guest ? '游客（拿不到部分 uid）' : '状态未知');
+      lm.style.color = admin ? '#3fb950' : guest ? '#f85149' : '#d29922';
+      setRuntimeStatus('statusBiliRole', pending ? '认证中' : admin ? '房管身份' : guest ? '游客身份' : '状态未知', pending || !admin ? 'warn' : 'ok');
+      setStatusText(document.getElementById('lastDanmu'), d.lastDanmu || '--');
+      setReading('aiSent', replies);
+      setReading('aiLast', d.aiReply?.lastReply || '--');
+      if (!d.connected || !d.realRoomId || danmu === '--' || replies === '--') pauseTelemetry();
+      else if (trendPaused) sampleTelemetry();
+    } catch(e) {
+      if (version !== watchVersion) return;
+      watchResultAt = startedAt;
+      clearWatch(false);
+      clearBanRoom('房间状态获取失败，禁言操作已暂停', true);
+    } finally {
+      if (timeout) timeout.removeEventListener('abort', abort);
+      if (version === watchVersion) watchRequest = null;
+    }
+  }
+
+  function syncWatchVisibility() {
+    // 隐藏只取消请求。快速切回保留本轮读数，错过轮询时才清空过期状态。
+    if (document.hidden) return refreshWatch();
+    const now = Date.now();
+    if (!watchTimer || now - watchStartedAt >= WATCH_INTERVAL_MS) refreshWatch(now - watchResultAt >= WATCH_INTERVAL_MS);
+  }
+  document.addEventListener('visibilitychange', syncWatchVisibility);
+  window.addEventListener('focus', syncWatchVisibility);
+  // 关闭或离开面板只清理本页工作。最小化和普通切后台仍沿用可见性逻辑。
+  window.addEventListener('pagehide', () => {
+    if (panelSuspended) return;
+    panelSuspended = true;
+    const previous = es;
+    es = null;
+    previous?.close();
+    clearTimeout(panelWaitTimer);
+    clearTimeout(watchTimer);
+    watchTimer = 0;
+    watchVersion++;
+    watchRequest?.abort();
+    watchRequest = null;
+    clearInterval(trendTimer);
+    clearInterval(usageTimer);
+    usageRequest?.abort();
+    usageRequest = null;
+    reloadForm = !!formRead;
+    settingsRead = formRead = null;
+    panelReads.abort();
+    scReviewPanel.pause(true);
+    if (finalizeTimer) resetFinalizeButton();
+    refreshHealth.cancel();
+    clearBanRoom('等待重新确认房间…');
+  });
+  window.addEventListener('pageshow', () => {
+    if (!panelSuspended) return;
+    panelSuspended = false;
+    panelReads = new AbortController();
+    if (reloadForm) loadSettings();
+    startPanelTimers();
+    setRuntimeStatus('statusPanelStream', '重连中', 'pending');
+    retryPanelStream.hidden = true;
+    connectPanelStream();
+    refreshWatch(true);
+    refreshHealth();
+  });
+  // 复用日志通道，只通知换房或换场。轮询可能已先读到当前场次或更新的场次。
+  function onWatchReset(event) {
+    const generation = Number(event.data);
+    if (!Number.isSafeInteger(generation) || generation <= watchQueueGeneration) return;
+    // 通知到达后立即切换场次，接下来的读取失败属于新场。
+    syncQueueGeneration(generation);
+    clearBanRoom('正在确认禁言房间…');
+    refreshWatch(true);
+  }
+  function onReportStatus(event) {
+    // 下播通知只补充新一代的首份状态。轮询已读到更新结果时不能重新挂上旧告警。
+    if (reportConfirmed) return;
+    let notice;
+    try { notice = JSON.parse(event.data); } catch { return; }
+    if (notice?.adminQueueGeneration === watchQueueGeneration) renderReportStatus(notice.reportStatus);
+  }
+  connectPanelStream();
 
   document.getElementById('tBtn').addEventListener('click', async () => {
     const text = document.getElementById('tText').value.trim();
@@ -7167,100 +9591,162 @@ app.get('/dashboard', (req, res) => {
   });
 
   // ====== 禁言管理 ======
-  async function refreshBans() {
-    try {
-      const d = await (await fetch('/api/bans')).json();
-      document.getElementById('pendingCount').textContent = (d.pending || []).length;
-
-      const list = document.getElementById('pendingList');
-      if (!d.pending || !d.pending.length) {
-        list.textContent = '--';
-      } else {
-        list.innerHTML = '';
-        d.pending.forEach(p => {
-          const item = document.createElement('span');
-          item.className = 'pending-item';
-          const mins = Math.max(0, Math.round(p.remainMs / 60000));
-          item.textContent = (p.uname || p.tuid) + ' · ' + mins + '分';
-          const btn = document.createElement('button');
-          btn.textContent = '解禁';
-          btn.onclick = () => unbanNow({ tuid: p.tuid, recordId: p.recordId });
-          item.appendChild(btn);
-          list.appendChild(item);
-        });
-      }
-
-      const sel = document.getElementById('recentBan');
-      const cur = sel.value;
-      sel.innerHTML = '';
-      (d.records || []).forEach(r => {
-        const o = document.createElement('option');
-        o.value = r.tuid;
-        o.dataset.recordId = r.recordId;
-        o.textContent = r.uname + ' (' + r.tuid + ') ' + r.ctime;
-        sel.appendChild(o);
-      });
-      if (cur) sel.value = cur;
-      if (d.error) document.getElementById('banHint').textContent = '读取列表失败：' + d.error;
-    } catch (e) {}
-  }
-
-  async function unbanNow(payload) {
-    const hint = document.getElementById('banHint');
-    try {
-      const r = await fetch('/api/unban', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
-      });
-      const d = await r.json();
-      hint.textContent = d.ok ? ('已解禁 ' + (d.uname || payloadLabel(payload))) : ('解禁失败：' + (d.error || ''));
-      refreshBans();
-  refreshViolations();
-  refreshHealth();
-  refreshUsage();
-    } catch (e) { hint.textContent = '解禁请求失败：' + e.message; }
-  }
-
-  function payloadLabel(p) { return p.tuid || p.recordId || ''; }
-
-  document.getElementById('unbanBtn').addEventListener('click', () => {
-    const sel = document.getElementById('recentBan');
-    if (!sel.value) return;
-    const opt = sel.selectedOptions && sel.selectedOptions[0];
-    unbanNow({ tuid: sel.value, recordId: opt ? opt.dataset.recordId : '' });
-  });
-
-  const banAnnounceEl = document.getElementById('banAnnounce');
-  banAnnounceEl.addEventListener('change', () => {
-    fetch('/api/settings', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ enableBanAnnounce: banAnnounceEl.checked }) });
-  });
-
+  const recentBan = document.getElementById('recentBan');
+  const unbanButton = document.getElementById('unbanBtn');
   const testBanButton = document.getElementById('tbBtn');
-  testBanButton.addEventListener('click', async () => {
-    const uid = document.getElementById('tbUid').value.trim();
-    const min = Number(document.getElementById('tbMin').value) || 1;
-    const hint = document.getElementById('banHint');
-    if (!uid) return alert('先填要测试禁言的 uid');
-    testBanButton.disabled = true;
-    hint.textContent = '正在提交测试禁言…';
-    try {
-      const response = await fetch('/api/test-ban', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ uid, uname: '测试号' + uid, minutes: min })
-      });
-      let data = {};
-      try { data = await response.json(); } catch (e) {}
-      if (!response.ok || !data.ok) {
-        throw new Error(data.error || ('HTTP ' + response.status));
+  const banHint = document.getElementById('banHint');
+  const pendingList = document.getElementById('pendingList');
+  let banScope = null;
+  let banReady = false;
+  let submittingBan = false;
+
+  function showBanHint(text, error = false) {
+    setStatusText(banHint, text);
+    banHint.dataset.error = String(error);
+  }
+
+  function updateBanControls() {
+    const locked = !banReady || submittingBan;
+    testBanButton.disabled = locked;
+    recentBan.disabled = locked || !recentBan.options.length;
+    unbanButton.disabled = locked || !recentBan.value;
+    for (const button of pendingList.querySelectorAll('button')) button.disabled = locked;
+  }
+
+  function clearBanRoom(message, error = false) {
+    refreshBans.cancel();
+    refreshViolations.cancel();
+    document.getElementById('autoBanResults').hidden = true;
+    setStatusText(document.getElementById('violationList'), '--');
+    banScope = null;
+    submittingBan = false;
+    banReady = false;
+    setReading('banRoom', '--');
+    setReading('pendingCount', '--');
+    setStatusText(pendingList, '--');
+    recentBan.replaceChildren();
+    document.getElementById('tbUid').value = '';
+    updateBanControls();
+    showBanHint(message, error);
+  }
+
+  // 使用监听快照中的配置房号，不能拿尚未提交的输入值或解析后的长号猜测操作目标。
+  function syncBanRoom({ roomId, roomGeneration }) {
+    if (typeof roomId !== 'string' || !/^[0-9]+$/.test(roomId) || /^0+$/.test(roomId) ||
+        !Number.isSafeInteger(roomGeneration) || roomGeneration < 0) {
+      clearBanRoom('房间确认失败，请检查监听设置', true);
+      return;
+    }
+    if (banScope?.roomId === roomId && banScope.roomGeneration === roomGeneration) return;
+    clearBanRoom('正在读取禁言列表…');
+    banScope = { roomId, roomGeneration };
+    setReading('banRoom', roomId);
+    refreshBans();
+  }
+
+  const refreshBans = createStatusPoll('/api/bans', 20000, (d, loading, failure) => {
+    const scope = banScope;
+    const matches = scope && d?.roomId === scope.roomId && d.roomGeneration === scope.roomGeneration;
+    const validId = id => typeof id === 'string' && !!id && id === id.trim() && id !== '0';
+    const validRow = r => validId(r?.tuid) && validId(r.recordId) && (r.roomId == null || r.roomId === scope.roomId);
+    // 远端查询失败时仍显示同房的本地待办，但不允许从不完整的列表发起操作。
+    const valid = matches && Array.isArray(d.pending) && d.pending.every(p => validRow(p) && Number.isFinite(p.remainMs));
+    const error = failure || (!d ? '请求超时或响应无效' : !matches ? '房间信息不符，请重新确认' :
+      d.error || (!valid || !Array.isArray(d.records) || !d.records.every(validRow) ? '禁言列表数据无效' : ''));
+    banReady = !error;
+    setReading('pendingCount', valid ? d.pending.length : '--');
+    if (!valid || !d.pending.length) {
+      setStatusText(pendingList, '--');
+    } else {
+      pendingList.replaceChildren();
+      for (const p of d.pending) {
+        const item = document.createElement('span');
+        item.className = 'pending-item';
+        const mins = Math.max(0, Math.round(p.remainMs / 60000));
+        item.textContent = (p.uname || p.tuid) + ' · ' + mins + '分';
+        const btn = document.createElement('button');
+        btn.textContent = '解禁';
+        btn.onclick = () => {
+          if (btn.isConnected && scope === banScope) submitBanAction({ tuid: p.tuid, recordId: p.recordId });
+        };
+        item.appendChild(btn);
+        pendingList.appendChild(item);
       }
-      hint.textContent = '已禁言 ' + uid + '，' + data.minutes + ' 分钟后自动解禁';
-      refreshBans();
+    }
+    const hadOptions = recentBan.options.length > 0;
+    const previous = recentBan.selectedOptions[0];
+    recentBan.replaceChildren();
+    if (banReady) {
+      for (const r of d.records) {
+        const option = document.createElement('option');
+        option.value = r.tuid;
+        option.dataset.recordId = r.recordId;
+        option.textContent = (r.uname || r.tuid) + ' (' + r.tuid + ') ' + (r.ctime || '');
+        recentBan.appendChild(option);
+      }
+      if (hadOptions) {
+        // 同一 UID 可能已被重新禁言，旧选择消失后需重新选择，后续轮询也不能代选。
+        recentBan.selectedIndex = previous ? Array.from(recentBan.options).findIndex(option =>
+          option.value === previous.value && option.dataset.recordId === previous.dataset.recordId) : -1;
+      }
+    }
+    updateBanControls();
+    if (error && !loading) showBanHint('读取列表失败：' + error, true);
+    else if (banHint.textContent === '正在读取禁言列表…' || banHint.textContent.startsWith('读取列表失败：')) showBanHint('');
+  }, () => banScope && !submittingBan);
+
+  async function submitBanAction(payload) {
+    if (!banScope || !banReady || submittingBan) return;
+    const scope = banScope;
+    const test = !!payload.uid;
+    submittingBan = true;
+    refreshBans.cancel();
+    updateBanControls();
+    showBanHint(test ? '正在提交测试禁言…' : '正在提交解禁…');
+    try {
+      const banActionId = crypto.getRandomValues(new Uint32Array(4)).join('-');
+      const response = await fetch(test ? '/api/test-ban' : '/api/unban', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ ...payload, ...scope, banActionId })
+      });
+      let data;
+      try { data = await response.json(); } catch {}
+      if (scope !== banScope) return;
+      if (!response.ok || data?.ok !== true) {
+        if (response.status === 409) refreshWatch(true);
+        throw new Error(data?.error || ('HTTP ' + response.status + '，操作未确认'));
+      }
+      showBanHint(test ? '已禁言 ' + payload.uid + '，' + data.minutes + ' 分钟后自动解禁' :
+        '已解禁 ' + (data.uname || payload.tuid));
       refreshViolations();
       refreshHealth();
+      if (!test) refreshUsage();
     } catch (error) {
-      hint.textContent = '测试禁言失败：' + (error.message || '网络错误');
+      const reason = error instanceof TypeError ? '网络请求失败，结果未确认，请核查记录' : error.message;
+      if (scope === banScope) showBanHint((test ? '测试禁言' : '解禁') + '失败：' + reason, true);
     } finally {
-      testBanButton.disabled = false;
+      if (scope === banScope) {
+        submittingBan = false;
+        banReady = false;
+        updateBanControls();
+        refreshBans();
+      }
     }
+  }
+
+  recentBan.addEventListener('change', updateBanControls);
+  unbanButton.addEventListener('click', () => {
+    const opt = recentBan.selectedOptions[0];
+    if (opt) submitBanAction({ tuid: opt.value, recordId: opt.dataset.recordId });
+  });
+
+  banAnnounceEl.addEventListener('change', () => updateSettings('enableBanAnnounce', banAnnounceEl.checked, banAnnounceEl));
+
+  testBanButton.addEventListener('click', () => {
+    const uid = document.getElementById('tbUid').value.trim();
+    const minutes = Number(document.getElementById('tbMin').value) || 1;
+    if (!uid) return alert('先填要测试禁言的 uid');
+    submitBanAction({ uid, uname: '测试号' + uid, minutes });
   });
 
   // ====== 违规词库 ======
@@ -7312,14 +9798,7 @@ app.get('/dashboard', (req, res) => {
 
   loadSettings();
   refreshWatch();
-  refreshBans();
-  refreshViolations();
   refreshHealth();
-  setInterval(refreshWatch, 3000);
-  setInterval(refreshBans, 20000);
-  setInterval(refreshViolations, 10000);
-  setInterval(refreshHealth, 60000);
-  setInterval(refreshUsage, 15000);
   refreshWords();
 </script>
 </body>
@@ -7330,7 +9809,7 @@ app.post('/v1/chat/completions', handleChat);
 app.post('/chat/completions', handleChat);
 app.get('/', (req, res) => { res.send('DeepSeek proxy is running. <a href="/dashboard">打开监控面板</a>'); });
 
-httpServer = app.listen(PORT, () => {
+httpServer = app.listen(PORT, UI_SMOKE_TEST || UI_INTEGRATION_TEST ? '127.0.0.1' : undefined, () => {
   console.log('=================================');
   console.log('🐟 代理已启动: http://localhost:' + PORT);
   console.log('监控面板: http://localhost:' + PORT + '/dashboard');
@@ -7343,16 +9822,17 @@ httpServer = app.listen(PORT, () => {
     // 浏览器布局测试只启动 HTTP 页面；禁止访问 B 站、恢复禁言或运行任何后台任务。
     pushLog('req', '[测试] 隔离模式已启用：外部连接和后台任务全部跳过');
   } else {
-    restoreUnbans();
+    pendingUnbanPersistence.restore();
     cleanupDanmuLogs();
     checkCookieHealth();
     cookieHealthTimer = setInterval(checkCookieHealth, 10 * 60 * 1000);
-    idleChatTimer = setInterval(maybeIdleChat, 30 * 1000);
+    idleChatTimer = setInterval(() => adminEventScope.run(currentAdminContext(), maybeIdleChat), 30 * 1000);
     liveLearnTimer = setInterval(runLiveLearn, LEARN_INTERVAL_MS);
     liveContextTimer = setInterval(refreshLiveContext, LEARN_INTERVAL_MS);
     archiveCleanupTimer = setInterval(cleanupDanmuLogs, 6 * 3600 * 1000);
     if (archiveCleanupTimer.unref) archiveCleanupTimer.unref();
     clipRadar(true).then(({ state }) => {
+      if (state === 'standalone') return pushLog('req', '[切片雷达] 局域网模式，请独立打开');
       if (state !== 'absent') pushLog(['online', 'starting'].includes(state) ? 'req' : 'error',
         '[切片雷达] ' + ({ online: '已复用现有服务', starting: '已请求启动', offline: '启动失败', config: '配置异常', conflict: '端口或响应异常' })[state]);
     }).catch(() => pushLog('error', '[切片雷达] 检查失败'));
@@ -7363,19 +9843,23 @@ httpServer = app.listen(PORT, () => {
 // ===== HTTPS（手机常亮需要安全上下文） =====
 const HTTPS_PORT = (process.env.HTTPS_PORT === undefined || process.env.HTTPS_PORT === '') ? 9443 : Number(process.env.HTTPS_PORT); // 0 = 关闭 HTTPS（集成测试用）
 const CERT_PATH = path.join(__dirname, 'cert.pfx');
-if (HTTPS_PORT > 0 && fs.existsSync(CERT_PATH)) {
+if (!(HTTPS_PORT > 0)) {
+  console.log('[HTTPS] 未启用 HTTPS');
+} else if (!fs.existsSync(CERT_PATH)) {
+  console.log('[HTTPS] 没有 cert.pfx，跳过 HTTPS');
+} else if (!process.env.CERT_PASS) {
+  console.error('[HTTPS] 未设置 CERT_PASS，跳过 HTTPS');
+} else {
   try {
     const https = require('https');
-    const tlsOpts = { pfx: fs.readFileSync(CERT_PATH), passphrase: process.env.CERT_PASS || 'yuyumao' };
+    const tlsOpts = { pfx: fs.readFileSync(CERT_PATH), passphrase: process.env.CERT_PASS };
     httpsServer = https.createServer(tlsOpts, app);
     httpsServer.listen(HTTPS_PORT, () => {
       console.log('🔒 HTTPS 已启动: https://<本机IP>:' + HTTPS_PORT + '/dashboard');
     });
-  } catch (e) {
-    console.error('[HTTPS] 启动失败:', e.message);
+  } catch {
+    console.error('[HTTPS] 启动失败，请检查证书文件和 CERT_PASS 配置');
   }
-} else {
-  console.log('[HTTPS] 没有 cert.pfx，跳过 HTTPS');
 }
 
 
@@ -7384,11 +9868,17 @@ if (HTTPS_PORT > 0 && fs.existsSync(CERT_PATH)) {
 function shutdown(signal) {
   if (shutdownPromise) return shutdownPromise;
   shutdownRequested = true;
+  if (typeof clearScReplyQueue === 'function') clearScReplyQueue('服务退出');
+  // 检查点落盘可能等待重试，必须在第一个 await 前阻止队列继续取互动任务。
+  discardPendingAdminInteractions();
+  if (pendingUnbanLookups) reportInterruptedUnbans(pendingUnbanLookups);
   pendingUnbanPersistence.cancel();
   cancelScheduledUnbansOnShutdown();
   if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
   sessionCheckpointTimer = null;
   checkpointRetryController.cancel();
+  reportRetryController.cancel();
+  endedReportRetry.cancel();
   shutdownPromise = (async () => {
     console.log(`[系统] 收到 ${signal}，正在安全退出...`);
     wsState.enabled = false;
@@ -7399,7 +9889,7 @@ function shutdown(signal) {
     if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
     sessionCheckpointTimer = null;
     checkpointRetryController.cancel();
-    if (sessionStats) {
+    if (sessionStats || endedSessions.length) {
       const checkpointSaved = await persistCheckpointWithRetry(
         () => persistSessionCheckpoint(sessionStats),
         { maxAttempts: 4, delaysMs: [250, 500, 1000] }
@@ -7423,7 +9913,7 @@ function shutdown(signal) {
     usageSaveTimer = echoWatchTimer = cookieHealthTimer = idleChatTimer = null;
     liveLearnTimer = liveContextTimer = archiveCleanupTimer = null;
 
-    pushLog('req', '[系统] 服务正在关闭，实时连接即将断开');
+    logAdminQueue('req', '[系统] 服务正在关闭，实时连接即将断开');
     for (const clientSet of [clients, feedClients]) {
       for (const client of clientSet) {
         try { client.end(); } catch (e) { try { client.destroy(); } catch (ignored) {} }
@@ -7464,6 +9954,11 @@ function shutdown(signal) {
 
     if (usageDirty) saveUsage();
 
+    if (pendingFeatureConfig && !saveConfig(pendingFeatureConfig)) {
+      console.error('[系统] 场控快照最终保存失败，已保留旧配置');
+      process.exitCode = 1;
+    }
+
     const servers = [httpServer, httpsServer].filter(Boolean);
     const closePromises = servers.map(server => new Promise(resolve => {
       if (!server.listening) return resolve();
@@ -7489,7 +9984,7 @@ function shutdown(signal) {
 
     await Promise.all(closePromises);
     clearTimeout(forceCloseTimer);
-    console.log('[系统] 服务已安全退出');
+    console.log(process.exitCode ? '[系统] 服务已关闭，退出时存在未完成事项' : '[系统] 服务已安全退出');
   })().catch(error => {
     console.error('[系统] 优雅退出失败:', error && error.message ? error.message : error);
     if (usageDirty) saveUsage();

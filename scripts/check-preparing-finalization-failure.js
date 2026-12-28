@@ -6,8 +6,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'proxy-fix.js'), 'utf8');
-const start = source.indexOf('function handlePreparingEvent()');
-const end = source.indexOf('\n}', start) + 2;
+const start = source.indexOf('function finishOfflineReport()');
+const end = source.indexOf('\n}', source.indexOf('function handlePreparingEvent()', start)) + 2;
 assert.ok(start >= 0 && end > start, '必须定义独立的下播事件收尾函数');
 const handlerSource = source.slice(start, end);
 
@@ -15,6 +15,8 @@ function runHandler(finalizationError = null) {
   const calls = [];
   const context = {
     wsState: { liveStatus: 1 },
+    resetAdminQueueView: () => calls.push('reset-queue-view'),
+    reportStatus: () => ({}),
     liveCtx: { id: 'live-context' },
     finalizeSessionStats: reason => {
       calls.push('finalize:' + reason);
@@ -26,7 +28,7 @@ function runHandler(finalizationError = null) {
     pauseAllFeatures: () => calls.push('pause-features')
   };
   vm.createContext(context);
-  const handler = new vm.Script('(' + handlerSource + ')').runInContext(context);
+  const handler = new vm.Script(handlerSource + '\nhandlePreparingEvent').runInContext(context);
   handler();
   return { calls, liveStatus: context.wsState.liveStatus };
 }
@@ -34,6 +36,7 @@ function runHandler(finalizationError = null) {
 const success = runHandler();
 assert.equal(success.liveStatus, 0, '下播事件必须更新直播状态');
 assert.deepEqual(success.calls, [
+  'reset-queue-view',
   'finalize:下播',
   'clear-context:live-context',
   'clear-sc:本场直播结束',
@@ -42,6 +45,7 @@ assert.deepEqual(success.calls, [
 ], '报告正常发布时应按顺序完成下播收尾');
 
 const failure = runHandler(new Error('disk full'));
+assert.equal(failure.calls.filter(x => x === 'reset-queue-view').length, 1, '报告失败不影响队列视图换场');
 assert.equal(failure.liveStatus, 0, '报告失败也必须更新直播状态');
 assert.equal(failure.calls.filter(x => x === 'clear-context:live-context').length, 1,
   '报告失败后仍必须清理直播语境');

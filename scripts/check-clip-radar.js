@@ -23,6 +23,12 @@ const { createClipRadar } = require('../clip-radar');
     assert.equal((await createClipRadar(options)(true)).state, 'config');
     fs.writeFileSync(config, '{"port":9960}');
     assert.equal((await createClipRadar(options)(true)).state, 'config');
+    fs.writeFileSync(config, '{"port":9961,"host":"0.0.0.0"}');
+    assert.deepEqual(await createClipRadar(options)(true), { state: 'standalone' });
+    assert.deepEqual(await createClipRadar(options).panelStatus(true), { state: 'standaloneOffline' });
+    const lan = createClipRadar({ ...options, probe: async () => ({ rooms: [], candidates: [], now: 1 }) });
+    assert.deepEqual(await lan.panelStatus(true), { state: 'standalone', embeddable: false });
+    assert.equal(launches, 0);
     fs.writeFileSync(config, '{"port":19777}');
     const existing = createClipRadar({ ...options, probe: async port => {
       assert.equal(port, 19777);

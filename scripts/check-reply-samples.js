@@ -34,7 +34,7 @@ const code = source.slice(tierStart, tierEnd) + '\n' +
   source.slice(intentStart, intentEnd) +
   '\n;({ fanTier, classifyDanmuRoute, shouldSearchReply, isContextDependentFollowUp, buildReplyContinuityHint, extractExplicitSearchEntities, resolveSearchEntity, buildSearchReplyTask, buildUnresolvedSearchReplyTask, tierStyle, buildReplyPolicyPrompt, classifyReplyIntent, buildReplyIntentHint, quotePromptData, serializeReplyContextEntry })';
 const rules = new vm.Script(code, { filename: 'proxy-fix.js:reply-routing' })
-  .runInNewContext({ STARTUP_CFG: { bossUids: ['boss-sample'] } });
+  .runInNewContext({ startupConfig: { bossUids: ['boss-sample'] } });
 
 const sentHistoryRules = new vm.Script(
   source.slice(repeatStart, repeatEnd) + String.fromCharCode(10) +

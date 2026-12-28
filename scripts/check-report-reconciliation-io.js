@@ -14,10 +14,10 @@ function extractFunction(name, nextName) {
   return source.slice(start, end);
 }
 const findSource = extractFunction('findFinalizedSession', 'finalizeSessionStats');
-const restoreStart = source.indexOf('function restoreSessionCheckpoint()');
+const restoreStart = source.indexOf('function restoreStats(');
 const restoreEnd = source.indexOf(String.fromCharCode(10) + 'restoreSessionCheckpoint();', restoreStart);
 assert.ok(restoreStart >= 0 && restoreEnd > restoreStart, '必须定位生产启动恢复函数');
-const restoreSource = source.slice(restoreStart, restoreEnd);
+const restoreSource = 'let lastSessionStart = 0;\n' + source.slice(restoreStart, restoreEnd);
 const finalizeStart = source.indexOf('function finalizeSessionStats(reason)');
 const finalizeEnd = source.indexOf('let reportTempCounter =', finalizeStart);
 assert.ok(finalizeStart >= 0 && finalizeEnd > finalizeStart, '必须定位生产报告收尾函数');

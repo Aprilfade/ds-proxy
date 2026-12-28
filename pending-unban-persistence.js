@@ -12,6 +12,9 @@ function createPendingUnbanPersistence(options = {}) {
     ? options.maxDelayMs : 5 * 60 * 1000;
   let timer = null;
   let attempts = 0;
+  // 未读到原队列时，空内存不能作为可写的队列。未配置恢复步骤的调用方沿用原行为。
+  let ready = typeof options.restore !== 'function';
+  let restoreStarted = false;
 
   function cancel() {
     if (timer !== null) clearTimer(timer);
@@ -19,32 +22,51 @@ function createPendingUnbanPersistence(options = {}) {
     attempts = 0;
   }
 
-  function scheduleRetry() {
+  function scheduleRetry(action) {
     if (timer !== null || isClosing()) return false;
     const delay = Math.min(maxDelayMs, baseDelayMs * (2 ** Math.min(attempts, 16)));
     attempts++;
     timer = setTimer(() => {
       timer = null;
-      save();
+      action();
     }, delay);
     if (timer && typeof timer.unref === 'function') timer.unref();
     return delay;
   }
 
+  function restore() {
+    if (ready || isClosing()) return ready;
+    const retry = restoreStarted;
+    restoreStarted = true;
+    try {
+      options.restore(retry);
+      ready = true;
+      cancel();
+      return true;
+    } catch (error) {
+      onError(error, 'restore');
+      scheduleRetry(restore);
+      return false;
+    }
+  }
+
   function save() {
+    if (!ready) return false;
     try {
       options.write();
       cancel();
       return true;
     } catch (error) {
       onError(error);
-      scheduleRetry();
+      scheduleRetry(save);
       return false;
     }
   }
 
   function flush(maxAttempts = 3) {
     cancel();
+    // 隔离测试模式完全跳过恢复，也不能在关闭时新建或覆盖队列。
+    if (!ready) return !restoreStarted;
     const count = Math.max(1, Math.min(10, Math.floor(Number(maxAttempts) || 3)));
     for (let i = 0; i < count; i++) {
       try {
@@ -59,9 +81,11 @@ function createPendingUnbanPersistence(options = {}) {
   }
 
   return {
+    restore,
     save,
     flush,
     cancel,
+    get ready() { return ready; },
     get pending() { return timer !== null; },
     get attemptCount() { return attempts; }
   };
