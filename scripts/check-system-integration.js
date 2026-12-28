@@ -244,6 +244,16 @@ async function assertSseHeartbeat(route) {
     try { await fetch(baseUrl + '/api/settings'); } catch { portReleased = true; }
     assert.equal(portReleased, true, '优雅退出后 HTTP 端口仍可访问');
     fs.rmSync(danmuLogDir, { recursive: true, force: true });
+    // 模拟桌面端关闭 stdin 后仍有长连接或周期任务持有事件循环。
+    const desktop = require('node:child_process').spawnSync(process.execPath,
+      ['-e', "setInterval(() => {}, 60000); require('./desktop/host.cjs');"], {
+        cwd: path.join(__dirname, '..'), windowsHide: true, input: '', encoding: 'utf8',
+        env: { ...process.env, PORT: String(port), HTTPS_PORT: '0', UI_SMOKE_TEST: '1', PROXY_DRY_RUN: '1' },
+        timeout: 6000
+      });
+    assert.ifError(desktop.error);
+    assert.equal(desktop.status, 0, '桌面服务应在收尾后退出');
+    assert.match(desktop.stdout, /服务已安全退出/);
     console.log('✓ 优雅退出：SIGTERM 幂等收尾、存档失败非零退出与 HTTP 端口释放通过');
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

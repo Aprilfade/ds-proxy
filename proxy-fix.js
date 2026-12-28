@@ -9985,6 +9985,10 @@ function shutdown(signal) {
     await Promise.all(closePromises);
     clearTimeout(forceCloseTimer);
     console.log(process.exitCode ? '[系统] 服务已关闭，退出时存在未完成事项' : '[系统] 服务已安全退出');
+    // 排空、写盘和关闭监听均已结束。原生 WebSocket 没有 terminate，
+    // 对端不回应关闭握手时，不让残留句柄一直阻塞桌面宿主的 WaitForExitAsync。
+    const exitAfterDrain = setTimeout(() => process.exit(process.exitCode ?? 0), 1500);
+    exitAfterDrain.unref();
   })().catch(error => {
     console.error('[系统] 优雅退出失败:', error && error.message ? error.message : error);
     if (usageDirty) saveUsage();
