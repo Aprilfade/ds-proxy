@@ -186,7 +186,6 @@ function createScSourceVerifier(options = {}) {
       const pending = Promise.resolve().then(() => query({ bv: normalized.bv }));
       const timeout = new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
-        timer.unref?.();
       });
       const raw = await Promise.race([pending, timeout]);
       if (requestEpoch !== cacheEpoch ||
