@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SC 草稿人工审核</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f3f6f5; color: #183835; font: 16px/1.6 system-ui, sans-serif; }
+    main { max-width: 40rem; margin: 5vh auto; background: white; padding: clamp(1rem, 4vw, 2rem); border-radius: 1rem; }
+    h1 { font-size: 1.5rem; margin: 0; }
+    p { margin: .5rem 0 1rem; color: #455c59; }
+    label { display: block; font-weight: 600; margin: .8rem 0 .25rem; }
+    input, select, button { background: white; color: inherit; font: inherit; padding: .55rem .8rem; border: 1px solid #829d96; border-radius: .5rem; }
+    input { width: 100%; }
+    button { cursor: pointer; }
+    #scSuggest { width: 100%; margin-top: 1.2rem; background: #086455; color: white; border: none; }
+    #scResult { white-space: pre-wrap; overflow-wrap: anywhere; }
+    #scResult:not(:empty) { background: #e9f6f0; padding: 1rem; margin-top: 1rem; border-radius: .5rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>SC 草稿人工审核</h1>
+    <p>本地示例 · 只生成草稿，须人工确认。切房会清空本次内容。</p>
+    <label for="room">当前房间</label>
+    <select id="room">
+      <option value="stage">舞台</option>
+      <option value="studio">录音室</option>
+    </select>
+    <button type="button" id="demo">载入同房引用示例</button>
+    <label for="scAsk">SC 问句</label>
+    <input id="scAsk" autocomplete="off" placeholder="例如 V？">
+    <p>先填问句。只有已核实词义时才填写下面两栏。两栏留空时只参考可信引用，依据不足会先澄清。</p>
+    <label for="scTerm">本次核实的词项</label>
+    <input id="scTerm" autocomplete="off" placeholder="例如 V">
+    <label for="scMeaning">已核实的释义</label>
+    <input id="scMeaning" autocomplete="off" placeholder="例如 主唱">
+    <button type="button" id="scSuggest">确认本次核词并生成草稿</button>
+    <div id="scResult" role="status" aria-live="polite" aria-atomic="true"></div>
+  </main>
+  <script src="../sc-draft.js"></script>
+  <script src="./sc-panel.js"></script>
+  <script>
+    const room = document.getElementById('room');
+    const panel = SCPanel.mount(document, { roomId: room.value });
+    room.addEventListener('change', () => panel.setRoom(room.value));
+    document.getElementById('demo').addEventListener('click', () => {
+      const roomId = room.value;
+      const text = roomId === 'stage' ? 'V=主唱' : 'V=人声';
+      panel.setQuestion({
+        roomId, messageId: 'sample', ask: 'V？', replyTo: 'sheet',
+        reference: { roomId, id: 'sheet', text, trusted: true }
+      });
+    });
+  </script>
+</body>
+</html>

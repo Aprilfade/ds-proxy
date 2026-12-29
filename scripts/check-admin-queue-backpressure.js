@@ -136,7 +136,7 @@ const code = source.slice(start, end);
     '成功排空关键任务应留下可诊断日志');
 
   // 超时不能被 shutdown 调用方忽略；源码必须将未排空状态转为非零退出。
-  assert.match(source, /const criticalQueueDrained = await drainCriticalAdminQueueOnShutdown\(\);[\s\S]{0,220}if \(!criticalQueueDrained\)[\s\S]{0,180}process\.exitCode = 1;/,
+  assert.match(source, /const criticalQueueDrained = await drainCriticalAdminQueueOnShutdown\(remaining\(\)\);[\s\S]{0,220}if \(!criticalQueueDrained\)[\s\S]{0,180}process\.exitCode = 1;/,
     '关键队列排空超时必须导致非零退出');
 
   // 在任务内部重新入队，模拟 20→19→20 和 10→9→10，且不依赖真实时间。
