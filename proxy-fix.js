@@ -33,7 +33,10 @@ const { writeCheckpoint, readCheckpoint, removeCheckpoint, recordViolationStats,
 const { createReportRetryController } = require('./report-retry');
 const { createPendingUnbanPersistence } = require('./pending-unban-persistence');
 const { replaceCheckpointBlock } = require('./checkpoint-room-block');
-const { setPendingEcho, takeExpiredPendingEcho } = require('./pending-echo-cache');
+const { createEchoHost } = require('./fish-review/echo-host');
+const { createBudget } = require('./fish-review/exit-host');
+const reviewBundle = ['sc-draft.js', 'integration/sc-panel.js'].map(file =>
+  fs.readFileSync(path.join(__dirname, 'fish-review', file), 'utf8')).join('\n;\n');
 const { persistCheckpointWithRetry } = require('./shutdown-checkpoint');
 const { createBoundedDanmuLogWriter } = require('./danmu-log-writer');
 const { createPendingTaskDedupe } = require('./admin-pending-task-dedupe');
@@ -1808,32 +1811,23 @@ async function drainCriticalAdminQueueOnShutdown(timeoutMs = 120000) {
 // replyUid：传了就是真正的「@某人」（B 站用 reply_mid 生成紫色可点的 @，纯文本 @ 不算）
 
 // 发送回显校验：发出去 6 秒内没在房间弹幕流里看到，就算被静默吞掉
-const pendingEcho = new Map();  // 归一化文本 -> { at, text }
-
-function normEcho(s) { return String(s || "").replace(/[\s\p{P}\p{S}]/gu, "").slice(0, 40); }
-
-function markEchoSent(text, auditText = text) {
-  const k = normEcho(text);
-  if (!k) return;
-  // 硬容量上限始终生效；高并发发送时淘汰最早的待确认项，避免短时间突发绕过容量限制。
-  setPendingEcho(pendingEcho, k, { at: Date.now(), text: auditText }, 100);
+// 同文按发送顺序逐条核销。过期日志只含汇总提示，不记录正文。
+const roomEcho = createEchoHost({ onMiss() {
+  sendStats.silent++;
+  pushLog('error', '[弹幕] 发出后未在本房收到回显');
+} });
+function markEchoSent(text, auditText, context) {
+  const current = currentAdminContext();
+  if (!current.roomId || current.generation !== context.generation || current.roomId !== context.roomId) return;
+  if (typeof text === 'string' && text.trim()) roomEcho.sent(context, text, typeof auditText === 'string' ? auditText : undefined);
 }
-
 function markEchoSeen(text) {
-  const k = normEcho(text);
-  if (!k) return;
-  if (pendingEcho.has(k)) { pendingEcho.delete(k); return; }
-  // 自己发的消息可能带 @前缀 或表情差异，用包含关系再匹配一次
-  for (const [key] of pendingEcho) {
-    if (key && (k.includes(key) || key.includes(k))) { pendingEcho.delete(key); return; }
-  }
+  const context = taskContext();
+  if (context.roomId) roomEcho.seen(context, text);
 }
 echoWatchTimer = setInterval(() => {
-  const now = Date.now();
-  for (const { value: v } of takeExpiredPendingEcho(pendingEcho, now, 6000)) {
-    sendStats.silent++;
-    pushLog("error", `[弹幕] 发出去了但房间没回显（可能被审核吞掉）：${String(v.text).slice(0, 30)}`);
-  }
+  const context = currentAdminContext();
+  if (context.roomId) roomEcho.expire(context);
 }, 2000);
 if (echoWatchTimer.unref) echoWatchTimer.unref();
 
@@ -1855,7 +1849,8 @@ async function sendDanmakuResult(text, replyUid, auditText) {
     pushLog('req', `[演练] 本应发送弹幕: ${preview}`);
     return { ok: true };
   }
-  const { roomId } = taskContext();
+  const echoContext = taskContext();
+  const { roomId } = echoContext;
   const params = new URLSearchParams({
     bubble: '0', msg: text, color: '16711680', mode: '1', fontsize: '25',
     rnd: Math.floor(Date.now() / 1000), roomid: roomId,
@@ -1887,7 +1882,7 @@ async function sendDanmakuResult(text, replyUid, auditText) {
   } catch {
     data = null;
   }
-  if (data?.code === 0) { sendStats.ok++; markEchoSent(text, auditText); return { ok: true }; }
+  if (data?.code === 0) { sendStats.ok++; markEchoSent(text, auditText, echoContext); return { ok: true }; }
 
   sendStats.fail++;
   sendStats.lastCode = Number.isSafeInteger(data?.code) ? data.code : null;
@@ -8177,7 +8172,18 @@ app.get('/dashboard', (req, res) => {
 </section>
 <section class="command-column" aria-label="场控与策略">
 <h2 class="section-title command-heading">场控与策略</h2>
-<details id="scReview" hidden>
+  <details id="localSc" style="padding:14px;border:1px solid #829d9680;border-radius:12px;margin:10px 0">
+    <summary>SC 核词与回复草稿 · 仅本地</summary>
+    <p>先填原问。只录入已核实的词义，留空时先澄清。不联网检索，不发消息。</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      <label>原问 <input id="scAsk" maxlength="240" placeholder="B？" autocomplete="off"></label>
+      <label>词项 <input id="scTerm" maxlength="24" size="7" placeholder="B" autocomplete="off"></label>
+      <label>释义 <input id="scMeaning" maxlength="80" placeholder="蓝队" autocomplete="off"></label>
+      <button type="button" id="scSuggest">确认本次核词并生成草稿</button>
+    </div>
+    <div id="scResult" style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:10px" role="status" aria-live="polite"></div>
+  </details>
+  <details id="scReview" hidden>
   <summary>SC 人工审核 · 仅演练 <span id="scReviewCount"></span></summary>
   <button id="scReviewRefresh" type="button">刷新待审</button>
   <span id="scReviewStatus" role="status" aria-atomic="true"></span>
@@ -8256,6 +8262,7 @@ app.get('/dashboard', (req, res) => {
 <div id="logs"><div class="empty">等待请求...</div></div>
 </section>
 </main>
+${"<script>" + reviewBundle + "</script>"}
 <script>
   // 同一份读数同步更新详情和首页，数值相同时保留原文字节点。
   const overview = { danmuCount: 'hudDanmu', aiSent: 'hudAi', liveState: 'hudLive', pendingCount: 'hudPending' };
@@ -9380,6 +9387,15 @@ app.get('/dashboard', (req, res) => {
     return { sync, pause };
   }
   const scReviewPanel = createScReviewPanel();
+  const localPanel = globalThis.SCPanel.mount(document, {roomId:'local'});
+  let localScope = '';
+  function syncLocalSc(room, generation) {
+    const key = JSON.stringify([room, generation]);
+    if (localScope !== key) {
+      localPanel.setRoom(String(room || 'local'));
+      localScope = key;
+    }
+  }
 
   function clearWatch(pending) {
     scReviewPanel.pause();
@@ -9410,6 +9426,7 @@ app.get('/dashboard', (req, res) => {
   let watchRequest = null;
   function syncQueueGeneration(generation) {
     if (!Number.isSafeInteger(generation) || generation === watchQueueGeneration) return;
+    syncLocalSc(null, null);
     scReviewPanel.pause(true);
     watchQueueGeneration = generation;
     document.getElementById('autoBanResults').hidden = true;
@@ -9466,6 +9483,7 @@ app.get('/dashboard', (req, res) => {
       const previousQueue = watchQueueGeneration;
       const previousScope = banScope;
       syncQueueGeneration(d.adminQueueGeneration);
+      syncLocalSc(d.roomId, d.adminQueueGeneration);
       scReviewPanel.sync(d);
       if (switchingFromRoomGeneration === undefined) syncBanRoom(d);
       if (banScope) syncRoomSettings(d);
@@ -9544,6 +9562,7 @@ app.get('/dashboard', (req, res) => {
     reloadForm = !!formRead;
     settingsRead = formRead = null;
     panelReads.abort();
+    syncLocalSc(null, null);
     scReviewPanel.pause(true);
     if (finalizeTimer) resetFinalizeButton();
     refreshHealth.cancel();
@@ -9867,6 +9886,7 @@ if (!(HTTPS_PORT > 0)) {
 // ===== 优雅退出：停止后台任务、断开实时连接并确保用量数据落盘 =====
 function shutdown(signal) {
   if (shutdownPromise) return shutdownPromise;
+  const remaining = createBudget();
   shutdownRequested = true;
   if (typeof clearScReplyQueue === 'function') clearScReplyQueue('服务退出');
   // 检查点落盘可能等待重试，必须在第一个 await 前阻止队列继续取互动任务。
@@ -9932,14 +9952,14 @@ function shutdown(signal) {
     }
 
     // 先处理已经入队的关键场控，再关闭 HTTP 服务；退出期间拒绝新入队任务。
-    const criticalQueueDrained = await drainCriticalAdminQueueOnShutdown();
+    const criticalQueueDrained = await drainCriticalAdminQueueOnShutdown(remaining());
     if (!criticalQueueDrained) {
       console.error('[系统] 关键场控队列未能在退出期限内排空；进程将以非零状态退出');
       process.exitCode = 1;
     }
     // 解禁 POST 可能正在等待 B 站响应；先等它完成并持久化结果，再关闭服务。
     // 超时则继续安全退出，未确认记录仍保留在本地队列供重启恢复。
-    await waitForUnbansInFlightOnShutdown();
+    await waitForUnbansInFlightOnShutdown(remaining(BILI_REQUEST_TIMEOUT_MS + 2000));
     if (!pendingUnbanPersistence.flush(3)) {
       console.error('[系统] 待解禁队列最终写盘失败；旧文件已保留，进程将以非零状态退出');
       process.exitCode = 1;
@@ -9979,7 +9999,7 @@ function shutdown(signal) {
         try { if (typeof server.closeAllConnections === 'function') server.closeAllConnections(); } catch (e) {}
       }
       try { if (ws && typeof ws.terminate === 'function') ws.terminate(); } catch (e) {}
-    }, 5000);
+    }, 3000);
     if (forceCloseTimer.unref) forceCloseTimer.unref();
 
     await Promise.all(closePromises);

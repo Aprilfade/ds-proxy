@@ -760,7 +760,8 @@ function mountReviewPanel(h) {
   vm.runInNewContext(section("app.get('/dashboard'", "app.post('/v1/chat/completions'"), {
     app: { get: (_, handler) => handler({}, { setHeader() {}, send(page) { html = page; } }) },
     roomGeneration: watch.roomGeneration, adminQueueGeneration: watch.adminQueueGeneration,
-    ADMIN_BACKLOG_STEP: 1, ADMIN_WAIT_WARN_MS: 100, ADMIN_RUN_WARN_MS: 200, AI_REPLY_MIN_MEDAL: 25, BOSS_MEDAL: 35
+    ADMIN_BACKLOG_STEP: 1, ADMIN_WAIT_WARN_MS: 100, ADMIN_RUN_WARN_MS: 200, AI_REPLY_MIN_MEDAL: 25, BOSS_MEDAL: 35,
+    reviewBundle: ''
   }, { timeout: 500 });
   const template = html.match(/<template id="scReviewCard">([\s\S]*?)<\/template>/)?.[1];
   assert.ok(template && template.includes('<textarea'));

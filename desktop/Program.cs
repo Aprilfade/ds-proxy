@@ -159,6 +159,12 @@ internal sealed class Desk : Form
                 await browser.ExecuteScriptAsync("location.pathname") != "\"/" + page + "\"")
                 throw new InvalidOperationException(page + " 加载失败");
             browser.NavigationCompleted -= Done;
+            if (page == "dashboard")
+            {
+                const string check = "(() => { const el=id=>document.getElementById(id); el('scAsk').value='B？'; el('scSuggest').click(); return !!el('scResult').textContent; })()";
+                if (await browser.ExecuteScriptAsync(check) != "true")
+                    throw new InvalidOperationException("SC 草稿未生成");
+            }
             var selector = page == "dashboard" ? ".controls .switch-label" : "#kind";
             if (await browser.ExecuteScriptAsync($"!!document.querySelector('{selector}')") != "true")
                 throw new InvalidOperationException(page + " 缺少页面控件");
@@ -179,7 +185,28 @@ internal sealed class Desk : Form
         tray.Text = Text = "鱼鱼猫 · 正在等待服务安全退出";
         menu.Enabled = false;
         browser.Dispose();
-        var code = await server.Stop();
+        Hide();
+        var code = 1;
+        try
+        {
+            var draining = server.Stop();
+            if (!smoke && await Task.WhenAny(draining, Task.Delay(8000)) != draining)
+            {
+                tray.Text = "鱼鱼猫 · 后台正在保存";
+                tray.ShowBalloonTip(5000, "窗口已关闭", "后台服务仍在排空，请勿重复启动。", ToolTipIcon.Info);
+            }
+            code = await draining.WaitAsync(TimeSpan.FromSeconds(22));
+        }
+        catch (TimeoutException)
+        {
+            Environment.ExitCode = 1;
+            if (!smoke) tray.ShowBalloonTip(2500, "退出未确认", "保存超时，未强制停止服务。", ToolTipIcon.Warning);
+            code = 0;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            code = 1;
+        }
         if (code != 0)
         {
             Environment.ExitCode = 1;
